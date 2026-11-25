@@ -15,3 +15,7 @@ Plantilla de repo preparada para trabajar con Claude Code en la hackathon.
 - `.mcp.json`: servidor MCP remoto de Figma.
 - `docs/`: plantillas de PLAN, CONTRATO y DEUDA.
 - `.github/pull_request_template.md`, `.gitignore` y `.gitattributes` (saltos de línea LF en Windows).
+
+## Skills de terceros incluidas
+- `frontend-design` y `webapp-testing`, de [anthropics/skills](https://github.com/anthropics/skills) (Apache 2.0).
+- `webapp-testing` necesita Playwright (una vez por máquina): `pip install playwright` y `python -m playwright install chromium`.
