@@ -505,3 +505,6 @@ button.inspection-row:hover .row-main strong { text-decoration: underline; }
 
 .damage-secondary { margin: 1rem 0; }
 .damage-secondary summary { cursor: pointer; padding: .65rem 0; font-weight: 700; }
+/* Alta de matrícula nueva: color y año en la misma fila. */
+.vehicle-pair { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.vehicle-extra { display: block; color: var(--muted); font-size: .85rem; }

@@ -6,6 +6,10 @@ export const BRANDS = [
   'Volkswagen', 'Volvo',
 ];
 
+// Colores (código que viaja a la API; el nombre sale de i18n: color_white…).
+export const COLORS = ['white', 'black', 'grey', 'silver', 'blue', 'red', 'green', 'yellow', 'orange', 'brown', 'beige', 'other'];
+export const LATEST_YEAR = new Date().getFullYear() + 1; // modelos del año que viene
+
 const LETTERS = 'TRWAGMYFPDXBNJZSQVHLCKE';
 
 // DNI (8 cifras + letra) o NIE (X/Y/Z + 7 cifras + letra) con la letra de control correcta.

@@ -37,6 +37,8 @@ PhotoView = Literal["sidewall", "tread"]
 VIEWS = ("sidewall", "tread")
 CAPTURE_ORDER = ("di", "dd", "ti", "td")
 LEGAL_MIN_MM = 1.6  # umbral si la ficha del cliente no tiene otro
+# Colores del alta de una matrícula nueva (el frontend los traduce).
+COLORS = ("white", "black", "grey", "silver", "blue", "red", "green", "yellow", "orange", "brown", "beige", "other")
 JOB_FIELDS = "id,position,status,previous_code,new_code,matches,confidence,result,error,created_at"
 
 
@@ -44,8 +46,11 @@ class CreateInspection(BaseModel):
     plate: str = Field(min_length=1, max_length=20)
     country: str = Field(default="ES", pattern="^[A-Z]{2}$")  # ISO del país de la matrícula
     # Solo para una matrícula que no está en la base de datos: se da de alta con estos datos.
-    make: str | None = Field(default=None, max_length=40)
     owner_dni: str | None = Field(default=None, max_length=20)
+    owner_email: str | None = Field(default=None, max_length=120, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    make: str | None = Field(default=None, max_length=40)
+    color: Literal[*COLORS] | None = None
+    year: int | None = Field(default=None, ge=1950, le=datetime.now().year + 1)
 
 
 class Measurements(BaseModel):
@@ -156,7 +161,7 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
 
     vehicle, history = None, []
     if row["vehicle_id"]:
-        vehicle = first(db().table("vehicles").select("make,model,threshold_mm").eq("id", row["vehicle_id"]).execute().data)
+        vehicle = first(db().table("vehicles").select("make,model,color,year,threshold_mm").eq("id", row["vehicle_id"]).execute().data)
         history = (
             db().table("vehicle_history").select("date,summary").eq("vehicle_id", row["vehicle_id"])
             .order("date").execute().data
@@ -188,6 +193,8 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
             "plate": row["plate"],
             "make": vehicle["make"] if vehicle else None,
             "model": vehicle["model"] if vehicle else None,
+            "color": vehicle["color"] if vehicle else None,
+            "year": vehicle["year"] if vehicle else None,
             "country": row.get("country", "ES"),
         },
         "history": history,
@@ -220,9 +227,10 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
         if dni and not (valid_dni(dni) if payload.country == "ES" else 5 <= len(dni) <= 20):
             fail(422, "invalid_dni", "DNI o NIE no válido: revisa los números y la letra.")
         make = payload.make.strip() if payload.make else None
-        vehicle = db().table("vehicles").upsert(
-            {"plate": plate, "make": make or None, "owner_dni": dni}, on_conflict="plate",
-        ).execute().data[0]
+        vehicle = db().table("vehicles").upsert({
+            "plate": plate, "make": make or None, "owner_dni": dni, "color": payload.color, "year": payload.year,
+            "owner_email": payload.owner_email.strip().lower() if payload.owner_email else None,
+        }, on_conflict="plate").execute().data[0]
     # Empezar de nuevo descarta la inspección abierta anterior de esa matrícula.
     db().table("inspections").update({"status": "abandoned"}).eq("plate", plate).eq("status", "draft").execute()
     technician = technician_by_id(x_technician_id)
@@ -243,7 +251,7 @@ def read_vehicle(plate: str):
     vehicle = find_vehicle(normalize_plate(plate))
     if not vehicle:
         fail(404, "vehicle_not_found", "Matrícula no encontrada.")
-    return {key: vehicle[key] for key in ("plate", "make", "model")}
+    return {key: vehicle[key] for key in ("plate", "make", "model")}  # sin DNI ni contacto del cliente
 
 
 @router.get("/vehicles/{plate}/inspection")
