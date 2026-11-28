@@ -32,7 +32,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 | `PATCH /api/v1/vehicles/{plate}/damages/{damage_id}` | `{confirmed: boolean}` | `200 Damage` |
 | `POST /api/v1/vehicles/{plate}/confirm` | `{send: boolean}` | `200 {public_url, pdf_url, delivery}`; idempotente. Con `send: true` envía el informe por n8n |
 | `POST /api/v1/vehicles/{plate}/send` | — | `202 {public_url, pdf_url, delivery}`: reenvía el informe por n8n |
-| `GET /api/v1/reports/{token}` | — | `200 {vehicle: {make, model}, summary, tyres: [{code, depth, spec: {raw_text, brand, model, dot} | null, sidewall_condition: {status, findings: [{type, severity, description}]} | null}], damages: [{part, type, severity, description}], technician: {name} \| null}` |
+| `GET /api/v1/reports/{token}` | — | `200 {vehicle: {make, model, color, year, body_type}, summary, tyres: [{code, depth, spec: {raw_text, brand, model, dot} | null, sidewall_condition: {status, findings: [{type, severity, description}]} | null}], damages: [{part, type, severity, description}], technician: {name} \| null}` |
 
 `Inspection` en v2:
 
@@ -319,3 +319,7 @@ Hoy el backend descarta el vídeo y pone un daño de ejemplo. Propuesta para int
 5. El backend deriva `video.analysis_status` y `damages` del último trabajo, como hace con las ruedas, y sirve los fotogramas con URL firmada en `evidence.frame_url`.
 
 Hasta que esté, el mock `mock_walkaround_damage()` define la forma del daño que espera el front.
+
+### Coche 3D del informe
+
+Al confirmar, el backend pasa a Gemini el fotograma de la primera captura de un daño del 360° y guarda en `report.vehicle.body_type` la carrocería (`hatchback`, `sedan` o `suv`) y, si la ficha no tiene color, el que ve (`color`). Sin capturas o si Gemini falla: `hatchback` y el color de la ficha. Cada daño del informe lleva `id`, `part`, `location` y `evidence: {url, bbox}` (la captura se firma al abrir el informe); el frontend pinta un punto por daño en su pieza.

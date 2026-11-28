@@ -23,6 +23,7 @@ from ai.vehicle360.gemini_review import PART_TEXT
 from backend.app import config
 from backend.app.auth import technician_by_id
 from backend.app.caliper import AUDIO_TYPES, MAX_AUDIO_BYTES, transcribe
+from backend.app.gemini_json import classify_body
 from backend.app.common import db, fail, first, normalize_document, normalize_plate, valid_dni
 from backend.app.delivery import request_delivery
 from backend.app.report_content import bodywork_text, local_date, report_damages, undamaged_groups
@@ -538,6 +539,26 @@ def review_damage_with_gemini(plate: str, damage_id: str, payload: ReviewWithGem
     return proposal
 
 
+def body_type(damages: list) -> dict:
+    """Carrocería y color para el coche 3D del informe: Gemini mira un fotograma del vídeo 360° (el de la primera
+    captura de un daño). Sin capturas o si Gemini falla, compacto sin color, el coche más habitual."""
+    path = next((view["storage_path"] for damage in damages or [] for view in damage.get("evidence_views") or []
+                 if view.get("storage_path")), None)
+    if not path:
+        return {"body_type": "hatchback", "color": None}
+    try:
+        return classify_body(bucket().download(path))
+    except (ValueError, StorageApiError, OSError):
+        return {"body_type": "hatchback", "color": None}
+
+
+def vehicle_for_report(vehicle: dict, damages: list) -> dict:
+    """Ficha del coche en el informe, con la carrocería del vídeo y su color si la ficha no lo tiene."""
+    seen = body_type(damages)
+    return {**{key: vehicle[key] for key in ("make", "model", "year")},
+            "color": vehicle["color"] or seen["color"], "body_type": seen["body_type"]}
+
+
 def report_tyre(tyre: dict) -> dict:
     """Rueda tal como sale en el informe del cliente: profundidad, medida/marca y estado del flanco."""
     spec = tyre.get("spec") or {}
@@ -581,7 +602,7 @@ def confirm(plate: str, payload: ConfirmInspection, background_tasks: Background
             "odometer_km": view["odometer_km"],
             "centre": view["centre"],
             "conditions": view["conditions"],
-            "vehicle": {key: view["vehicle"][key] for key in ("make", "model", "color", "year")},
+            "vehicle": vehicle_for_report(view["vehicle"], row["damages"]),
             "summary": summary,
             "threshold_mm": view["customer_threshold_mm"],
             "tyres": tyres,

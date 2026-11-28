@@ -75,7 +75,7 @@ const examples = [
   { id: 'demo-2', plate: '7305JHB', make: 'Toyota', model: 'Corolla', status: 'ready_for_review', created_at: at(10, 47), report_url: null },
 ];
 reports.set('demo-4821KLM', {
-  vehicle: { make: 'Renault', model: 'Clio' },
+  vehicle: { make: 'Renault', model: 'Clio', color: 'blue', body_type: 'hatchback' }, // carrocería: en el backend la decide Gemini con el vídeo
   tyres: [['di', [5.1, 5.4, 5.2]], ['dd', [4.9, 5.2, 5.0]], ['ti', [2.4, 2.9, 2.6]], ['td', [2.6, 3.0, 2.8]]]
     .map(([code, depth]) => ({ code, depth: tread(depth) })),
   // Daños de ejemplo para el coche 3D del informe (en el backend, las capturas llegan firmadas en evidence.url).
@@ -188,7 +188,7 @@ const routes = [
       if (inspection.status !== 'ready_for_review') fail('La inspección aún no está lista.');
       const token = crypto.randomUUID();
       reports.set(token, {
-        vehicle: { make: inspection.vehicle.make, model: inspection.vehicle.model },
+        vehicle: { make: inspection.vehicle.make, model: inspection.vehicle.model, color: inspection.vehicle.color, body_type: 'hatchback' },
         tyres: inspection.tyres.map(({ code, depth }) => ({ code, depth })),
         damages: inspection.damages.filter((damage) => damage.confirmed),
         summary: summary(inspection.tyres, inspection.damages.filter((damage) => damage.confirmed)),

@@ -7,7 +7,7 @@ const Car3D = lazy(() => import('./Car3D'));
 const LEVELS = ['low', 'medium', 'high'];
 
 // Daños de carrocería que el mecánico confirmó: coche 3D con un punto por daño, la foto del elegido y la lista.
-export default function DamageList({ damages: confirmed }) {
+export default function DamageList({ damages: confirmed, vehicle }) {
   const { t } = useT();
   // Los informes anteriores al modelo 3D no traen id.
   const damages = useMemo(() => confirmed.map((damage, index) => ({ ...damage, id: damage.id ?? String(index) })), [confirmed]);
@@ -19,7 +19,7 @@ export default function DamageList({ damages: confirmed }) {
     <>
       <h2 className="report-damages">{t('body')}</h2>
       <Suspense fallback={<span className="skeleton car3d" />}>
-        <Car3D damages={damages} selected={selected} onSelect={setSelected}
+        <Car3D damages={damages} selected={selected} onSelect={setSelected} body={vehicle?.body_type} color={vehicle?.color}
           label={t('car3d_label', { n: damages.filter(hasAnchor).length })} />
       </Suspense>
       {damages.length > 0 ? (

@@ -50,7 +50,7 @@ export default function Report({ token, home }) {
             <TyreList tyres={report.tyres} />
             {report.video_analysis_status === 'failed'
               ? <p className="hint">{t('video_failed_review')}</p>
-              : <DamageList damages={report.damages} />}
+              : <DamageList damages={report.damages} vehicle={report.vehicle} />}
           </section>
         )}
       {home && <BottomBar><a className="button secondary" href="/">{t('back_home')}</a></BottomBar>}
