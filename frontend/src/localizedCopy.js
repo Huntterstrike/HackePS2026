@@ -95,6 +95,7 @@ const errorKeys = {
   login_required: 'error_session',
   unknown_technician: 'error_unknown_technician',
   other_workshop: 'error_other_workshop',
+  reception_only: 'error_reception_only',
   pin_taken: 'error_pin_taken',
   card_taken: 'error_card_taken',
   invalid_dni: 'dni_invalid',

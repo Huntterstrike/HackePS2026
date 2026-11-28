@@ -7,7 +7,7 @@ En producción el acceso a estas rutas exige también el JWT de un operador de A
 import re
 from secrets import randbelow, token_hex
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Header, Request
 from pydantic import BaseModel, Field
 
 from backend.app.common import db, fail, first
@@ -49,7 +49,7 @@ def technician_by_id(technician_id: str | None):
     """{id, name, workshop, workshop_id} del técnico de la cabecera X-Technician-Id, o None si no viene o no existe."""
     if not technician_id:
         return None
-    return first(db().table("technicians").select("id,name,workshop,workshop_id").eq("id", technician_id).limit(1).execute().data)
+    return first(db().table("technicians").select("id,name,role,workshop,workshop_id").eq("id", technician_id).limit(1).execute().data)
 
 
 @router.post("/nfc")
@@ -63,8 +63,12 @@ def login_pin(payload: PinLogin, request: Request):
 
 
 @technicians_router.post("/technicians", status_code=201)
-def register(payload: Register, request: Request):
-    """Alta de un técnico desde la app, en el centro del dispositivo: nombre, PIN y, si tiene, su tarjeta NFC."""
+def register(payload: Register, request: Request, x_technician_id: str | None = Header(default=None)):
+    """Alta de un técnico: la hace recepción, en su centro (nombre, PIN y, si tiene, su tarjeta NFC)."""
+    workshop = current_workshop(request)
+    requester = technician_by_id(x_technician_id)
+    if not requester or requester["role"] != "recepcion" or requester["workshop_id"] != workshop["id"]:
+        fail(403, "reception_only", "El alta de técnicos la hace recepción.")
     name = payload.name.strip()
     if not name:
         fail(422, "invalid_name", "Escribe tu nombre.")
@@ -74,7 +78,6 @@ def register(payload: Register, request: Request):
     if uid and first(db().table("technicians").select("id").eq("nfc_uid", uid).limit(1).execute().data):
         fail(409, "card_taken", "Esa tarjeta ya está vinculada a otro técnico.")
     # La cuenta de Auth0 es la del taller (compartida por todos sus dispositivos): no se ata al técnico.
-    workshop = current_workshop(request)
     slug = re.sub(r"[^a-z0-9]", "", name.lower().split()[0]) or "tecnico"
     suffix = token_hex(2)
     row = db().table("technicians").insert({

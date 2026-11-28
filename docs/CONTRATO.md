@@ -365,3 +365,5 @@ Tabla `workshops` (`lleida` = RODI Lleida, `tarragona` = RODI Tarragona) con `au
 | `GET /api/v1/workshops/current` | `200 {id, name, source}`; `source` = `account`, `device` o `default` |
 
 Una tarjeta o PIN de otro centro da `403 other_workshop`. `GET /technicians`, `GET /inspections` y la asignación solo ven el propio centro; asignar a un mecánico de otro centro da `422 other_workshop`. Personal de demo de Tarragona: Laura (recepción, PIN `6789`) y los mecánicos Jordi Vidal (`4321`), Núria Puig (`4322`) y Sergi Ferrer (`4323`). Lleida: Marta (recepción, `5678`) y los mecánicos del equipo. Con el correo no hace falta vincular nada (si un correo no lleva el centro: `update workshops set auth0_sub = 'auth0|…' where id = 'lleida';`). En producción, el `sub` de cada cuenta de centro tiene que estar en `AUTH0_OPERATOR_SUBJECTS`.
+
+**Alta de técnicos:** solo recepción, en su centro (`POST /technicians` con `X-Technician-Id` de recepción; si no, `403 reception_only`). En la app, «Dar de alta un técnico» está en el inicio de recepción; la pantalla de la tarjeta ya no permite darse de alta.

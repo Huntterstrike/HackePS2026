@@ -23,6 +23,8 @@ const technicians = [
   ...registered,
 ];
 function register({ name, pin, nfc_uid }) {
+  const requester = technicians.find((item) => item.id === technician?.id);
+  if (requester?.role !== 'recepcion' || (requester.workshop_id ?? 'lleida') !== workshop.id) fail('El alta de técnicos la hace recepción.', 403, 'reception_only');
   if (!name?.trim() || !/^[0-9]{4,8}$/.test(pin ?? '')) fail('Nombre y PIN (de 4 a 8 cifras) obligatorios.');
   if (technicians.some((item) => item.pin === pin)) fail('Ese PIN ya lo usa otro técnico. Elige otro.');
   const uid = nfc_uid?.toLowerCase();

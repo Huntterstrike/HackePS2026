@@ -641,3 +641,5 @@ fieldset.assign-field { margin: .5rem 0 0; border: 0; padding: 0; }
 .workshop-picker span { color: var(--muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .05em; }
 .workshop-picker select { min-height: 2.5rem; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: var(--radius);
   background: var(--paper); color: var(--ink); font: inherit; font-weight: 700; }
+/* Recepción: dar de alta un técnico. */
+button.add-technician { margin: -.25rem 0 1rem; }

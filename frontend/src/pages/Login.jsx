@@ -5,7 +5,6 @@ import { login, logout, signup } from '../auth0';
 import { useT } from '../i18n';
 import NfcTap from '../components/login/NfcTap';
 import PinForm from '../components/login/PinForm';
-import RegisterForm from '../components/login/RegisterForm';
 import WorkshopPicker from '../components/login/WorkshopPicker';
 
 // Inicio de sesión en dos pasos: Auth0 autentica al técnico y su tarjeta NFC (o el PIN)
@@ -14,14 +13,13 @@ export default function Login({ auth, onLogin }) {
   const { t } = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [registering, setRegistering] = useState(false);
 
   async function identify(path, body) {
     setBusy(true);
     setError('');
     try {
       const { technician } = await request(path, { method: 'POST', body });
-      onLogin({ ...technician, nfc_uid: body.uid ?? body.nfc_uid }); // nfc_uid vacío si entró con PIN
+      onLogin({ ...technician, nfc_uid: body.uid }); // nfc_uid vacío si entró con PIN
     } catch (failure) {
       setError(failure);
     } finally {
@@ -57,17 +55,9 @@ export default function Login({ auth, onLogin }) {
       <section className="panel">
         {auth && <p className="step-label">{t('login_step', { n: 2 })}</p>}
         <WorkshopPicker />
-        {registering ? (
-          <RegisterForm busy={busy} onCancel={() => { setRegistering(false); setError(''); }}
-            onRegister={(body) => identify('/technicians', body)} />
-        ) : (
-          <>
-            <NfcTap busy={busy} onUid={(uid) => identify('/auth/nfc', { uid })} />
-            <p className="divider"><span>{t('or')}</span></p>
-            <PinForm busy={busy} onPin={(pin) => identify('/auth/pin', { pin })} />
-            <button className="link other-user" onClick={() => { setRegistering(true); setError(''); }}>{t('new_technician')}</button>
-          </>
-        )}
+        <NfcTap busy={busy} onUid={(uid) => identify('/auth/nfc', { uid })} />
+        <p className="divider"><span>{t('or')}</span></p>
+        <PinForm busy={busy} onPin={(pin) => identify('/auth/pin', { pin })} />
         {auth && <button className="link other-user" onClick={() => logout(auth)}>
           {t('not_you')}</button>}
       </section>
