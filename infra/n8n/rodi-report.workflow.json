@@ -1,0 +1,108 @@
+{
+  "name": "Rodi Vision · Enviar informe al cliente",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "rodi-report",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "5b0c8f7e-1a01-4d6a-9f00-000000000001",
+      "name": "Webhook informe",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "rodi-report",
+      "credentials": {
+        "httpHeaderAuth": { "id": "", "name": "Rodi X-Rodi-Secret" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Construye el correo a partir del payload del backend (contrato D).\nconst body = $input.first().json.body;\nconst names = { dd: 'Delantera derecha', di: 'Delantera izquierda', td: 'Trasera derecha', ti: 'Trasera izquierda' };\nconst labels = { ok: ['Bien', '#1d9e75'], plan: ['Planificar cambio', '#ba7517'], replace: ['Cambiar', '#d85a30'], illegal: ['Por debajo del mínimo legal', '#a32d2d'] };\nconst esc = (s) => String(s ?? '').replace(/[&<>\"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));\n\nconst rows = (body.tyres || []).map((t) => {\n  const d = t.depth;\n  const [label, color] = d ? (labels[d.status] || [d.status, '#5f5e5a']) : ['Sin medir', '#5f5e5a'];\n  const mm = d ? `${d.min_mm.toFixed(1)} mm` : '—';\n  return `<tr><td style=\"padding:6px 12px\">${names[t.code] || t.code}</td><td style=\"padding:6px 12px\">${mm}</td><td style=\"padding:6px 12px;color:${color};font-weight:bold\">${label}</td></tr>`;\n}).join('');\n\nconst damages = (body.damages || []).length\n  ? '<ul>' + body.damages.map((d) => `<li>${esc(d.description)}</li>`).join('') + '</ul>'\n  : '<p>No se han registrado daños de carrocería.</p>';\n\nconst vehicle = [body.vehicle?.make, body.vehicle?.model].filter(Boolean).join(' ');\nconst html = `\n<div style=\"font-family:Arial,sans-serif;max-width:560px;color:#2c2c2a\">\n  <h2 style=\"margin-bottom:4px\">Informe de inspección · ${esc(vehicle || body.vehicle?.plate)}</h2>\n  <p style=\"margin-top:0;color:#5f5e5a\">Matrícula ${esc(body.vehicle?.plate)}${body.technician ? ' · Revisado por ' + esc(body.technician.name) : ''}</p>\n  <p>Hola ${esc(body.customer?.name || '')},</p>\n  <p style=\"font-size:18px\"><strong>${esc(body.summary?.headline)}</strong></p>\n  <h3>Neumáticos</h3>\n  <table style=\"border-collapse:collapse\">${rows}</table>\n  <h3>Carrocería</h3>\n  ${damages}\n  <p><a href=\"${body.public_url}\" style=\"display:inline-block;padding:10px 18px;background:#185fa5;color:#fff;text-decoration:none;border-radius:6px\">Ver el informe completo</a></p>\n  ${body.pdf_url ? `<p><a href=\"${body.pdf_url}\">Descargar PDF</a></p>` : ''}\n  <p style=\"color:#888780;font-size:12px\">RODI Motor Services</p>\n</div>`;\n\nreturn [{ json: {\n  to: body.customer.email,\n  subject: `Informe de tu ${vehicle || 'vehículo'} (${body.vehicle?.plate}): ${body.summary?.headline}`,\n  html,\n  callback_url: body.callback_url,\n  inspection_id: body.inspection_id,\n} }];"
+      },
+      "id": "5b0c8f7e-1a01-4d6a-9f00-000000000002",
+      "name": "Preparar correo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "fromEmail": "Rodi Vision <no-reply@example.com>",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "5b0c8f7e-1a01-4d6a-9f00-000000000003",
+      "name": "Enviar correo",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [480, 0],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "smtp": { "id": "", "name": "SMTP Rodi" }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Preparar correo').item.json.callback_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'sent', channel: 'email', message_id: $json.messageId ?? null, error: null }) }}",
+        "options": {}
+      },
+      "id": "5b0c8f7e-1a01-4d6a-9f00-000000000004",
+      "name": "Avisar backend: enviado",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, -100],
+      "credentials": {
+        "httpHeaderAuth": { "id": "", "name": "Rodi X-Rodi-Secret" }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Preparar correo').item.json.callback_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'failed', channel: 'email', message_id: null, error: $json.error?.message ?? 'Error al enviar el correo' }) }}",
+        "options": {}
+      },
+      "id": "5b0c8f7e-1a01-4d6a-9f00-000000000005",
+      "name": "Avisar backend: fallo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 100],
+      "credentials": {
+        "httpHeaderAuth": { "id": "", "name": "Rodi X-Rodi-Secret" }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook informe": {
+      "main": [[{ "node": "Preparar correo", "type": "main", "index": 0 }]]
+    },
+    "Preparar correo": {
+      "main": [[{ "node": "Enviar correo", "type": "main", "index": 0 }]]
+    },
+    "Enviar correo": {
+      "main": [
+        [{ "node": "Avisar backend: enviado", "type": "main", "index": 0 }],
+        [{ "node": "Avisar backend: fallo", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

@@ -1,0 +1,114 @@
+"""Envío del informe al cliente por n8n (contrato D de rodi-vision-contexto.md).
+
+1. Al confirmar con `send: true`, el backend marca `delivery.status = sending` y, en segundo plano,
+   hace POST al webhook de n8n con los datos del cliente, el resumen y los enlaces.
+2. n8n envía el correo y llama a `callback_url` con `{status: sent | failed, ...}`.
+3. El backend guarda el resultado en `delivery` (`sent` o `send_failed`).
+"""
+
+import hmac
+from datetime import datetime, timezone
+from typing import Literal
+
+import httpx
+from fastapi import APIRouter, Header
+from pydantic import BaseModel
+
+from backend.app import config
+from backend.app.common import db, fail, first
+
+router = APIRouter(prefix="/api/v1", tags=["delivery"])
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def set_delivery(inspection_id: str, status: str, **extra) -> dict:
+    delivery = {"status": status, "channel": "email", "message_id": None, "error": None, "updated_at": now(), **extra}
+    db().table("inspections").update({"delivery": delivery}).eq("id", inspection_id).execute()
+    return delivery
+
+
+def build_payload(inspection: dict, vehicle: dict | None) -> dict:
+    report = inspection["report"]
+    base = config.PUBLIC_BASE_URL
+    return {
+        "event": "report.confirmed",
+        "inspection_id": inspection["id"],
+        "customer": {
+            "name": vehicle and vehicle["owner_name"],
+            "email": vehicle and vehicle["owner_email"],
+            "phone": vehicle and vehicle["owner_phone"],
+        },
+        "vehicle": {"plate": inspection["plate"], **report["vehicle"]},
+        "technician": report.get("technician"),
+        "summary": report["summary"],
+        "tyres": report["tyres"],
+        "damages": report["damages"],
+        "pdf_url": None,
+        "public_url": f"{base}/r/{inspection['report_token']}",
+        "callback_url": f"{base}/api/v1/inspections/{inspection['id']}/delivery",
+    }
+
+
+def send_report(inspection_id: str) -> None:
+    """Tarea en segundo plano: llama al webhook de n8n. El resultado final llega por el callback."""
+    inspection = first(db().table("inspections").select("*").eq("id", inspection_id).execute().data)
+    if not inspection or inspection["status"] != "confirmed":
+        return
+    vehicle = None
+    if inspection["vehicle_id"]:
+        vehicle = first(
+            db().table("vehicles").select("owner_name,owner_email,owner_phone")
+            .eq("id", inspection["vehicle_id"]).execute().data
+        )
+    if not vehicle or not vehicle["owner_email"]:
+        set_delivery(inspection_id, "send_failed", error="no_customer_email")
+        return
+    if not config.N8N_WEBHOOK_URL or not config.N8N_SECRET:
+        set_delivery(inspection_id, "send_failed", error="n8n_not_configured")
+        return
+    try:
+        response = httpx.post(
+            config.N8N_WEBHOOK_URL,
+            json=build_payload(inspection, vehicle),
+            headers={"X-Rodi-Secret": config.N8N_SECRET},
+            timeout=15,
+        )
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        set_delivery(inspection_id, "send_failed", error=f"webhook: {exc}")
+
+
+def request_delivery(inspection: dict, background_tasks, force: bool = False) -> dict:
+    """Marca el envío como pendiente y lo lanza, salvo que ya esté en curso o enviado (y no se fuerce)."""
+    current = inspection.get("delivery") or {}
+    if not force and current.get("status") in ("sending", "sent"):
+        return current
+    delivery = set_delivery(inspection["id"], "sending")
+    background_tasks.add_task(send_report, inspection["id"])
+    return delivery
+
+
+class DeliveryResult(BaseModel):
+    status: Literal["sent", "failed"]
+    channel: str = "email"
+    message_id: str | None = None
+    error: str | None = None
+
+
+@router.post("/inspections/{inspection_id}/delivery")
+def delivery_callback(inspection_id: str, payload: DeliveryResult, x_rodi_secret: str | None = Header(default=None)):
+    """Callback de n8n con el resultado del envío."""
+    if not config.N8N_SECRET:
+        fail(503, "n8n_not_configured", "Falta N8N_SECRET en el .env del backend.", retryable=True)
+    if not x_rodi_secret or not hmac.compare_digest(x_rodi_secret, config.N8N_SECRET):
+        fail(401, "invalid_secret", "Cabecera X-Rodi-Secret incorrecta.")
+    inspection = first(db().table("inspections").select("id").eq("id", inspection_id).execute().data)
+    if not inspection:
+        fail(404, "inspection_not_found", "Inspección no encontrada.")
+    status = "sent" if payload.status == "sent" else "send_failed"
+    return set_delivery(
+        inspection_id, status, channel=payload.channel, message_id=payload.message_id, error=payload.error
+    )

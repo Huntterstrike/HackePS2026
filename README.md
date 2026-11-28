@@ -1,6 +1,6 @@
 # Rodi Vision · MVP de HackEPS 2026
 
-Prototipo web de inspección de entrada. Registra un vehículo de prueba, adjunta una foto del flanco y otra de la banda de cada rueda y añade un vídeo 360°. Revisa los resultados simulados, corrige las medidas, selecciona los daños y abre el informe generado.
+Prototipo web de inspección de entrada. El técnico se identifica con NFC o PIN, introduce la matrícula, hace una foto de cada rueda y graba un vídeo 360°. Revisa los resultados, corrige las medidas, selecciona los daños y abre el informe generado.
 
 ## Arranque local
 
@@ -14,20 +14,26 @@ python -m venv .venv
 .venv\Scripts\python.exe -m uvicorn backend.main:app --reload --port 8000
 ```
 
-En macOS o Linux, usa `.venv/bin/python` en los dos últimos comandos. La API expone OpenAPI en [localhost:8000/docs](http://localhost:8000/docs).
+En macOS o Linux, usa `.venv/bin/python` en los dos últimos comandos. La API expone OpenAPI en [localhost:8000/docs](http://localhost:8000/docs). Necesita un `.env` en la raíz con las claves de Supabase; detalles en el [README del backend](backend/README.md).
+
+**Terminal 1b, worker de neumáticos** (hasta que esté el de Eric, el falso analiza las fotos):
+
+```powershell
+.venv\Scripts\python.exe -m backend.tools.fake_worker
+```
 
 **Terminal 2, interfaz desde la raíz del repositorio**
 
 ```sh
 npm --prefix frontend ci
 npm --prefix frontend run dev
-# o, sin backend, contra el mock del contrato v2 (solo matrícula + 1 foto por rueda):
+# o, sin backend, contra el mock del contrato v2 del navegador:
 npm --prefix frontend run dev:mock
 ```
 
 **Auth0 (opcional).** Añade al `.env` de la raíz (el mismo que usa el backend) `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID` y `VITE_AUTH0_AUDIENCE` (los da el panel de Auth0; pídeselos a Gaizka). Sin ese archivo la app arranca sin Auth0 y el técnico entra solo con la tarjeta NFC o el PIN. En el móvil, el NFC necesita HTTPS o el flag de Chrome `chrome://flags/#unsafely-treat-insecure-origin-as-secure` con la URL de Vite.
 
-Abre [localhost:5173](http://localhost:5173). Desde un móvil en la misma red, usa la dirección **Network** que muestra Vite. Introduce una matrícula inventada y selecciona fotos y un vídeo de prueba. Las cargas generan metadatos de ejemplo y todos los cambios se guardan en memoria hasta que se reinicia la API. El informe es web. El análisis real, las capturas de evidencia, el visor 3D, el PDF y n8n están pendientes.
+Abre [localhost:5173](http://localhost:5173). Desde un móvil en la misma red, usa la dirección **Network** que muestra Vite. Entra con el PIN `1234` y usa la matrícula `1234ABC` (coche conocido con histórico) o una inventada. Las inspecciones, las fotos y los resultados se guardan en Supabase. El análisis de las fotos lo hace el worker falso y los daños del vídeo salen de un mock. El informe es web. El análisis real, las capturas de evidencia, el visor 3D, el PDF y n8n están pendientes.
 
 ## Ramas de trabajo
 
