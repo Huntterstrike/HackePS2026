@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
+import TyreLoader from '../common/TyreLoader';
+import { NO_POSTER } from './videoPoster';
 
 // Cámara trasera a pantalla completa con una guía para encuadrar la rueda:
 // guide = 'sidewall' (círculo: el flanco, la rueda entera) o 'tread' (franja vertical: la banda de rodadura).
@@ -50,8 +52,11 @@ export default function CameraCapture({ label, guide = 'sidewall', onPhoto, onCl
         </div>
       ) : (
         <>
-          <video ref={video} autoPlay muted playsInline onLoadedMetadata={() => setReady(true)} />
-          <div className={'camera-guide ' + guide} aria-hidden="true"><span>{t('camera_hint_' + guide)}</span></div>
+          {/* Hasta que llega la primera imagen se ve la rueda girando, no el reproductor vacío. */}
+          {!ready && <div className="camera-loading"><TyreLoader label={t('camera_opening')} /></div>}
+          <video ref={video} autoPlay muted playsInline poster={NO_POSTER} className={ready ? '' : 'hidden'}
+            onPlaying={() => setReady(true)} />
+          {ready && <div className={'camera-guide ' + guide} aria-hidden="true"><span>{t('camera_hint_' + guide)}</span></div>}
         </>
       )}
       <div className="camera-bar">

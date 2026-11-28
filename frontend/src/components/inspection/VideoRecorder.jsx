@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
+import TyreLoader from '../common/TyreLoader';
+import { NO_POSTER } from './videoPoster';
 
 const MAX_SECONDS = 60; // el contrato admite vídeos de hasta 60 s
 const TYPES = ['video/mp4', 'video/webm;codecs=vp8', 'video/webm'];
@@ -71,7 +73,10 @@ export default function VideoRecorder({ label, onVideo, onClose, onFallback }) {
         </div>
       ) : (
         <>
-          <video ref={video} autoPlay muted playsInline onLoadedMetadata={() => setReady(true)} />
+          {/* Hasta que llega la primera imagen se ve la rueda girando, no el reproductor vacío. */}
+          {!ready && <div className="camera-loading"><TyreLoader label={t('camera_opening')} /></div>}
+          <video ref={video} autoPlay muted playsInline poster={NO_POSTER} className={ready ? '' : 'hidden'}
+            onPlaying={() => setReady(true)} />
           <div className="record-hint">
             {recording
               ? <span className="rec" role="timer"><span className="rec-dot" aria-hidden="true" />{clock}</span>

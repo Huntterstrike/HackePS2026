@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import CameraCapture from './CameraCapture';
 import VideoRecorder from './VideoRecorder';
+import { NO_POSTER } from './videoPoster';
 
 const stateLabel = { uploading: 'uploading', done: 'received', error: 'retry' };
 
@@ -31,7 +32,7 @@ export default function Capture({ label, type, guide, slot, onFile }) {
       <button type="button" className={'capture ' + (state ?? 'empty')} onClick={() => setCamera(true)}>
         {slot?.preview && (type === 'image'
           ? <img src={slot.preview} alt="" />
-          : <video src={slot.preview} muted playsInline />)}
+          : <video src={slot.preview + '#t=0.1'} muted playsInline preload="metadata" poster={NO_POSTER} />)} {/* #t=0.1: muestra el primer fotograma */}
         <span className="capture-text">
           <strong>{label}</strong>
           <small>{state ? t(stateLabel[state]) : t(type === 'image' ? 'tap_photo' : 'tap_video')}</small>

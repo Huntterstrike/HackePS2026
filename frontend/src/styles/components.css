@@ -367,3 +367,8 @@ a.inspection-row:hover .row-main strong { text-decoration: underline; }
 @keyframes ring { 50% { opacity: .3; } }
 .shutter.record, .shutter.record:not(:disabled):hover { background: #e5322b; }
 .shutter.record.recording { border-radius: 1rem; transform: scale(.8); }
+
+/* Mientras arranca la cámara: fondo negro con la rueda girando (sin el recuadro gris del WebView). */
+.camera video.hidden { visibility: hidden; }
+.camera-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; }
+.camera-loading .tyre-rubber { fill: #3a3b3e; }
