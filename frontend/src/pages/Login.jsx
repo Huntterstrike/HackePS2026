@@ -16,7 +16,7 @@ export default function Login({ auth, onLogin }) {
     setError('');
     try {
       const { technician } = await request(path, { method: 'POST', body });
-      onLogin(technician);
+      onLogin({ ...technician, nfc_uid: body.uid }); // nfc_uid vacío si entró con PIN
     } catch (failure) {
       setError(failure.message);
     } finally {

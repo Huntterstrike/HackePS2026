@@ -1,8 +1,12 @@
+import { useState } from 'react';
 import { languages, useT } from '../../i18n';
+import Avatar from './Avatar';
+import TechnicianCard from './TechnicianCard';
 
-// Cabecera fija con selector de idioma, botón de tema y técnico identificado, común a todas las páginas.
+// Cabecera fija con idioma, tema y la foto del técnico (abre su tarjeta técnica), común a todas las páginas.
 export default function Shell({ children, lang, setLang, theme, setTheme, technician, logout }) {
   const { t } = useT();
+  const [card, setCard] = useState(false);
   const dark = theme === 'dark';
   return (
     <>
@@ -15,18 +19,18 @@ export default function Shell({ children, lang, setLang, theme, setTheme, techni
             </select>
             <button className="icon" aria-label={t(dark ? 'theme_light' : 'theme_dark')}
               onClick={() => setTheme(dark ? 'light' : 'dark')}>{dark ? '☀' : '☾'}</button>
+            {technician && (
+              <button className="user-button" aria-label={t('card_open', { name: technician.name })} onClick={() => setCard(true)}>
+                <Avatar technician={technician} />
+              </button>
+            )}
           </div>
         </div>
-        <div className="demo-label">
-          <span>{t('demo')}</span>
-          {technician && (
-            <span className="session">
-              {technician.name}
-              <button className="link" onClick={logout}>{t('logout')}</button>
-            </span>
-          )}
-        </div>
+        <p className="demo-label">{t('demo')}</p>
       </header>
+      {card && technician && (
+        <TechnicianCard technician={technician} onClose={() => setCard(false)} logout={() => { setCard(false); logout(); }} />
+      )}
       <main>{children}</main>
     </>
   );

@@ -39,6 +39,11 @@ function App() {
   // En el render, para que la primera petición ya lleve la sesión.
   setSession(technician, auth?.isAuthenticated ? () => auth.getAccessTokenSilently() : null);
 
+  // Foto y email salen del perfil de Auth0 (ID token); sin Auth0, la tarjeta muestra las iniciales.
+  function login(tech) {
+    setTech({ ...tech, picture: auth?.user?.picture, email: auth?.user?.email, since: new Date().toISOString() });
+  }
+
   function logout() {
     setTech(null);
     auth?.logout({ logoutParams: { returnTo: window.location.origin } });
@@ -50,7 +55,7 @@ function App() {
   let page;
   if (reportPath) page = <Report token={reportPath[1]} />;
   else if (auth?.isLoading) page = <p className="intro" role="status">…</p>;
-  else if (!signedIn) page = <Login auth={auth} onLogin={setTech} />;
+  else if (!signedIn) page = <Login auth={auth} onLogin={login} />;
   else page = <Inspection />;
 
   return (

@@ -9,7 +9,7 @@ const customers = {
 };
 // Técnicos de la demo. El UID es el número de serie de la tarjeta NFC tal como lo da Web NFC.
 const technicians = [
-  { id: 'tec_1', name: 'Gaizka', role: 'tecnico', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
+  { id: 'tec_1', name: 'Gaizka', role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
 ];
 const inspections = {};
 let technician = null; // el que envía api.js en cada petición
@@ -120,8 +120,8 @@ const routes = [
 
 function identify(match) {
   const found = technicians.find(match) ?? fail('Tarjeta o PIN no reconocidos.');
-  const { id, name, role } = found;
-  return { technician: { id, name, role } };
+  const { id, name, role, workshop } = found;
+  return { technician: { id, name, role, workshop } };
 }
 
 // Claims que la Action de Auth0 añade al access token (docs/CONTRATO.md). Solo se lee, no se verifica la firma.
@@ -136,7 +136,7 @@ function identifyWithAuth0(token, uid) {
   const user = claims(token);
   if (!user[CLAIM + 'nfc_uid']) fail('Tu usuario de Auth0 no tiene tarjeta asociada (falta app_metadata.nfc_uid o la Action).');
   if (user[CLAIM + 'nfc_uid'] !== uid.toLowerCase()) fail('Esta tarjeta no es la de tu usuario.');
-  return { technician: { id: user.sub, name: user[CLAIM + 'name'] ?? user.sub, role: user[CLAIM + 'role'] } };
+  return { technician: { id: user.sub, name: user[CLAIM + 'name'] ?? user.sub, role: user[CLAIM + 'role'], workshop: 'RODI Lleida' } };
 }
 
 export async function mockRequest(path, { method = 'GET', body, technician: current, token } = {}) {
