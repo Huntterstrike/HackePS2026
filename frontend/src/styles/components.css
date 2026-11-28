@@ -53,6 +53,9 @@
 .capture:not(.empty) .capture-text { background: linear-gradient(transparent, #000c); color: #fff; }
 .capture small { font-weight: 500; }
 .capture.done { border-color: var(--accent); }
+/* Flanco y banda lado a lado, para que la rueda quepa en una pantalla sin scroll. */
+.captures.pair { grid-template-columns: 1fr 1fr; }
+.captures.pair .capture { min-height: 11rem; }
 .capture.error { border-color: var(--bad); }
 .capture.uploading small::before { content: '⏳ '; }
 .capture.done small::before { content: '✓ '; }

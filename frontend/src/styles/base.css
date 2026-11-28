@@ -71,7 +71,7 @@ button.secondary:not(:disabled):hover, .button.secondary:hover { background: var
 button:disabled { opacity: .5; cursor: default; }
 .tile button { width: 100%; }
 
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sr-only { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (min-width: 40rem) {
   .wheel-grid, .captures { grid-template-columns: 1fr 1fr; }
