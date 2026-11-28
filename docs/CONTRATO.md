@@ -45,7 +45,8 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
   "vehicle": { "plate": "1234ABC", "make": "SEAT", "model": "Ibiza", "country": "ES" },
   "history": [{ "date": "2026-05-12", "summary": "Cambio de neumáticos delanteros" }],
   "technician": { "id": "tec_1", "name": "Gaizka" },
-  "threshold_mm": 1.6,
+  "threshold_mm": 3,
+  "customer_threshold_mm": 3,
   "tyres": [{
     "code": "di",
     "photos": { "sidewall": { "id": "…", "url": null }, "tread": { "id": "…", "url": null } },
@@ -75,6 +76,9 @@ Plan del equipo: la imagen deja de estimar los milímetros y se usa para el cód
 
 1. **A mano o dictada.** Escribe los tres valores o pulsa «Dictar» y los dice en voz alta («interior 2,1, centro 3, exterior 2,2»). El audio va a `…/caliper`, que devuelve los mm y rellena los mismos campos para que el operario los revise. El frontend admite coma decimal.
 2. **Umbral del cliente.** Si alguna zona queda por debajo de `Inspection.threshold_mm` (umbral de cambio de la ficha del cliente, `vehicles.threshold_mm`; `1.6` si no hay otro), la app pide en esa misma rueda una foto del pie de rey en esa ranura (`…/evidence` con la `zone`). No deja pasar de rueda sin ella.
+   - El **semáforo no cambia**: `depth.status` sigue la tabla fija de la presentación (< 1,6 ilegal, < 3 cambiar, < 4 planificar). La preferencia del cliente es un aviso aparte.
+   - `depth.below_threshold`: `true` si `min_mm` < `threshold_mm` (`null` sin profundidad). `customer_threshold_mm` es el de la ficha, `null` si el cliente no tiene preferencia (entonces `threshold_mm` = 1,6).
+   - Al confirmar, el informe guarda `threshold_mm` (el de la ficha en ese momento) y `summary.customer_threshold` = `null` o `{threshold_mm, tyres: ["td"], message: "Según tu preferencia de cambio a 3 mm, conviene cambiar: trasera derecha."}`. El titular (`headline`) no cambia; el correo y el Telegram de n8n añaden `message` debajo.
 3. **Siguiente rueda.** Al pulsar «Siguiente», el frontend guarda los mm con `PATCH …/tyres/{code}` y `source`. Las fotos siguen analizándose en segundo plano, sin esperar.
 
 Pendiente de acordar con Eric (propuesta en su plan): `depth.wear_pattern`, `depth.below_threshold`, `wear_map` (mapa de calor desde la foto de banda) y el estado del flanco. El frontend los mostrará cuando el backend los devuelva.

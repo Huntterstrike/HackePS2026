@@ -17,13 +17,39 @@ def tread_result(measurements: dict, source: str) -> dict:
 SEVERITY = ["illegal", "replace", "plan", "unknown", "ok"]
 AXLES = {"front": ("dd", "di"), "rear": ("td", "ti")}
 AXLE_NAMES = {"front": "delantero", "rear": "trasero"}
+TYRE_NAMES = {"dd": "delantera derecha", "di": "delantera izquierda", "td": "trasera derecha", "ti": "trasera izquierda"}
 
 
 def worst(statuses) -> str:
     return min(statuses, key=SEVERITY.index, default="unknown")
 
 
-def report_summary(tyres: list[dict], damages: list[dict]) -> dict:
+def below_threshold(depth: dict | None, threshold_mm: float) -> bool | None:
+    """Si la rueda queda por debajo del umbral de cambio del cliente. No cambia el semáforo."""
+    if not depth or depth.get("min_mm") is None:
+        return None
+    return depth["min_mm"] < threshold_mm
+
+
+def customer_notice(tyres: list[dict], threshold_mm: float | None) -> dict | None:
+    """Aviso aparte del semáforo: ruedas por debajo del umbral que el cliente pidió en su ficha.
+
+    `threshold_mm` es el de la ficha (`vehicles.threshold_mm`); sin preferencia no hay aviso.
+    """
+    if threshold_mm is None:
+        return None
+    codes = [tyre["code"] for tyre in tyres if below_threshold(tyre.get("depth"), threshold_mm)]
+    mm = f"{threshold_mm:g}".replace(".", ",")
+    if not codes:
+        message = f"Ninguna rueda está por debajo de tu preferencia de cambio ({mm} mm)."
+    else:
+        names = [TYRE_NAMES.get(code, code) for code in codes]
+        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " y " + names[-1]
+        message = f"Según tu preferencia de cambio a {mm} mm, conviene cambiar: {listed}."
+    return {"threshold_mm": threshold_mm, "tyres": codes, "message": message}
+
+
+def report_summary(tyres: list[dict], damages: list[dict], threshold_mm: float | None = None) -> dict:
     """Resumen para el correo: peor rueda, número de daños y una frase con la recomendación por eje."""
     status = {tyre["code"]: (tyre["depth"] or {}).get("status", "unknown") for tyre in tyres}
     by_axle = {axle: worst(status.get(code, "unknown") for code in codes) for axle, codes in AXLES.items()}
@@ -49,4 +75,6 @@ def report_summary(tyres: list[dict], damages: list[dict]) -> dict:
         "worst_tyre_status": worst(status.values()),
         "damages_count": len(damages),
         "headline": headline,
+        # Preferencia del cliente: aviso aparte, el semáforo y el titular no cambian.
+        "customer_threshold": customer_notice(tyres, threshold_mm),
     }
