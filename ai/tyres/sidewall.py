@@ -306,8 +306,8 @@ def merge_readings(readings: list[SidewallReading]) -> SidewallReading:
             spec.dot = donor.dot
             spec.warnings = [w for w in spec.warnings if w != "dot_not_found"]
             spec.warnings += [w for w in donor.warnings if w.startswith("dot_") and w not in spec.warnings]
-            if spec.raw_text:
-                spec.raw_text = f"{spec.raw_text} DOT {spec.dot.week:02d}{spec.dot.year % 100:02d}"
+            dot_code = f"DOT {spec.dot.week:02d}{spec.dot.year % 100:02d}"
+            spec.raw_text = f"{spec.raw_text} {dot_code}" if spec.raw_text else dot_code
     fragments = [f for r in readings for f in r.fragments]
     return SidewallReading(spec=spec, text_bbox=best.text_bbox, fragments=fragments)
 

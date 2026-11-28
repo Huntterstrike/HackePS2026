@@ -84,6 +84,17 @@ def test_combina_orientaciones():
     assert "dot_not_found" not in merged.warnings
 
 
+def test_combina_orientaciones_sin_medida_conserva_el_texto_del_dot():
+    # IMG_5522: ninguna orientación lee la medida y solo una lee el DOT.
+    from ai.tyres.sidewall import merge_readings
+
+    nada = read([frag("MICHELIN", 1000, 1000)])
+    solo_dot = read([frag("DOT 193 MRE11Y", 1000, 1000), frag("2125", 1350, 1000)])
+    merged = merge_readings([nada, solo_dot]).spec
+    assert (merged.dot.week, merged.dot.year) == (21, 2025)
+    assert merged.raw_text and "2125" in merged.raw_text
+
+
 def test_caja_de_imagen_girada_vuelve_a_la_original():
     from ai.tyres.sidewall import _unrotate_bbox
 
