@@ -10,10 +10,10 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from ai.vehicle360.detector import Segmenter
-from ai.vehicle360.fetch_models import DETECTORS
+from ai.vehicle360.fetch_models import DETECTORS, detector_weights
 from ai.vehicle360.hybrid import combine_video
 from ai.vehicle360.refine import refine_run
-from ai.vehicle360.scan import infer_videos
+from ai.vehicle360.scan import CONFIDENCE, FPS, PART_CONFIDENCE, SIZE, infer_videos
 from backend.app import config
 from backend.app.common import db, first
 from backend.app.gemini import review_walkaround
@@ -35,13 +35,14 @@ def analyze(source, root):
     models = Path(config.WALKAROUND_MODELS)
     parts = Segmenter(models / "car_parts_seg.onnx")
     detectors = {
-        name: (root / name, Segmenter(models / filename, preoptimized=name == "cardd"))
-        for name, filename in DETECTORS.items()
+        name: (root / name, Segmenter(detector_weights(models, name), antialias=name == "cardd"))
+        for name in DETECTORS
     }
-    results = infer_videos(source, detectors, parts, 2, 0.35, 0.3, 640)
+    results = infer_videos(source, detectors, parts, FPS, CONFIDENCE, PART_CONFIDENCE, SIZE)
     for name, result in results.items():
         result["settings"] = {
-            "fps": 2, "size": 640, "confidence": 0.35, "part_confidence": 0.3, "detector": name,
+            "fps": FPS, "size": SIZE, "confidence": CONFIDENCE, "part_confidence": PART_CONFIDENCE,
+            "detector": name,
         }
         (root / name / "result.json").write_text(json.dumps(result), encoding="utf-8")
     combined = root / "combined"

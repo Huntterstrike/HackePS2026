@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Auth0Provider, useAuth0 } from '@auth0/auth0-react';
 import { setSession } from './api';
 import { App as NativeApp } from '@capacitor/app';
-import { NATIVE, listenForCallback, logout as auth0Logout, redirectUri } from './auth0';
+import { NATIVE, listenForCallback, redirectUri } from './auth0';
 import { LangContext, initialLang } from './i18n';
 import Shell from './components/common/Shell';
 import Home from './pages/Home';
@@ -69,6 +69,15 @@ function App() {
     setTech({ ...tech, name, username, picture: auth?.user?.picture, since: new Date().toISOString() });
   }
 
+  // Recepción: registra la entrada y la asigna a un mecánico; no hace la revisión.
+  const reception = technician?.role === 'recepcion';
+  const [notice, setNotice] = useState('');
+  function assigned(message) {
+    setNotice(message);
+    setInspecting(false);
+    forgetInspection();
+  }
+
   // Sale de la inspección sin perderla: sigue en el backend y se retoma desde la lista de hoy.
   function goHome() {
     setInspecting(false);
@@ -76,11 +85,11 @@ function App() {
     if (window.location.pathname !== '/') window.location.assign('/');
   }
 
+  // «Salir»: solo quita a la persona; la sesión de Auth0 es la del taller (la cierra el jefe desde el login).
   function logout() {
     setTech(null);
     setInspecting(false);
     forgetInspection();
-    if (auth) auth0Logout(auth);
   }
 
   // El informe es público: el cliente lo abre sin iniciar sesión.
@@ -90,8 +99,9 @@ function App() {
   if (reportPath) page = <Report token={reportPath[1]} home={Boolean(signedIn)} />;
   else if (auth?.isLoading) page = <p className="intro" role="status">…</p>;
   else if (!signedIn) page = <Login auth={auth} onLogin={login} />;
-  else if (!inspecting) page = <Home technician={technician} onStart={() => setInspecting(true)} />;
-  else page = <Inspection />;
+  else if (!inspecting) page = <Home technician={technician} reception={reception} notice={notice}
+    onStart={() => { setNotice(''); setInspecting(true); }} />;
+  else page = <Inspection reception={reception} onAssigned={assigned} />;
   onBack.current = signedIn && inspecting && !reportPath ? goHome : null;
 
   return (

@@ -35,6 +35,82 @@ class VideoDetectionTests(TestCase):
         self.assertAlmostEqual(nw, 0.25)
         self.assertAlmostEqual(nh, 0.9)
 
+    def test_antialiased_shrinking_removes_patterns_finer_than_the_input(self):
+        # Two-pixel stripes shrunk three times: sampling turns them into a false full-contrast
+        # pattern, while averaging fades them towards grey.
+        stripes = np.zeros((960, 480, 3), dtype=np.uint8)
+        stripes[:, np.arange(480) % 4 < 2] = 255
+        sampled, _ = Segmenter.prepare(stripes, 320)
+        averaged, _ = Segmenter.prepare(stripes, 320, antialias=True)
+        self.assertGreater(sampled.std(), 0.45)
+        self.assertLess(averaged.std(), 0.2)
+        same_size, _ = Segmenter.prepare(stripes, 960)
+        np.testing.assert_array_equal(Segmenter.prepare(stripes, 960, antialias=True)[0], same_size)
+
+    def test_detection_only_copy_keeps_boxes_and_scores_and_drops_the_mask_branch(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        import onnx
+        from onnx import TensorProto, helper
+
+        from ai.vehicle360.fetch_models import BOXES, DETECTORS, detection_only, detector_weights
+
+        def weight(name, channels):
+            values = np.random.default_rng(len(name)).random((channels, 3, 1, 1), dtype=np.float32)
+            return helper.make_tensor(name, TensorProto.FLOAT, values.shape, values.ravel())
+
+        def shape(name, dims):
+            return helper.make_tensor(name, TensorProto.INT64, [len(dims)], dims)
+
+        # A segmentation export in miniature: boxes, class scores and mask coefficients share
+        # one output and the mask prototypes leave through another.
+        nodes = [
+            helper.make_node("Conv", ["images", "w_box"], ["box_map"]),
+            helper.make_node("Conv", ["images", "w_cls"], ["cls_map"]),
+            helper.make_node("Conv", ["images", "w_mask"], ["mask_map"]),
+            helper.make_node("Conv", ["images", "w_proto"], ["output1"]),
+            helper.make_node("Reshape", ["box_map", "flat4"], ["boxes"]),
+            helper.make_node("Reshape", ["cls_map", "flat2"], ["logits"]),
+            helper.make_node("Sigmoid", ["logits"], ["scores"]),
+            helper.make_node("Reshape", ["mask_map", "flat3"], ["coefficients"]),
+            helper.make_node("Concat", ["boxes", "scores", "coefficients"], ["output0"], axis=1),
+        ]
+        graph = helper.make_graph(
+            nodes, "mini",
+            [helper.make_tensor_value_info("images", TensorProto.FLOAT, [1, 3, "height", "width"])],
+            [helper.make_tensor_value_info("output0", TensorProto.FLOAT, [1, 9, "anchors"]),
+             helper.make_tensor_value_info("output1", TensorProto.FLOAT, [1, 5, "height", "width"])],
+            [weight("w_box", 4), weight("w_cls", 2), weight("w_mask", 3), weight("w_proto", 5),
+             shape("flat4", [1, 4, -1]), shape("flat2", [1, 2, -1]), shape("flat3", [1, 3, -1])],
+        )
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)], ir_version=9)
+        entry = model.metadata_props.add()
+        entry.key, entry.value = "names", "{0: 'dent', 1: 'scratch'}"
+
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            source = folder / DETECTORS["cardd"]
+            onnx.save(model, str(source))
+            self.assertEqual(detector_weights(folder, "cardd"), source)
+            detection_only(source, folder / BOXES["cardd"])
+            self.assertEqual(detector_weights(folder, "cardd"), folder / BOXES["cardd"])
+
+            image = np.random.default_rng(3).random((1, 3, 640, 640), dtype=np.float32)
+            reduced = Segmenter(folder / BOXES["cardd"])
+            full = Segmenter(source)
+            self.assertEqual(reduced.labels, {0: "dent", 1: "scratch"})
+            self.assertEqual([output.name for output in reduced.session.get_outputs()], ["output0"])
+            rows = reduced.session.run(None, {"images": image})[0]
+            np.testing.assert_allclose(rows, full.session.run(None, {"images": image})[0][:, :6], rtol=1e-6)
+            # Without the prototypes the copy has nothing left of the mask branch.
+            remaining = {item.name for item in onnx.load(str(folder / BOXES["cardd"])).graph.initializer}
+            self.assertEqual(remaining, {"w_box", "w_cls", "flat4", "flat2"})
+            detections, prototypes = reduced.detect(image, 0.5)
+            self.assertIsNone(prototypes)
+            self.assertEqual([(d.label, d.box) for d in detections],
+                             [(d.label, d.box) for d in full.detect(image, 0.5)[0]])
+
     def test_overlapping_crops_map_detection_to_the_original_frame(self):
         from ai.vehicle360.scan import detect_in_crops
 
@@ -231,6 +307,49 @@ class VideoDetectionTests(TestCase):
             for path, model in models.values():
                 self.assertEqual(model.detect.call_count, 1)
                 self.assertTrue((path / "frames" / "000000.jpg").is_file())
+
+    def test_damage_runs_at_the_requested_size_and_panels_keep_theirs(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from ai.vehicle360.scan import infer_videos
+
+        class RecordingModel:
+            fixed_size = None
+
+            def __init__(self, detections):
+                self.detections, self.sizes = detections, []
+
+            def prepare_input(self, frame, size):
+                self.sizes.append(size)
+                return Segmenter.prepare(frame, size)
+
+            def detect(self, inputs, confidence):
+                return list(self.detections), np.ones((1, 8, 8))
+
+        def scan(shape, cpus=1):
+            frame = np.random.default_rng(7).integers(0, 256, (*shape, 3), dtype=np.uint8)
+            frames = [(index * 15, index / 2, frame) for index in range(3)]
+            damage = RecordingModel([Detection("scratch", 0.9, Box(32, 32, 96, 96))])
+            other = RecordingModel([])
+            parts = RecordingModel([])
+            with (
+                TemporaryDirectory() as temp,
+                patch("ai.vehicle360.scan.iter_frames", return_value=iter(frames)),
+                patch("ai.vehicle360.scan.available_cpus", return_value=cpus),
+            ):
+                root = Path(temp)
+                models = {"cardd": (root / "cardd", damage), "colcar": (root / "colcar", other)}
+                result = infer_videos("mock", models, parts, 2, 0.35, 0.3, 960)
+            return result, damage.sizes, parts.sizes
+
+        result, damage_sizes, part_sizes = scan((1280, 720))
+        self.assertEqual(damage_sizes, [960] * 3)
+        self.assertEqual(part_sizes, [640] * 3)
+        self.assertEqual(result["cardd"]["frames_analyzed"], 3)
+        # Running the detectors side by side on a larger machine gives the same result.
+        self.assertEqual(scan((1280, 720), cpus=64)[0], result)
 
     def test_auto_review_uses_crops_and_preserves_candidates_on_partial_failure(self):
         from pathlib import Path

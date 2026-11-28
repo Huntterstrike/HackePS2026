@@ -12,7 +12,30 @@ python -m ai.vehicle360.fetch_models
 python -m ai.vehicle360.scan ../info/videos-360/angel.mp4 --output data/raw/vehicle360/prova-01
 ```
 
-Fes servir un directori de sortida nou per a cada prova. `--fps`, `--size`, `--confidence` i `--part-confidence` permeten ajustar el mostreig, la resolució i els llindars. La mida per defecte és 640 píxels pel costat més llarg. Els pesos ocupen uns 260 MB i només es descarreguen un cop. Els vídeos, pesos i resultats es queden al PC durant l'execució.
+Fes servir un directori de sortida nou per a cada prova. `--fps`, `--size`, `--confidence` i `--part-confidence` permeten ajustar el mostreig, la resolució i els llindars. El detector de danys treballa per defecte a 960 píxels pel costat més llarg, també amb vídeos més petits. El de peces es queda a 640. Els pesos ocupen uns 260 MB i només es descarreguen un cop. Els vídeos, pesos i resultats es queden al PC durant l'execució.
+
+## Resolució i velocitat
+
+La mida de 960 píxels surt d'una revisió visual de 370 marques proposades pel detector en 14 vídeos: els cinc del repte i nou gravacions de mòbil a 1080p. Contenen 36 danys reals diferents. La taula és la mitjana de dues fases de mostreig a 2 fps amb llindar 0,35.
+
+| Mida | Danys reals trobats | Falsos avisos de ratllada o esquerda | Avisos de vidre o far |
+| --- | ---: | ---: | ---: |
+| 640 | 9 de 36 | 67,5 | 42,5 |
+| 960 | 17,5 de 36 | 38,5 | 18,5 |
+| 1280 | 21 de 36 | 57,5 | 20,5 |
+
+Als cinc vídeos del repte, amb menys resolució i poca llum, cap mida troba les ratllades anotades. La confiança del model no separa els danys reals dels reflexos, emblemes i juntes, de manera que cada candidat continua necessitant la revisió de Gemini i del mecànic.
+
+`fetch_models` desa, al costat de cada detector de danys, una còpia sense la branca de màscares (`car_damage_boxes.onnx` i `car_defects_boxes.onnx`). La còpia retorna les mateixes caixes en un terç menys de temps, i l'anàlisi la fa servir quan existeix. Si ja tenies els models baixats, torna a executar la instal·lació de dependències i `fetch_models` (també amb `--detector colcar`) per crear-les. Sense les còpies, l'anàlisi fa servir els models complets i dona el mateix resultat més a poc a poc. Amb vuit CPU o més, els dos detectors de danys treballen alhora.
+
+Temps d'anàlisi en un portàtil (Ryzen 7 4800H) amb dos vídeos de 26 i 33 s, 120 fotogrames en total. El nombre de CPU es va limitar amb `PYTHON_CPU_COUNT`.
+
+| CPU disponibles | Abans, a 640 píxels | Ara, a 960 píxels |
+| --- | ---: | ---: |
+| 2 | 1,75 s per fotograma | 1,81 s per fotograma |
+| 8 | 1,09 s per fotograma | 1,18 s per fotograma |
+
+El job `rodi-360-worker` de Cloud Run té 2 CPU i 4 GiB. Amb 8 CPU, l'anàlisi d'un vídeo trigaria un terç menys que ara.
 
 ## Mode amb retalls i comparativa
 
@@ -56,7 +79,7 @@ coincidències temporals encara requereixen comprovació visual.
 ## Detector alternatiu
 
 `--detector colcar` selecciona ColCar, un detector YOLO11m-seg amb entrada fixa
-de 640 × 640. Manté el mateix segmentador de peces que el detector CarDD per
+de 640 × 640, que no fa cas de `--size`. Manté el mateix segmentador de peces que el detector CarDD per
 poder comparar la detecció per separat. [Model ColCar](https://huggingface.co/beaunix/colcar-vision)
 
 ```powershell

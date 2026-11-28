@@ -83,6 +83,7 @@ Plan del equipo: la imagen deja de estimar los milímetros y se usa para el cód
 
 Mapa de calor y patrón de desgaste (implementado, `rules.with_wear_map`): en cuanto la rueda tiene los mm (dictados o escritos), `depth` lleva también:
 
+- `sidewall_condition` (grietas, cortes, bultos) es orientativo: lo confirma el mecánico.
 - `depth.wear_pattern`: `uniform | center | both_edges | inner_edge | outer_edge | patchy` (centro gastado = presión alta, bordes = presión baja, un lado = alineación).
 - `depth.wear_map`: `{photo_id, tyre_bbox [x, y, w, h] 0–1, rows: 4, cols: 6, values, source: "caliper", confidence: "high", wear_pattern, twi_at_surface, warnings}`. `values` va de 0 (nuevo, 8 mm) a 1 (en el mínimo legal, 1,6 mm), columnas de interior a exterior, interpolado de los tres mm. Para pintarlo: 6 franjas verticales sobre `tyre_bbox` en la foto de banda. `warnings` puede traer `photo_caliper_mismatch` (la foto y lo dictado difieren 2 mm o más).
 - Sin mm no hay mapa: el que sale solo de la foto no es fiable y no se enseña.
@@ -136,7 +137,7 @@ Cada rueda expone, además de `spec` (con `brand` y `model`), lo que devuelve el
 
 - `sidewall_condition`: `status` `ok | warning | damaged | unknown` (`unknown` = el flanco no se ve bien; nunca `ok` sin verlo) y `findings` con `type` (`crack | cut | bulge | puncture | abrasion | other`), `severity`, `description` y `bbox` `[x, y, w, h]` 0–1 sobre la foto del flanco.
 - `text_bbox` / `dot_bbox`: dónde están la medida y el DOT en la foto del flanco (0–1), para pintarlos.
-- `warnings` que el front debe enseñar: `size_not_read` (repetir la foto del flanco o meter la medida a mano), `dot_unverified` ("DOT sin confirmar, revísalo"), `dot_read_by_ocr` (informativo), `invalid_image` / `low_quality_image` (repetir la foto) y, de la banda, `twi_at_surface` (un testigo de 1,6 mm está a ras: avisar de posible rueda bajo el mínimo legal).
+- `warnings` que el front debe enseñar: `size_not_read` (repetir la foto del flanco o meter la medida a mano), `dot_from_ai` ("DOT leído por la IA, confírmalo"; Gemini 4 Hydrogen, 27/30 bien y ninguno erróneo en las fotos validadas), `dot_not_found` (no hay fecha en esa cara: p. ej. solo `DOT U3AE 1DW`, que son códigos de fábrica), `invalid_image` / `low_quality_image` (repetir la foto) y, de la banda, `twi_at_surface` (un testigo de 1,6 mm está a ras: avisar de posible rueda bajo el mínimo legal).
 - El worker no mide `depth`: la profundidad la dicta el operario con el pie de rey. El mapa de calor se calcula con esos mm (ver arriba, `depth.wear_map`).
 
 ## Envío del informe por n8n (implementado en el backend)
@@ -353,3 +354,31 @@ Cada rueda del informe lleva `depth.wear_map` (de `ai/tyres`, 4 × 6, columnas d
 ### Ficha de una matrícula conocida
 
 `GET /vehicles/{plate}` devuelve `{plate, make, model, color, year, owner_email, owner_dni_hint}` (el DNI solo con sus 4 últimos caracteres: `•••••678Z`) para que el técnico compruebe la ficha. `POST /inspections` con una matrícula conocida guarda en `vehicles` los campos que lleguen (correo, marca, color, año, modelo y DNI válido); lo que no llega no se borra.
+
+### Recepción y mecánico
+
+Los técnicos tienen `role`: `recepcion` o `tecnico` (mecánico). Recepción registra la entrada y la asigna:
+
+| Método y ruta | Entrada | Salida |
+| --- | --- | --- |
+| `GET /api/v1/technicians` | — | `200 [{id, name, busy, done, recommended}]`: los mecánicos con su carga de hoy (`busy` = en curso o por revisar, `done` = confirmados); `recommended` = el más libre (empate: el que menos ha hecho) |
+| `POST /api/v1/inspections` | lo de siempre + `assigned_to` (id del mecánico) | `201 Inspection` con `technician` = el mecánico; se guarda `received_by` = quien la registró |
+
+`GET /inspections`: recepción ve todas las del taller; el mecánico, las suyas. Cada fila lleva `technician: {id, name}` y `received` (la registró recepción). El frontend muestra «Asignada» al mecánico y, al tocarla, empieza por las ruedas. Usuario de demo: «Marta (recepción)», PIN `5678` (migración `16_reception_assignment.sql`).
+
+### Auth0 = la cuenta del taller
+
+La cuenta de Auth0 identifica al **taller**, no a la persona: el jefe de taller o recepción la activa una vez en cada dispositivo (p. ej. con un alias del correo del responsable, `nombre+rodilleida@gmail.com`) y la sesión se queda. Cada persona se identifica con su tarjeta NFC o su PIN; «Salir» solo quita a la persona. En producción, el `sub` de esa cuenta tiene que estar en `AUTH0_OPERATOR_SUBJECTS` (Cloud Run). El alta de técnicos ya no ata el técnico a la cuenta de Auth0, y cualquier cuenta autorizada del taller puede ver y enviar por correo los informes confirmados.
+
+### Varios centros
+
+Tabla `workshops` (`lleida` = RODI Lleida, `tarragona` = RODI Tarragona) con `auth0_sub` = la cuenta de Auth0 de cada centro. Técnicos e inspecciones llevan `workshop_id`; clientes, vehículos e historial se comparten en toda la red. El centro de cada petición (`backend/app/workshops.py`): el de la cuenta de Auth0 del dispositivo, vinculada a mano (`auth0_sub`) o **por su correo**, que lleva el centro antes de la @ (`taller+rodilleida@gmail.com` → Lleida, `taller+roditarragona@gmail.com` → Tarragona; el correo sale del claim `https://rodi-vision/name` de la Action o de `/userinfo`); si no, la cabecera `X-Workshop-Id` (el que se elige en el dispositivo, en la pantalla de la tarjeta); si no, Lleida.
+
+| Método y ruta | Salida |
+| --- | --- |
+| `GET /api/v1/workshops` | `200 [{id, name}]` |
+| `GET /api/v1/workshops/current` | `200 {id, name, source}`; `source` = `account`, `device` o `default` |
+
+Una tarjeta o PIN de otro centro da `403 other_workshop`. `GET /technicians`, `GET /inspections` y la asignación solo ven el propio centro; asignar a un mecánico de otro centro da `422 other_workshop`. Personal de demo de Tarragona: Laura (recepción, PIN `6789`) y los mecánicos Jordi Vidal (`4321`), Núria Puig (`4322`) y Sergi Ferrer (`4323`). Lleida: Marta (recepción, `5678`) y los mecánicos del equipo. Con el correo no hace falta vincular nada (si un correo no lleva el centro: `update workshops set auth0_sub = 'auth0|…' where id = 'lleida';`). En producción, el `sub` de cada cuenta de centro tiene que estar en `AUTH0_OPERATOR_SUBJECTS`.
+
+**Alta de técnicos:** solo recepción, en su centro (`POST /technicians` con `X-Technician-Id` de recepción; si no, `403 reception_only`). En la app, «Dar de alta un técnico» está en el inicio de recepción; la pantalla de la tarjeta ya no permite darse de alta.

@@ -13,6 +13,7 @@ from backend.app.auth import router as auth_router, technicians_router
 from backend.app.delivery import router as delivery_router
 from backend.app.inspections import router as inspections_router
 from backend.app.tyres import router as tyres_router
+from backend.app.workshops import router as workshops_router
 
 log = logging.getLogger("rodi")
 
@@ -20,13 +21,14 @@ app = FastAPI(title="Rodi Vision · API", docs_url=None if config.REQUIRE_AUTH0 
 app.middleware("http")(require_operator)
 app.add_middleware(
     CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Technician-Id"],
+    allow_headers=["Authorization", "Content-Type", "X-Technician-Id", "X-Workshop-Id"],
 )
 app.include_router(auth_router)
 app.include_router(technicians_router)
 app.include_router(inspections_router)
 app.include_router(delivery_router)
 app.include_router(tyres_router)
+app.include_router(workshops_router)
 
 
 def error_response(status: int, code: str, message: str, retryable: bool, **extra) -> JSONResponse:

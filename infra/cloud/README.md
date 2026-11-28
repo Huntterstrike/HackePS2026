@@ -48,7 +48,7 @@ GitHub se autentica en Google Cloud mediante Workload Identity Federation. El pr
 
 ## Worker de neumáticos (`rodi-tyre-worker`)
 
-Funciona igual que el job del 360: al crear un trabajo de rueda en `tyre_jobs`, la API arranca el Cloud Run Job `rodi-tyre-worker` (`backend/app/tyres.py`, `launch_tyre_worker`). El job ejecuta `python -m ai.tyres.worker --drain`: procesa lo pendiente y termina. Varias ejecuciones a la vez no se pisan porque `claim_tyre_job` es atómico. La imagen es la etapa `tyre-worker` del `Dockerfile` (la de la API más `pillow-heif`; sin PaddleOCR, así que el DOT sale como `dot_unverified`).
+Funciona igual que el job del 360: al crear un trabajo de rueda en `tyre_jobs`, la API arranca el Cloud Run Job `rodi-tyre-worker` (`backend/app/tyres.py`, `launch_tyre_worker`). El job ejecuta `python -m ai.tyres.worker --drain`: procesa lo pendiente y termina. Varias ejecuciones a la vez no se pisan porque `claim_tyre_job` es atómico. La imagen es la etapa `tyre-worker` del `Dockerfile` (la de la API más `pillow-heif`). Lee el flanco con Gemini (`GEMINI_TYRE_MODEL`, por defecto `gemini-4-hydrogen`) con el secreto `rodi-gemini-api-key`.
 
 El workflow construye y publica `tyre-worker:$GITHUB_SHA` en cada push a `main` y actualiza el job **si ya existe**; si falla o no existe, el resto del despliegue sigue igual. Hay que crearlo una vez a mano (sustituye `SHA` por el commit de `main` ya desplegado, y `SA_DEL_JOB` / `SA_DE_LA_API` por las identidades de ejecución que ya usan `rodi-360-worker` y `rodi-api`):
 

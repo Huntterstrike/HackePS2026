@@ -34,7 +34,8 @@ function remember(value) {
 // Desde la lista de hoy: retoma la inspección de esa matrícula (la revisión si ya está lista).
 export function resumeInspection(item) {
   // El paso se calcula al cargar la inspección: donde se dejó, no siempre desde la primera rueda.
-  remember({ plate: item.plate, country: item.country, step: 'auto', briefed: true,
+  // Recién asignada por recepción: empieza por el aviso de las ruedas giradas.
+  remember({ plate: item.plate, country: item.country, step: 'auto', briefed: !(item.received && item.status === 'draft'),
     confirmedId: item.report_url ? item.id : undefined, reportUrl: item.report_url ?? undefined });
 }
 
@@ -67,7 +68,8 @@ function slotsFrom(inspection) {
 }
 
 // Página del mecánico: guarda el estado de la inspección y decide qué paso se ve.
-export default function Inspection() {
+// reception: recepción registra la entrada y la asigna a un mecánico (onAssigned con el aviso); no hace la revisión.
+export default function Inspection({ reception = false, onAssigned }) {
   const { t } = useT();
   const [inspection, setInspection] = useState(null);
   const [step, setStep] = useState(0);
@@ -76,6 +78,10 @@ export default function Inspection() {
   const [slots, setSlots] = useState({}); // archivo elegido por hueco: { tyre1: { preview, state }, video: … }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [mechanics, setMechanics] = useState(null); // recepción: a quién se puede asignar la entrada
+  useEffect(() => {
+    if (reception) request('/technicians').then(setMechanics, () => setMechanics([]));
+  }, [reception]);
   const [resuming, setResuming] = useState(() => Boolean(savedInspection()));
   const [country, setCountry] = useState(); // país de la matrícula elegido; el backend aún no lo devuelve
   // Contrato v2: todo cuelga de la matrícula (docs/CONTRATO.md).
@@ -172,7 +178,12 @@ export default function Inspection() {
 
   function create(body) {
     return run(async () => {
-      setInspection(await request('/inspections', { method: 'POST', body }));
+      const created = await request('/inspections', { method: 'POST', body });
+      if (reception) {
+        onAssigned(t('entry_assigned', { plate: created.vehicle.plate, name: created.technician?.name ?? '' }));
+        return;
+      }
+      setInspection(created);
       setCountry(body.country);
       setStep(1);
     });
@@ -234,7 +245,7 @@ export default function Inspection() {
   if (resuming) {
     content = <TyreLoader label={t('resuming')} />;
   } else if (!inspection) {
-    content = <VehicleForm busy={busy} lookup={lookup} create={create} />;
+    content = <VehicleForm busy={busy} lookup={lookup} create={create} mechanics={reception ? mechanics ?? [] : null} />;
   } else if (inspection.status === 'confirmed') {
     content = <ConfirmedStep inspectionId={inspection.id} reportUrl={inspection.report.public_url} initialDelivery={inspection.delivery} />;
   } else if (!briefed) {

@@ -1,14 +1,26 @@
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import json
 import math
-from dataclasses import replace
 from pathlib import Path
 
 import cv2
 
-from ai.vehicle360.detector import Box, Observation, Segmenter, assign_part, damage_type, merge
+from ai.vehicle360.detector import (
+    Box, Observation, Segmenter, assign_part, available_cpus, damage_type, merge, session_threads,
+)
 from ai.vehicle360.evidence import crop_sharpness
-from ai.vehicle360.fetch_models import DEFAULT_MODELS, DETECTORS
+from ai.vehicle360.fetch_models import DEFAULT_MODELS, DETECTORS, detector_weights
+
+
+FPS = 2
+# On sharp phone footage 960 px finds about twice the real marks of 640 px, with fewer false alarms.
+# Smaller recordings are enlarged to it too: at their own size compression noise adds false marks.
+SIZE = 960
+PART_SIZE = 640
+CONFIDENCE = 0.35
+PART_CONFIDENCE = 0.3
 
 
 def iter_frames(video_path, sample_fps):
@@ -80,7 +92,23 @@ def infer_video(
     )["single"]
 
 
+def detect_frame(frame, model, size, confidence, crops):
+    """Detections with boxes normalized to the frame."""
+    if crops:
+        return detect_in_crops(frame, model, size, confidence)
+    inputs, transform = model.prepare_input(frame, size)
+    detections, _ = model.detect(inputs, confidence)
+    found = []
+    for damage in detections:
+        x, y, w, h = transform.normalized(damage.box)
+        if w > 0 and h > 0:
+            found.append(replace(damage, box=Box(x, y, x + w, y + h), coefficients=None))
+    return found
+
+
 def infer_videos(video_path, detectors, part_model, fps, confidence, part_confidence, size, crops=False):
+    """`size` is the long side for the damage detectors; panels keep the size their model was trained at."""
+    part_size = min(PART_SIZE, size)
     tracks = {name: [] for name in detectors}
     outputs = {}
     for name, (output, _) in detectors.items():
@@ -89,51 +117,44 @@ def infer_videos(video_path, detectors, part_model, fps, confidence, part_confid
         frames.mkdir()
         outputs[name] = frames
 
+    # Inference releases the GIL, so with enough cores the detectors run side by side.
+    side_by_side = len(detectors) > 1 and available_cpus() >= len(detectors) * session_threads()
     frames_analyzed = 0
-    for index, seconds, frame in iter_frames(video_path, fps):
-        frames_analyzed += 1
-        panel_result = None
-        encoded = None
-        frame_name = f"{index:06d}.jpg"
-        frame_url = f"frames/{frame_name}"
-        for name, (_, damage_model) in detectors.items():
-            if crops:
-                candidates = detect_in_crops(frame, damage_model, size, confidence)
-            else:
-                damage_input, damage_transform = damage_model.prepare_input(frame, size)
-                candidates, _ = damage_model.detect(damage_input, confidence)
-            if not candidates:
-                continue
-
-            same_input = not crops and damage_model.fixed_size == part_model.fixed_size
-            if panel_result is None:
-                if same_input:
-                    part_input, part_transform = damage_input, damage_transform
-                else:
-                    part_input, part_transform = part_model.prepare_input(frame, size)
-                panels, prototypes = part_model.detect(part_input, part_confidence)
-                panel_result = (panels, prototypes, part_transform, part_input.shape[2:])
-            panels, prototypes, part_transform, part_shape = panel_result
-
-            detector_tracks = tracks[name]
-            for damage in candidates:
-                bbox = damage.box.xywh() if crops else damage_transform.normalized(damage.box)
-                x, y, w, h = bbox
-                if w <= 0 or h <= 0:
+    with ThreadPoolExecutor(max_workers=len(detectors) if side_by_side else 1) as pool:
+        for index, seconds, frame in iter_frames(video_path, fps):
+            frames_analyzed += 1
+            jobs = {
+                name: pool.submit(detect_frame, frame, damage_model, size, confidence, crops)
+                for name, (_, damage_model) in detectors.items()
+            }
+            panel_result = None
+            encoded = None
+            frame_name = f"{index:06d}.jpg"
+            frame_url = f"frames/{frame_name}"
+            for name, job in jobs.items():
+                candidates = job.result()
+                if not candidates:
                     continue
-                original_box = damage.box if crops else Box(x, y, x + w, y + h)
-                part_box = damage.box if same_input else part_transform.pixel_box(original_box)
-                part = assign_part(part_box, panels, prototypes, part_shape)
-                observation = Observation(seconds, damage, part, frame_name, bbox, crop_sharpness(frame, bbox))
-                merge(detector_tracks, observation)
+                if panel_result is None:
+                    part_input, part_transform = part_model.prepare_input(frame, part_size)
+                    panels, prototypes = part_model.detect(part_input, part_confidence)
+                    panel_result = (panels, prototypes, part_transform, part_input.shape[2:])
+                panels, prototypes, part_transform, part_shape = panel_result
 
-            if any(view["frame_url"] == frame_url for track in detector_tracks for view in track.views):
-                if encoded is None:
-                    ok, jpeg = cv2.imencode(".jpg", frame)
-                    if not ok:
-                        raise RuntimeError("No s'ha pogut desar el fotograma.")
-                    encoded = jpeg.tobytes()
-                (outputs[name] / frame_name).write_bytes(encoded)
+                detector_tracks = tracks[name]
+                for damage in candidates:
+                    bbox = damage.box.xywh()
+                    part = assign_part(part_transform.pixel_box(damage.box), panels, prototypes, part_shape)
+                    observation = Observation(seconds, damage, part, frame_name, bbox, crop_sharpness(frame, bbox))
+                    merge(detector_tracks, observation)
+
+                if any(view["frame_url"] == frame_url for track in detector_tracks for view in track.views):
+                    if encoded is None:
+                        ok, jpeg = cv2.imencode(".jpg", frame)
+                        if not ok:
+                            raise RuntimeError("No s'ha pogut desar el fotograma.")
+                        encoded = jpeg.tobytes()
+                    (outputs[name] / frame_name).write_bytes(encoded)
 
     if not frames_analyzed:
         raise ValueError("El vídeo no conté fotogrames que es puguin llegir.")
@@ -171,11 +192,11 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="Directori nou per al JSON i els fotogrames.")
     parser.add_argument("--models", type=Path, default=DEFAULT_MODELS)
     parser.add_argument("--detector", choices=DETECTORS, default="cardd")
-    parser.add_argument("--fps", type=float, default=2)
-    parser.add_argument("--size", type=int, default=640, help="Mida del costat més llarg en píxels.")
+    parser.add_argument("--fps", type=float, default=FPS)
+    parser.add_argument("--size", type=int, default=SIZE, help="Mida del costat més llarg en píxels.")
     parser.add_argument("--crops", action="store_true", help="Analitza dos retalls solapats.")
-    parser.add_argument("--confidence", type=float, default=0.35)
-    parser.add_argument("--part-confidence", type=float, default=0.3)
+    parser.add_argument("--confidence", type=float, default=CONFIDENCE)
+    parser.add_argument("--part-confidence", type=float, default=PART_CONFIDENCE)
     args = parser.parse_args()
     if not args.video.is_file():
         parser.error("El vídeo no existeix.")
@@ -187,15 +208,14 @@ def main():
     if args.size < 320 or args.size > 1280 or args.size % 32:
         parser.error("--size ha de ser múltiple de 32 entre 320 i 1280.")
 
-    damage_filename = DETECTORS[args.detector]
-    for name in (damage_filename, "car_parts_seg.onnx"):
-        if not (args.models / name).is_file():
+    damage_weights = detector_weights(args.models, args.detector)
+    for path in (damage_weights, args.models / "car_parts_seg.onnx"):
+        if not path.is_file():
             parser.error(f"Falten els models. Executa python -m ai.vehicle360.fetch_models --detector {args.detector}.")
 
     try:
-        damage = Segmenter(args.models / damage_filename, preoptimized=args.detector == "cardd")
-        if damage.fixed_size is not None and args.size != damage.fixed_size:
-            parser.error(f"El detector {args.detector} requereix --size {damage.fixed_size}.")
+        # A fixed-input detector such as ColCar keeps its own size whatever --size says.
+        damage = Segmenter(damage_weights, antialias=args.detector == "cardd")
         parts = Segmenter(args.models / "car_parts_seg.onnx")
         result = infer_video(args.video, args.output, damage, parts, args.fps,
                              args.confidence, args.part_confidence, args.size, args.crops)

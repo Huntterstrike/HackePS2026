@@ -6,7 +6,8 @@ import BottomBar from '../common/BottomBar';
 
 // Primero la matrícula (y su país). Después, la ficha del cliente y del coche: rellena con lo que ya hay si la
 // matrícula está en la base de datos (para comprobarla de un vistazo y corregir), o vacía para darla de alta.
-export default function VehicleForm({ lookup, create, busy }) {
+// mechanics: en recepción, la lista para asignar la entrada a un mecánico (null fuera de recepción).
+export default function VehicleForm({ lookup, create, busy, mechanics = null }) {
   const { t, lang } = useT();
   const [country, setCountry] = useState(DEFAULT_COUNTRY);
   const [record, setRecord] = useState(null); // { plate, vehicle }: vehicle es la ficha guardada o null si es nueva
@@ -30,6 +31,7 @@ export default function VehicleForm({ lookup, create, busy }) {
         create({
           plate, country, owner_dni: dni.toUpperCase().replace(/[\s-]/g, '') || undefined, owner_email: data.get('owner_email').trim(),
           make: data.get('make') || undefined, color: data.get('color') || undefined, year: Number(data.get('year')) || undefined,
+          assigned_to: data.get('assigned_to') || undefined,
           // Botón pulsado: semi-manual (foto de la banda + pie de rey) o automática (vídeo de la banda con la linterna).
           review_mode: (event.nativeEvent.submitter?.value ?? mode) === 'automatic' ? 'automatic' : 'semi_manual',
         });
@@ -108,20 +110,40 @@ export default function VehicleForm({ lookup, create, busy }) {
                   required={!known} placeholder="2019" defaultValue={known?.year ?? ''} />
               </div>
             </div>
+            {/* Recepción: un mecánico por tarjeta con su carga de hoy; el más libre viene recomendado y elegido. */}
+            {mechanics && (
+              <fieldset className="assign-field">
+                <legend>{t('assign_to')}</legend>
+                <div className="mechanic-list">
+                  {mechanics.map((mechanic) => (
+                    <label key={mechanic.id} className={'mechanic-card' + (mechanic.recommended ? ' recommended' : '')}>
+                      <input type="radio" name="assigned_to" value={mechanic.id} defaultChecked={mechanic.recommended} required />
+                      <span className="mechanic-name">
+                        {mechanic.name}
+                        {mechanic.recommended && <em className="recommended-tag">⭐ {t('recommended')}</em>}
+                      </span>
+                      <span className="mechanic-load" aria-hidden="true"><i style={{ width: Math.min(mechanic.busy ?? 0, 4) * 25 + '%' }} /></span>
+                      <small>{t('mechanic_load', { busy: mechanic.busy ?? 0, done: mechanic.done ?? 0 })}</small>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
           </div>
         )}
       </div>
       {!record && <p className="hint">{spanish ? t('vehicle_hint') : t('plate_foreign', { country: countryName(country, lang) })}</p>}
       {record && <p className="hint">{t('review_mode_hint')}</p>}
       <BottomBar>
+        {/* Tras los datos del cliente se elige la revisión; en recepción, a la vez que se asigna al mecánico. */}
         {record ? (
           <>
             <button name="review_mode" value="semi_manual" className="secondary" disabled={busy || !dniOk}
               onClick={() => setMode('semi_manual')}>
-              {busy && mode === 'semi_manual' ? t('creating') : t('start_semi_manual')}
+              {busy && mode === 'semi_manual' ? t('creating') : t(mechanics ? 'assign_semi_manual' : 'start_semi_manual')}
             </button>
             <button name="review_mode" value="automatic" disabled={busy || !dniOk} onClick={() => setMode('automatic')}>
-              {busy && mode === 'automatic' ? t('creating') : t('start_automatic')}
+              {busy && mode === 'automatic' ? t('creating') : t(mechanics ? 'assign_automatic' : 'start_automatic')}
             </button>
           </>
         ) : (

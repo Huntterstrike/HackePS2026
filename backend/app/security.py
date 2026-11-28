@@ -14,6 +14,11 @@ def keys(issuer):
 
 
 def verified_subject(token):
+    return verified_claims(token)["sub"]
+
+
+def verified_claims(token):
+    """Claims del access token de Auth0, con la firma, el emisor y la audiencia verificados."""
     domain = config.AUTH0_DOMAIN
     parsed = urlparse("https://" + domain)
     if not domain or parsed.netloc != domain or parsed.path or not config.AUTH0_AUDIENCE:
@@ -23,7 +28,7 @@ def verified_subject(token):
     return jwt.decode(
         token, signing_key.key, algorithms=["RS256"], audience=config.AUTH0_AUDIENCE, issuer=issuer,
         options={"require": ["exp", "sub"]},
-    )["sub"]
+    )
 
 
 _registered = set()  # sub de Auth0 de técnicos dados de alta desde la app (solo crece: no se dan de baja)
@@ -62,11 +67,8 @@ async def require_operator(request: Request, call_next):
         subject = await run_in_threadpool(verified_subject, token)
     except (jwt.PyJWTError, ValueError):
         return api_error(401, "invalid_token", "La sesión no es válida o ha caducado.")
-    # Los de AUTH0_OPERATOR_SUBJECTS y los que se dieron de alta entran; cualquier usuario verificado puede darse de alta.
-    signup = request.method == "POST" and path == "/api/v1/technicians"
-    if subject not in config.AUTH0_OPERATOR_SUBJECTS and not signup \
-            and not await run_in_threadpool(registered, subject):
-        return api_error(403, "operator_forbidden",
-                         "Tu usuario aún no está dado de alta en el taller. Pulsa «¿Eres nuevo? Darme de alta».")
+    # Solo las cuentas de los talleres (AUTH0_OPERATOR_SUBJECTS) y las vinculadas a un técnico.
+    if subject not in config.AUTH0_OPERATOR_SUBJECTS and not await run_in_threadpool(registered, subject):
+        return api_error(403, "operator_forbidden", "Esta cuenta no está autorizada en el taller. Pide al responsable que la añada.")
     request.state.auth_subject = subject
     return await call_next(request)

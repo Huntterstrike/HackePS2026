@@ -1,33 +1,20 @@
-"""Flanco con Gemini, sin red: respuestas simuladas y OCR falso para el DOT."""
+"""Flanco con Gemini, sin red: respuestas simuladas."""
 
 from datetime import date
 
 from PIL import Image
 
 from ai.tyres import sidewall_ai
-from ai.tyres.models import TyreSpec
 from ai.tyres.sidewall_ai import (
-    SidewallAnalysis, SidewallCondition, box_to_bbox, condition_from_reply, spec_from_reply, verify_dot,
+    SidewallAnalysis, box_to_bbox, condition_from_reply, mark_ai_dot, spec_from_reply,
 )
 
 TODAY = date(2026, 11, 28)
 REPLY = {
-    "size_code": "205/55R16", "service_description": "91V", "dot_date": "4817",
+    "size_code": "205/55R16", "service_description": "91V", "dot_date": "4617",
     "brand": "MICHELIN", "model": "ENERGY SAVER", "condition": "ok", "findings": [],
     "size_box_2d": [375, 245, 495, 285], "dot_box_2d": [237, 462, 255, 505],
 }
-
-
-def analysis(reply=REPLY):
-    return SidewallAnalysis(spec=spec_from_reply(reply, TODAY), condition=condition_from_reply(reply),
-                            reader="gemini", dot_bbox=box_to_bbox(reply.get("dot_box_2d")))
-
-
-def ocr_returning(*texts):
-    return lambda image: list(texts)
-
-
-IMAGE = Image.new("RGB", (400, 300), "gray")
 
 
 def test_caja_de_gemini_a_bbox_normalizada():
@@ -38,6 +25,7 @@ def test_caja_de_gemini_a_bbox_normalizada():
 def test_codigo_de_gemini_pasa_por_el_parser():
     spec = spec_from_reply(REPLY, TODAY)
     assert (spec.width_mm, spec.aspect_ratio, spec.rim_in, spec.load_index, spec.speed_rating) == (205, 55, 16, 91, "V")
+    assert (spec.dot.week, spec.dot.year) == (46, 2017)
     assert spec.confidence == 0.95
     assert "size_not_read" in spec_from_reply({"size_code": "", "service_description": "", "dot_date": ""}).warnings
 
@@ -55,84 +43,46 @@ def test_estado_del_flanco_coherente():
     assert grave.status == "damaged"
 
 
-def test_dot_confirmado_por_el_ocr():
-    a = analysis({**REPLY, "dot_date": "4617"})
-    verify_dot(a, IMAGE, ocr_texts=ocr_returning("4617)"), today=TODAY)
-    assert (a.spec.dot.week, a.spec.dot.year) == (46, 2017)
-    assert "dot_unverified" not in a.spec.warnings
+def test_el_dot_de_la_ia_lleva_aviso():
+    spec = spec_from_reply(REPLY, TODAY)
+    mark_ai_dot(spec)
+    mark_ai_dot(spec)  # no se duplica
+    assert spec.warnings.count("dot_from_ai") == 1
+    sin_dot = spec_from_reply({**REPLY, "dot_date": ""}, TODAY)
+    mark_ai_dot(sin_dot)
+    assert "dot_from_ai" not in sin_dot.warnings and "dot_not_found" in sin_dot.warnings
 
 
-def test_dot_corregido_por_el_ocr():
-    # IMG_5517: Gemini dice 4817, el óvalo pone 4617.
-    a = analysis()
-    verify_dot(a, IMAGE, ocr_texts=ocr_returning("CHEERU", "(4617)"), today=TODAY)
-    assert (a.spec.dot.week, a.spec.dot.year) == (46, 2017)
-    assert "dot_read_by_ocr" in a.spec.warnings
-    assert a.spec.raw_text.endswith("DOT 4617")
-
-
-def test_dot_inventado_no_se_devuelve():
-    # IMG_5499: en la zona no hay fecha y Gemini propone 0220.
-    a = analysis({**REPLY, "dot_date": "0220"})
-    verify_dot(a, IMAGE, ocr_texts=ocr_returning("024366 S2WR2", "185/60R15"), today=TODAY)
-    assert a.spec.dot is None
-    assert "dot_unverified" in a.spec.warnings
-    assert "dot_suggestion: 0220" in a.notes
-    assert "DOT" not in a.spec.raw_text
-
-
-def test_sin_paddleocr_instalado_el_dot_queda_sin_verificar():
-    def no_paddle(image):
-        raise ImportError("No module named 'paddleocr'")
-
-    a = analysis()
-    verify_dot(a, IMAGE, ocr_texts=no_paddle, today=TODAY)
-    assert a.spec.dot is None and "dot_unverified" in a.spec.warnings
-    assert any(note.startswith("dot_ocr_unavailable") for note in a.notes)
-    assert a.spec.width_mm == 205  # la medida no se pierde
-
-
-def test_modelo_de_confianza_sin_ocr_conserva_el_dot_con_aviso():
-    # Nube sin PaddleOCR + gemini-pro-latest (10/12 DOT sin inventar ninguno en las pruebas).
-    def no_paddle(image):
-        raise ImportError("No module named 'paddleocr'")
-
-    a = analysis({**REPLY, "dot_date": "4617"})
-    verify_dot(a, IMAGE, ocr_texts=no_paddle, today=TODAY, trust_ai_dot=True)
-    assert (a.spec.dot.week, a.spec.dot.year) == (46, 2017)
-    assert "dot_from_ai" in a.spec.warnings and "dot_unverified" not in a.spec.warnings
-
-
-def test_modelo_de_confianza_pero_el_ocr_lee_otra_fecha():
-    a = analysis({**REPLY, "dot_date": "4817"})
-    verify_dot(a, IMAGE, ocr_texts=ocr_returning("(4617)"), today=TODAY, trust_ai_dot=True)
-    assert (a.spec.dot.week, a.spec.dot.year) == (46, 2017) and "dot_read_by_ocr" in a.spec.warnings
-
-
-def test_que_modelos_son_de_confianza():
-    from ai.tyres.gemini import trusted_for_dot
-
-    assert trusted_for_dot("gemini-pro-latest") and trusted_for_dot("gemini-3.1-pro-preview")
-    assert not trusted_for_dot("gemini-3.1-flash-lite") and not trusted_for_dot("gemini-3.8-flash")
-
-
-def test_palabras_no_se_convierten_en_fechas():
-    # IMG_5499: "SILICA" pasaba a "5111CA" y salía DOT 51/2011.
-    from ai.tyres.sidewall_ai import dot_codes_in_texts
-
-    assert dot_codes_in_texts(["SILICA", "TUBELESS", "024366 S2WR2", "0264979"], TODAY) == []
-    assert dot_codes_in_texts(["(4617)", "DOT1523", "I510"], TODAY) == ["4617", "1523", "1510"]
-
-
-def test_sin_gemini_usa_paddleocr(monkeypatch, tmp_path):
+def test_con_gemini_usa_el_modelo_de_neumaticos(monkeypatch, tmp_path):
     path = tmp_path / "flanco.jpg"
-    IMAGE.save(path)
-    monkeypatch.setattr(sidewall_ai.gemini, "available", lambda: False)
-    from ai.tyres import sidewall
-
-    monkeypatch.setattr(sidewall, "read_sidewall", lambda p: TyreSpec(raw_text="185/60R15 88H", width_mm=185,
-                                                                       rim_in=15, confidence=0.9))
+    Image.new("RGB", (400, 300), "gray").save(path)
+    asked = []
+    monkeypatch.setattr(sidewall_ai.gemini, "available", lambda: True)
+    monkeypatch.setattr(sidewall_ai.gemini, "tyre_model", lambda: "gemini-3.5-flash-lite")
+    monkeypatch.setattr(sidewall_ai.gemini, "ask", lambda parts, schema, model=None: asked.append(model) or REPLY)
     result = sidewall_ai.analyze_sidewall(path)
-    assert result.reader.startswith("paddleocr") and result.spec.width_mm == 185
+    assert asked == ["gemini-3.5-flash-lite"] and result.reader == "gemini-3.5-flash-lite"
+    assert result.spec.width_mm == 205 and "dot_from_ai" in result.spec.warnings
+
+
+def test_sin_gemini_no_se_inventa_nada(monkeypatch, tmp_path):
+    path = tmp_path / "flanco.jpg"
+    Image.new("RGB", (400, 300), "gray").save(path)
+    monkeypatch.setattr(sidewall_ai.gemini, "available", lambda: False)
+    result = sidewall_ai.analyze_sidewall(path)
+    assert isinstance(result, SidewallAnalysis) and result.reader == "none"
+    assert result.spec.width_mm is None and "size_not_read" in result.spec.warnings
     assert result.condition.status == "unknown"
-    assert isinstance(result.condition, SidewallCondition)
+
+
+def test_si_gemini_falla_tampoco(monkeypatch, tmp_path):
+    path = tmp_path / "flanco.jpg"
+    Image.new("RGB", (400, 300), "gray").save(path)
+
+    def boom(*args, **kwargs):
+        raise sidewall_ai.gemini.GeminiError("Gemini respondió HTTP 429.")
+
+    monkeypatch.setattr(sidewall_ai.gemini, "available", lambda: True)
+    monkeypatch.setattr(sidewall_ai.gemini, "ask", boom)
+    result = sidewall_ai.analyze_sidewall(path)
+    assert result.reader == "none" and any("429" in note for note in result.notes)

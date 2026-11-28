@@ -14,10 +14,17 @@ const customers = {
 // Los que se dan de alta (POST /technicians) se guardan en localStorage para poder volver a entrar.
 const registered = (() => { try { return JSON.parse(localStorage.getItem('mock-technicians')) ?? []; } catch { return []; } })();
 const technicians = [
-  { id: 'tec_1', name: 'Gaizka', username: 'gaizka', employee_id: 'RV-0427', role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
+  { id: 'tec_1', name: 'Gaizka', username: 'gaizka', employee_id: 'RV-0427', role: 'tecnico', workshop: 'RODI Lleida', workshop_id: 'lleida', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
+  { id: 'rec_1', name: 'Marta (recepción)', username: 'marta', employee_id: 'RV-0100', role: 'recepcion', workshop: 'RODI Lleida', workshop_id: 'lleida', nfc_uid: null, pin: '5678' },
+  { id: 'rec_tgn', name: 'Laura (recepción)', username: 'laura', employee_id: 'RV-0200', role: 'recepcion', workshop: 'RODI Tarragona', workshop_id: 'tarragona', nfc_uid: null, pin: '6789' },
+  { id: 'tec_tgn', name: 'Jordi Vidal', username: 'jordi', employee_id: 'RV-0201', role: 'tecnico', workshop: 'RODI Tarragona', workshop_id: 'tarragona', nfc_uid: null, pin: '4321' },
+  { id: 'tec_tgn2', name: 'Núria Puig', username: 'nuria', employee_id: 'RV-0202', role: 'tecnico', workshop: 'RODI Tarragona', workshop_id: 'tarragona', nfc_uid: null, pin: '4322' },
+  { id: 'tec_tgn3', name: 'Sergi Ferrer', username: 'sergi', employee_id: 'RV-0203', role: 'tecnico', workshop: 'RODI Tarragona', workshop_id: 'tarragona', nfc_uid: null, pin: '4323' },
   ...registered,
 ];
-function register({ name, pin, nfc_uid }, token) {
+function register({ name, pin, nfc_uid }) {
+  const requester = technicians.find((item) => item.id === technician?.id);
+  if (requester?.role !== 'recepcion' || (requester.workshop_id ?? 'lleida') !== workshop.id) fail('El alta de técnicos la hace recepción.', 403, 'reception_only');
   if (!name?.trim() || !/^[0-9]{4,8}$/.test(pin ?? '')) fail('Nombre y PIN (de 4 a 8 cifras) obligatorios.');
   if (technicians.some((item) => item.pin === pin)) fail('Ese PIN ya lo usa otro técnico. Elige otro.');
   const uid = nfc_uid?.toLowerCase();
@@ -25,8 +32,7 @@ function register({ name, pin, nfc_uid }, token) {
   const number = String(technicians.length + 1);
   const created = {
     id: 'tec_' + number, name: name.trim(), username: name.trim().toLowerCase().split(/\s+/)[0],
-    employee_id: 'RV-' + number.padStart(4, '0'), role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: uid ?? null, pin,
-    auth0_sub: token ? claims(token).sub : null, // con Auth0, la tarjeta queda ligada a ese usuario
+    employee_id: 'RV-' + number.padStart(4, '0'), role: 'tecnico', workshop: workshop.name, workshop_id: workshop.id, nfc_uid: uid ?? null, pin,
   };
   technicians.push(created);
   registered.push(created);
@@ -37,6 +43,9 @@ function register({ name, pin, nfc_uid }, token) {
 const inspections = (() => { try { return JSON.parse(sessionStorage.getItem('mock-inspections')) ?? {}; } catch { return {}; } })();
 const persist = () => { try { sessionStorage.setItem('mock-inspections', JSON.stringify(inspections)); } catch {} };
 let technician = null; // el que envía api.js en cada petición
+// Centros: el del dispositivo llega en cada petición (como X-Workshop-Id); por defecto, Lleida.
+const workshops = [{ id: 'lleida', name: 'RODI Lleida' }, { id: 'tarragona', name: 'RODI Tarragona' }];
+let workshop = workshops[0];
 // Los informes se guardan en localStorage porque abrir /r/{token} recarga la página.
 const reports = {
   get: (token) => { try { return JSON.parse(localStorage.getItem('mock-report:' + token)); } catch { return null; } },
@@ -121,12 +130,12 @@ function settle(inspection) {
   refreshStatus(inspection);
 }
 
-function fail(message, status) {
-  throw Object.assign(new Error(message), { status });
+function fail(message, status, code) {
+  throw Object.assign(new Error(message), { status, code });
 }
 
 const routes = [
-  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, make, color, year, review_mode = 'semi_manual' }) => {
+  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, make, color, year, assigned_to, review_mode = 'semi_manual' }) => {
     // Matrícula nueva: se da de alta con los datos del formulario (el DNI y el correo no se devuelven nunca).
     const given = Object.fromEntries(Object.entries({ make, color, year, owner_dni, owner_email }).filter(([, value]) => value != null));
     if (!customers[plate] && make) customers[plate] = { model: null, ...given };
@@ -146,7 +155,12 @@ const routes = [
       video: null,
       damages: [],
       report: null,
-      technician: technician && { id: technician.id, name: technician.name },
+      // Recepción la asigna a un mecánico: la inspección es suya y se apunta quién la registró.
+      technician: (() => { const who = assigned_to ? technicians.find((item) => item.id === assigned_to) : technician;
+        if (assigned_to && (who?.workshop_id ?? 'lleida') !== workshop.id) fail('Ese mecánico es de otro centro.');
+        return who && { id: who.id, name: who.name }; })(),
+      workshop_id: workshop.id,
+      received_by: assigned_to && technician ? { id: technician.id, name: technician.name } : null,
     };
     return inspections[plate];
   }],
@@ -223,47 +237,17 @@ const routes = [
 
 function identify(match) {
   const found = technicians.find(match) ?? fail('Tarjeta o PIN no reconocidos.');
+  if ((found.workshop_id ?? 'lleida') !== workshop.id) fail(`Este técnico es de ${found.workshop}, no de ${workshop.name}.`, 403, 'other_workshop');
   const { id, name, username, employee_id, role, workshop } = found;
   return { technician: { id, name, username, employee_id, role, workshop } };
 }
 
-// Claims que la Action de Auth0 añade al access token (docs/CONTRATO.md). Solo se lee, no se verifica la firma.
-const CLAIM = 'https://rodi-vision/';
-function claims(token) {
-  const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-  return JSON.parse(decodeURIComponent(escape(atob(payload))));
-}
-
-// Nº de empleado con formato interno (RV-1234) estable por usuario, si Auth0 no trae app_metadata.employee_id.
-function internalId(sub) {
-  const hash = [...sub].reduce((total, char) => (total * 31 + char.charCodeAt(0)) % 9000, 7);
-  return 'RV-' + (1000 + hash);
-}
-
-// Con Auth0, la tarjeta tiene que ser la del usuario que ha iniciado sesión.
-function identifyWithAuth0(token, uid) {
-  const user = claims(token);
-  // Dado de alta desde la app: su tarjeta está en la lista del mock, no en app_metadata de Auth0.
-  const own = technicians.find((item) => item.auth0_sub === user.sub);
-  if (own && !user[CLAIM + 'nfc_uid']) {
-    if (own.nfc_uid !== uid.toLowerCase()) fail('Esta tarjeta no es la de tu usuario.');
-    return identify((item) => item === own);
-  }
-  if (!user[CLAIM + 'nfc_uid']) fail('Tu usuario de Auth0 no tiene tarjeta asociada (falta app_metadata.nfc_uid o la Action).');
-  if (user[CLAIM + 'nfc_uid'] !== uid.toLowerCase()) fail('Esta tarjeta no es la de tu usuario.');
-  return { technician: {
-    id: user.sub,
-    name: user[CLAIM + 'name'],
-    username: user[CLAIM + 'username'],
-    employee_id: user[CLAIM + 'employee_id'] ?? internalId(user.sub),
-    role: user[CLAIM + 'role'],
-    workshop: 'RODI Lleida',
-  } };
-}
-
-export async function mockRequest(path, { method = 'GET', body, technician: current, token } = {}) {
+export async function mockRequest(path, { method = 'GET', body, technician: current, workshop: chosen } = {}) {
   await wait(300);
   technician = current;
+  workshop = workshops.find((item) => item.id === chosen) ?? workshops[0];
+  if (method === 'GET' && path === '/workshops') return workshops;
+  if (method === 'GET' && path === '/workshops/current') return { ...workshop, source: chosen ? 'device' : 'default' };
   const emailRoute = path.match(/^\/inspections\/([^/]+)\/email$/);
   if (emailRoute) {
     const inspection = Object.values(inspections).find((item) => item.id === emailRoute[1] && item.status === 'confirmed');
@@ -272,7 +256,8 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
     return { ...inspection.report, delivery: inspection.delivery };
   }
   if (path === '/auth/nfc') {
-    return token ? identifyWithAuth0(token, body.uid) : identify((item) => item.nfc_uid === body.uid.toLowerCase());
+    // La cuenta de Auth0 es la del taller: la tarjeta se busca entre los técnicos, como en el backend.
+    return identify((item) => item.nfc_uid === body.uid.toLowerCase());
   }
   if (path === '/auth/pin') return identify((item) => item.pin === body.pin);
   const vehicle = method === 'GET' && path.match(/^\/vehicles\/([^/]+)$/);
@@ -283,14 +268,26 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
     return { plate, make: customer.make, model: customer.model ?? null, color: customer.color ?? null, year: customer.year ?? null,
       owner_email: customer.owner_email ?? null, owner_dni_hint: dni ? '•'.repeat(Math.max(dni.length - 4, 0)) + dni.slice(-4) : null };
   }
-  if (method === 'POST' && path === '/technicians') return register(body, token);
+  if (method === 'POST' && path === '/technicians') return register(body);
+  if (method === 'GET' && path === '/technicians') {
+    // Carga de hoy de cada mecánico, como el backend: en curso / hechos, y el más libre recomendado.
+    const list = technicians.filter((item) => item.role === 'tecnico' && (item.workshop_id ?? 'lleida') === workshop.id).map(({ id, name }) => {
+      const mine = Object.values(inspections).filter((item) => item.technician?.id === id);
+      return { id, name, busy: mine.filter((item) => item.status !== 'confirmed').length, done: mine.filter((item) => item.status === 'confirmed').length };
+    });
+    const best = [...list].sort((a, b) => a.busy - b.busy || a.done - b.done)[0];
+    return list.map((item) => ({ ...item, recommended: item === best }));
+  }
   if (method === 'GET' && path === '/inspections') {
-    // Solo las del técnico que pregunta; las de ejemplo son de Gaizka.
-    const created = Object.values(inspections).filter((item) => item.technician?.id === technician?.id).map((item) => ({
+    // Solo las del técnico que pregunta (recepción ve todas); las de ejemplo son de Gaizka.
+    const everyone = technicians.find((item) => item.id === technician?.id)?.role === 'recepcion';
+    const created = Object.values(inspections).filter((item) => (item.workshop_id ?? 'lleida') === workshop.id
+      && (everyone || item.technician?.id === technician?.id)).map((item) => ({
       id: item.id, plate: item.vehicle.plate, country: item.vehicle.country, make: item.vehicle.make, model: item.vehicle.model,
       status: item.status, created_at: item.created_at, report_url: item.report?.public_url ?? null,
+      technician: item.technician, received: Boolean(item.received_by),
     }));
-    return [...created.reverse(), ...(technician?.id === 'tec_1' ? examples : [])];
+    return [...created.reverse(), ...(workshop.id === 'lleida' && (technician?.id === 'tec_1' || everyone) ? examples : [])];
   }
   const report = path.match(/^\/reports\/([^/]+)$/);
   if (report) {

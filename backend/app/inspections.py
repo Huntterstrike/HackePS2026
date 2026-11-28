@@ -34,6 +34,7 @@ from backend.app.signing import sign_many
 from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url, save_thumbnail
 from backend.app.rules import below_threshold, report_summary, tread_result, with_wear_map
 from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, last_code, upload_bytes, upload_image
+from backend.app.workshops import current_workshop
 from backend.app.walkaround import (
     MAX_VIDEO_BYTES, VIDEO_EXTENSIONS, bucket, job_update, launch_cloud_job, publish_evidence, timestamp,
 )
@@ -71,7 +72,9 @@ class CreateInspection(BaseModel):
     model: str | None = Field(default=None, max_length=40)
     odometer_km: int | None = Field(default=None, ge=0, le=2_000_000)
     conditions: Conditions | None = None
-    # Semi-manual: foto de la banda y pie de rey. Automática: vídeo de la banda con el flash → mm.
+    # Recepción: la entrada se asigna a este mecánico, que la verá en su lista y solo hará la revisión.
+    assigned_to: str | None = Field(default=None, max_length=40)
+    # Semi-manual: foto de la banda y pie de rey. Automática: vídeo de la banda con la linterna → mm.
     review_mode: Literal[*REVIEW_MODES] = "semi_manual"
 
 
@@ -310,14 +313,23 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
             db().table("vehicles").update(changes).eq("id", vehicle["id"]).execute()
     # Empezar de nuevo descarta la inspección abierta anterior de esa matrícula.
     db().table("inspections").update({"status": "abandoned"}).eq("plate", plate).eq("status", "draft").execute()
+    workshop = current_workshop(request)
     technician = technician_by_id(x_technician_id)
-    if config.REQUIRE_AUTH0:
+    received_by = None
+    if payload.assigned_to:  # la registra recepción y la hace el mecánico asignado (de su mismo centro)
+        received_by = technician
+        technician = technician_by_id(payload.assigned_to) or fail(422, "unknown_technician", "Mecánico no encontrado.")
+        if technician["workshop_id"] != workshop["id"]:
+            fail(422, "other_workshop", "Ese mecánico es de otro centro.")
+    elif config.REQUIRE_AUTH0:
         technician = {**(technician or {"name": "Taller"}), "auth_subject": request.state.auth_subject}
     row = db().table("inspections").insert({
         "plate": plate,
         "country": payload.country,
         "vehicle_id": vehicle["id"] if vehicle else None,
         "technician": technician,
+        "received_by": received_by,
+        "workshop_id": workshop["id"],
         "odometer_km": payload.odometer_km,
         "conditions": {**(payload.conditions.model_dump(exclude_none=True) if payload.conditions else {}),
                        "review_mode": payload.review_mode},
@@ -369,11 +381,15 @@ def read_inspection(plate: str, if_none_match: str | None = Header(default=None)
 
 
 @router.get("/inspections")
-def list_today(x_technician_id: str | None = Header(default=None)):
+def list_today(request: Request, x_technician_id: str | None = Header(default=None)):
     """Inspecciones de hoy (Europe/Madrid) del técnico de la cabecera, la más reciente primero.
     Una sola petición (RPC `today_inspections`): los borradores traen su bundle para saber si están listos."""
-    # Sin cabecera (p. ej. herramientas internas), todas las del taller.
-    rows = db().rpc("today_inspections", {"p_technician_id": x_technician_id or None}).execute().data or []
+    # Sin cabecera (p. ej. herramientas internas) o desde recepción, todas las del taller.
+    requester = first(db().table("technicians").select("role").eq("id", x_technician_id).limit(1).execute().data) \
+        if x_technician_id else None
+    everyone = not requester or requester["role"] == "recepcion"
+    rows = db().rpc("today_inspections", {"p_technician_id": None if everyone else x_technician_id,
+                                          "p_workshop_id": current_workshop(request)["id"]}).execute().data or []
     items = []
     for row in rows:
         bundle = row.get("bundle")
@@ -388,6 +404,8 @@ def list_today(x_technician_id: str | None = Header(default=None)):
             "status": status,
             "created_at": row["created_at"],
             "report_url": f"/r/{row['report_token']}" if row["report_token"] else None,
+            "technician": {"id": (row.get("technician") or {}).get("id"), "name": (row.get("technician") or {}).get("name")},
+            "received": bool(row.get("received_by")),  # la registró recepción: el mecánico la ve como asignada
         })
     return items
 
@@ -789,7 +807,9 @@ def confirmed_for_operator(inspection_id, request):
         matched = first(db().table("technicians").select("id").eq("auth0_sub", subject).limit(1).execute().data)
         if matched and matched["id"] == technician["id"]:
             owner = subject
-    if not row or row["status"] != "confirmed" or (config.REQUIRE_AUTH0 and (not subject or subject != owner)):
+    # Con la cuenta del taller compartida, cualquier cuenta autorizada del taller vale (p. ej. las asignadas por recepción).
+    allowed = subject and (subject == owner or subject in config.AUTH0_OPERATOR_SUBJECTS)
+    if not row or row["status"] != "confirmed" or (config.REQUIRE_AUTH0 and not allowed):
         fail(404, "inspection_not_found", "No se encontró el informe de esta inspección.")
     return row
 
