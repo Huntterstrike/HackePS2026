@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useT } from '../../i18n';
+import { wearMap, wearPattern } from '../../wear';
 
 // En la foto de banda de las ruedas derechas el interior queda a la derecha (ai/tyres/README.md).
 const RIGHT = ['dd', 'td'];
@@ -16,8 +17,11 @@ function heat(value) {
 export default function TreadHeatmap({ code, depth, photoUrl }) {
   const { t, lang } = useT();
   const [open, setOpen] = useState(false);
-  const map = depth.wear_map;
-  if (!map?.values?.length) return null;
+  // Informes anteriores al mapa de Eric: se calcula con los mm de las tres zonas.
+  const measured = [depth.inner_mm, depth.center_mm, depth.outer_mm].every((value) => typeof value === 'number');
+  const map = depth.wear_map?.values?.length ? depth.wear_map : measured ? wearMap(depth.inner_mm, depth.center_mm, depth.outer_mm) : null;
+  if (!map) return null;
+  const pattern = depth.wear_pattern ?? map.wear_pattern ?? (measured && wearPattern(depth.inner_mm, depth.center_mm, depth.outer_mm));
   const mm = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
   const onPhoto = open && Boolean(photoUrl);
   const flip = onPhoto && RIGHT.includes(code);
@@ -51,7 +55,7 @@ export default function TreadHeatmap({ code, depth, photoUrl }) {
           <span key={zone}><small>{t(zone)}</small> {mm.format(depth[zone])} mm</span>
         ))}
       </div>
-      {depth.wear_pattern && <p className={'heat-pattern ' + depth.wear_pattern}>{t('wear_' + depth.wear_pattern)}</p>}
+      {pattern && <p className={'heat-pattern ' + pattern}>{t('wear_' + pattern)}</p>}
       {map.warnings?.includes('photo_caliper_mismatch') && <p className="hint">{t('photo_caliper_mismatch')}</p>}
       {open && <p className="heat-legend" aria-hidden="true"><span>{t('heat_new')}</span><i /><span>{t('heat_legal')}</span></p>}
     </div>
