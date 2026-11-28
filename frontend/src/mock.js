@@ -15,6 +15,7 @@ const customers = {
 const registered = (() => { try { return JSON.parse(localStorage.getItem('mock-technicians')) ?? []; } catch { return []; } })();
 const technicians = [
   { id: 'tec_1', name: 'Gaizka', username: 'gaizka', employee_id: 'RV-0427', role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
+  { id: 'rec_1', name: 'Marta (recepción)', username: 'marta', employee_id: 'RV-0100', role: 'recepcion', workshop: 'RODI Lleida', nfc_uid: null, pin: '5678' },
   ...registered,
 ];
 function register({ name, pin, nfc_uid }, token) {
@@ -126,7 +127,7 @@ function fail(message, status) {
 }
 
 const routes = [
-  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, make, color, year }) => {
+  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, make, color, year, assigned_to }) => {
     // Matrícula nueva: se da de alta con los datos del formulario (el DNI y el correo no se devuelven nunca).
     const given = Object.fromEntries(Object.entries({ make, color, year, owner_dni, owner_email }).filter(([, value]) => value != null));
     if (!customers[plate] && make) customers[plate] = { model: null, ...given };
@@ -145,7 +146,10 @@ const routes = [
       video: null,
       damages: [],
       report: null,
-      technician: technician && { id: technician.id, name: technician.name },
+      // Recepción la asigna a un mecánico: la inspección es suya y se apunta quién la registró.
+      technician: (() => { const who = assigned_to ? technicians.find((item) => item.id === assigned_to) : technician;
+        return who && { id: who.id, name: who.name }; })(),
+      received_by: assigned_to && technician ? { id: technician.id, name: technician.name } : null,
     };
     return inspections[plate];
   }],
@@ -269,13 +273,18 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
       owner_email: customer.owner_email ?? null, owner_dni_hint: dni ? '•'.repeat(Math.max(dni.length - 4, 0)) + dni.slice(-4) : null };
   }
   if (method === 'POST' && path === '/technicians') return register(body, token);
+  if (method === 'GET' && path === '/technicians') {
+    return technicians.filter((item) => item.role === 'tecnico').map(({ id, name }) => ({ id, name }));
+  }
   if (method === 'GET' && path === '/inspections') {
-    // Solo las del técnico que pregunta; las de ejemplo son de Gaizka.
-    const created = Object.values(inspections).filter((item) => item.technician?.id === technician?.id).map((item) => ({
+    // Solo las del técnico que pregunta (recepción ve todas); las de ejemplo son de Gaizka.
+    const everyone = technicians.find((item) => item.id === technician?.id)?.role === 'recepcion';
+    const created = Object.values(inspections).filter((item) => everyone || item.technician?.id === technician?.id).map((item) => ({
       id: item.id, plate: item.vehicle.plate, country: item.vehicle.country, make: item.vehicle.make, model: item.vehicle.model,
       status: item.status, created_at: item.created_at, report_url: item.report?.public_url ?? null,
+      technician: item.technician, received: Boolean(item.received_by),
     }));
-    return [...created.reverse(), ...(technician?.id === 'tec_1' ? examples : [])];
+    return [...created.reverse(), ...(technician?.id === 'tec_1' || everyone ? examples : [])];
   }
   const report = path.match(/^\/reports\/([^/]+)$/);
   if (report) {

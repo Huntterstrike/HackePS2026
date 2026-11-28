@@ -6,7 +6,8 @@ import BottomBar from '../common/BottomBar';
 
 // Primero la matrícula (y su país). Después, la ficha del cliente y del coche: rellena con lo que ya hay si la
 // matrícula está en la base de datos (para comprobarla de un vistazo y corregir), o vacía para darla de alta.
-export default function VehicleForm({ lookup, create, busy }) {
+// mechanics: en recepción, la lista para asignar la entrada a un mecánico (null fuera de recepción).
+export default function VehicleForm({ lookup, create, busy, mechanics = null }) {
   const { t, lang } = useT();
   const [country, setCountry] = useState(DEFAULT_COUNTRY);
   const [record, setRecord] = useState(null); // { plate, vehicle }: vehicle es la ficha guardada o null si es nueva
@@ -29,6 +30,7 @@ export default function VehicleForm({ lookup, create, busy }) {
         create({
           plate, country, owner_dni: dni.toUpperCase().replace(/[\s-]/g, '') || undefined, owner_email: data.get('owner_email').trim(),
           make: data.get('make') || undefined, color: data.get('color') || undefined, year: Number(data.get('year')) || undefined,
+          assigned_to: data.get('assigned_to') || undefined,
         });
       }
       return;
@@ -105,12 +107,21 @@ export default function VehicleForm({ lookup, create, busy }) {
                   required={!known} placeholder="2019" defaultValue={known?.year ?? ''} />
               </div>
             </div>
+            {mechanics && (
+              <div className="field assign-field">
+                <label htmlFor="assigned_to">{t('assign_to')}</label>
+                <select id="assigned_to" name="assigned_to" required defaultValue="">
+                  <option value="" disabled>{t('choose_mechanic')}</option>
+                  {mechanics.map((mechanic) => <option key={mechanic.id} value={mechanic.id}>{mechanic.name}</option>)}
+                </select>
+              </div>
+            )}
           </div>
         )}
       </div>
       {!record && <p className="hint">{spanish ? t('vehicle_hint') : t('plate_foreign', { country: countryName(country, lang) })}</p>}
       <BottomBar>
-        <button disabled={busy || (record && !dniOk)}>{busy ? t('creating') : record ? t('create') : t('continue')}</button>
+        <button disabled={busy || (record && !dniOk)}>{busy ? t('creating') : record ? t(mechanics ? 'assign_submit' : 'create') : t('continue')}</button>
       </BottomBar>
     </form>
   );

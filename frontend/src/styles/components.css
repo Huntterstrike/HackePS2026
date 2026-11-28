@@ -617,3 +617,7 @@ button.heat-less { display: block; margin: .6rem auto 0; color: var(--muted); }
   transform: translate(-50%, -50%); box-shadow: 0 0 0 3px #000a, inset 0 0 0 2px #000a; animation: ring-pulse 1.6s ease-in-out infinite; }
 @keyframes ring-pulse { 50% { box-shadow: 0 0 0 3px #000a, 0 0 0 10px #ffd40055, inset 0 0 0 2px #000a; } }
 @media (prefers-reduced-motion: reduce) { .damage-ring { animation: none; } }
+/* Recepción: entrada asignada pendiente de empezar y aviso de asignación. */
+.status-chip.assigned { background: var(--accent); color: var(--on-accent); }
+.feedback.ok { background: var(--ok-bg); color: var(--ok); }
+.assign-field { padding-top: .75rem; border-top: 1px solid var(--line); }

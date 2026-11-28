@@ -66,6 +66,8 @@ class CreateInspection(BaseModel):
     model: str | None = Field(default=None, max_length=40)
     odometer_km: int | None = Field(default=None, ge=0, le=2_000_000)
     conditions: Conditions | None = None
+    # Recepción: la entrada se asigna a este mecánico, que la verá en su lista y solo hará la revisión.
+    assigned_to: str | None = Field(default=None, max_length=40)
 
 
 class VehicleDetails(BaseModel):
@@ -290,13 +292,18 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
     # Empezar de nuevo descarta la inspección abierta anterior de esa matrícula.
     db().table("inspections").update({"status": "abandoned"}).eq("plate", plate).eq("status", "draft").execute()
     technician = technician_by_id(x_technician_id)
-    if config.REQUIRE_AUTH0:
+    received_by = None
+    if payload.assigned_to:  # la registra recepción y la hace el mecánico asignado
+        received_by = technician
+        technician = technician_by_id(payload.assigned_to) or fail(422, "unknown_technician", "Mecánico no encontrado.")
+    elif config.REQUIRE_AUTH0:
         technician = {**(technician or {"name": "Taller"}), "auth_subject": request.state.auth_subject}
     row = db().table("inspections").insert({
         "plate": plate,
         "country": payload.country,
         "vehicle_id": vehicle["id"] if vehicle else None,
         "technician": technician,
+        "received_by": received_by,
         "odometer_km": payload.odometer_km,
         "conditions": payload.conditions.model_dump(exclude_none=True) if payload.conditions else {},
     }).execute().data[0]
@@ -350,8 +357,11 @@ def read_inspection(plate: str, if_none_match: str | None = Header(default=None)
 def list_today(x_technician_id: str | None = Header(default=None)):
     """Inspecciones de hoy (Europe/Madrid) del técnico de la cabecera, la más reciente primero.
     Una sola petición (RPC `today_inspections`): los borradores traen su bundle para saber si están listos."""
-    # Sin cabecera (p. ej. herramientas internas), todas las del taller.
-    rows = db().rpc("today_inspections", {"p_technician_id": x_technician_id or None}).execute().data or []
+    # Sin cabecera (p. ej. herramientas internas) o desde recepción, todas las del taller.
+    requester = first(db().table("technicians").select("role").eq("id", x_technician_id).limit(1).execute().data) \
+        if x_technician_id else None
+    everyone = not requester or requester["role"] == "recepcion"
+    rows = db().rpc("today_inspections", {"p_technician_id": None if everyone else x_technician_id}).execute().data or []
     items = []
     for row in rows:
         bundle = row.get("bundle")
@@ -366,6 +376,8 @@ def list_today(x_technician_id: str | None = Header(default=None)):
             "status": status,
             "created_at": row["created_at"],
             "report_url": f"/r/{row['report_token']}" if row["report_token"] else None,
+            "technician": {"id": (row.get("technician") or {}).get("id"), "name": (row.get("technician") or {}).get("name")},
+            "received": bool(row.get("received_by")),  # la registró recepción: el mecánico la ve como asignada
         })
     return items
 

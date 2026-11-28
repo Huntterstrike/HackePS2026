@@ -94,3 +94,9 @@ def register(payload: Register, request: Request):
         "auth0_sub": subject,
     }).execute().data[0]
     return {"technician": {key: row[key] for key in CARD_FIELDS.split(",")}}
+
+
+@technicians_router.get("/technicians")
+def list_mechanics():
+    """Mecánicos del taller, para que recepción les asigne las entradas."""
+    return db().table("technicians").select("id,name").eq("role", "tecnico").order("name").execute().data

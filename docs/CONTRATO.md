@@ -338,3 +338,14 @@ Cada rueda del informe lleva `depth.wear_map` (de `ai/tyres`, 4 × 6, columnas d
 ### Ficha de una matrícula conocida
 
 `GET /vehicles/{plate}` devuelve `{plate, make, model, color, year, owner_email, owner_dni_hint}` (el DNI solo con sus 4 últimos caracteres: `•••••678Z`) para que el técnico compruebe la ficha. `POST /inspections` con una matrícula conocida guarda en `vehicles` los campos que lleguen (correo, marca, color, año, modelo y DNI válido); lo que no llega no se borra.
+
+### Recepción y mecánico
+
+Los técnicos tienen `role`: `recepcion` o `tecnico` (mecánico). Recepción registra la entrada y la asigna:
+
+| Método y ruta | Entrada | Salida |
+| --- | --- | --- |
+| `GET /api/v1/technicians` | — | `200 [{id, name}]`: los mecánicos, para asignarles la entrada |
+| `POST /api/v1/inspections` | lo de siempre + `assigned_to` (id del mecánico) | `201 Inspection` con `technician` = el mecánico; se guarda `received_by` = quien la registró |
+
+`GET /inspections`: recepción ve todas las del taller; el mecánico, las suyas. Cada fila lleva `technician: {id, name}` y `received` (la registró recepción). El frontend muestra «Asignada» al mecánico y, al tocarla, empieza por las ruedas. Usuario de demo: «Marta (recepción)», PIN `5678` (migración `16_reception_assignment.sql`).
