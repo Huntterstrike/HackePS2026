@@ -4,6 +4,7 @@ import { useT } from '../i18n';
 import ConfirmedStep from '../components/inspection/ConfirmedStep';
 import Progress from '../components/inspection/Progress';
 import ReviewStep from '../components/inspection/ReviewStep';
+import SteeringNotice from '../components/inspection/SteeringNotice';
 import VehicleForm from '../components/inspection/VehicleForm';
 import VehicleSummary from '../components/inspection/VehicleSummary';
 import VideoStep from '../components/inspection/VideoStep';
@@ -20,6 +21,7 @@ export default function Inspection() {
   const { t } = useT();
   const [inspection, setInspection] = useState(null);
   const [step, setStep] = useState(0);
+  const [briefed, setBriefed] = useState(false); // aviso del volante visto
   const [slots, setSlots] = useState({}); // archivo elegido por hueco: { tyre1: { preview, state }, video: … }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -88,6 +90,8 @@ export default function Inspection() {
     content = <VehicleForm busy={busy} create={create} />;
   } else if (inspection.status === 'confirmed') {
     content = <ConfirmedStep reportUrl={inspection.report.public_url} />;
+  } else if (!briefed) {
+    content = <SteeringNotice onContinue={() => setBriefed(true)} />;
   } else if (step < VIDEO_STEP) {
     content = <WheelStep key={step} code={codes[step - 1]} slots={slots}
       upload={upload} back={back} next={next} />;

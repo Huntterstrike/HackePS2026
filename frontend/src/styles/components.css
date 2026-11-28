@@ -206,3 +206,12 @@ button.capture.error { border-color: var(--bad); }
 /* Guía de la banda: la banda de rodadura vista de frente es una franja vertical. */
 .camera-guide.tread { width: min(46vw, 30dvh); aspect-ratio: 1 / 2; border-radius: 2.5rem; }
 .camera-guide.tread::after { inset: 5% 32%; border-radius: 1rem; }
+
+/* Aviso del volante antes de las fotos. */
+.notice { display: grid; justify-items: center; gap: .75rem; text-align: center; padding-block: 1.5rem; }
+.notice.panel > h2 { border-left: 0; padding-left: 0; }
+.steering-art { width: 9rem; height: auto; }
+.steering-art .car { fill: var(--bg); stroke: var(--line); stroke-width: 2; }
+.steering-art .wheel { fill: var(--line); }
+.steering-art .wheel.active { fill: var(--accent); }
+.steering-art .arrow { fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
