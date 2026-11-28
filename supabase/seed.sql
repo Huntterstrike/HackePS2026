@@ -15,3 +15,11 @@ join (values
   ('5678DEF', 'front_left',  '185/65 R15 88H DOT 0524'),
   ('5678DEF', 'front_right', '185/65 R15 88H DOT 0524')
 ) as p (plate, position, code) on p.plate = v.plate;
+
+-- v2: técnicos de la demo (mismos datos que frontend/src/mock.js) e histórico de visitas.
+insert into technicians (id, name, role, nfc_uid, pin) values
+  ('tec_1', 'Gaizka', 'tecnico', '04:60:50:b0:8f:61:80', '1234')
+on conflict (id) do nothing;
+
+insert into vehicle_history (vehicle_id, date, summary)
+select id, '2026-05-12', 'Cambio de neumáticos delanteros' from vehicles where plate = '1234ABC';

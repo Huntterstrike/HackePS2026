@@ -1,41 +1,47 @@
 # Backend · Rodi Vision
 
-API en FastAPI que conecta el front (Gaizka), el worker de neumáticos (Eric) y la inspección 360° (Josep). Responsable: Arnau, rama `feat/api-arnau`.
+API en FastAPI que conecta el front (Gaizka), el worker de neumáticos (Eric) y la inspección 360° (Josep). Responsable: Arnau.
 
-Hay dos partes:
+Implementa el **contrato v2** de [`docs/CONTRATO.md`](../docs/CONTRATO.md): el técnico se identifica (NFC o PIN), abre una inspección con solo la matrícula, sube una foto por rueda y el vídeo, revisa y confirma. Todo se guarda en Supabase (proyecto **HackEPS26**).
 
-| Parte | Dónde guarda los datos | Estado |
-| --- | --- | --- |
-| **Inspecciones** (`/api/v1/inspections`, `/api/v1/reports`) | En memoria; se pierden al reiniciar | Funciona con los mocks de `ai/` |
-| **Escaneo de neumáticos** (`/api/v1/tyres`, `/api/v1/vehicles`) | Supabase (proyecto **HackEPS26**): tablas, cola y fotos | Esquema aplicado y probado; falta el worker real de Eric |
+| Parte | Estado |
+| --- | --- |
+| Técnicos (NFC/PIN) | Funciona contra la tabla `technicians`. Auth0 pendiente |
+| Inspección por matrícula | Funciona. Marca, modelo e histórico salen de Supabase |
+| Análisis de neumáticos | Cola en Supabase. Probado con el worker falso; falta el modelo real de Eric |
+| Vídeo 360° | Mock de `ai/vehicle360` (un daño de ejemplo al momento) |
+| Informe público | Funciona (`/r/{token}`). PDF pendiente |
 
-**Estado de Supabase:** la base de datos funciona. Las tablas, la cola, el bucket y las funciones están creados y probados, con los dos coches de prueba cargados. Lo que falta es local: el backend solo la usa si tienes un `.env` con la service key (ver [Variables de entorno](#variables-de-entorno)); sin él, los endpoints de neumáticos responden `503`.
-
-El contrato completo está en [`docs/CONTRATO.md`](../docs/CONTRATO.md). Si cambia un payload, se actualiza allí en la misma PR.
+**Estado de Supabase:** la base de datos funciona, con tablas, cola, bucket y datos de prueba. El backend solo la usa si tienes un `.env` con la service key (ver [Variables de entorno](#variables-de-entorno)); sin él, todo responde `503 supabase_not_configured` salvo `/health`.
 
 ## Estructura
 
 ```
 backend/
-├── main.py              # App FastAPI: inspecciones e informes (en memoria) + monta el router de neumáticos
+├── main.py              # App FastAPI: errores, /health y routers
 ├── requirements.txt
 ├── app/
 │   ├── config.py        # Lee .env de la raíz del repo
 │   ├── db.py            # Cliente de Supabase con la service key
-│   └── tyres.py         # Endpoints de escaneo de neumáticos (cola en Supabase)
+│   ├── common.py        # fail(), db(), normalize_plate()
+│   ├── rules.py         # Semáforo de profundidad
+│   ├── auth.py          # /auth/nfc y /auth/pin
+│   ├── inspections.py   # Contrato v2: inspección por matrícula, fotos, vídeo, revisión, informe
+│   └── tyres.py         # Cola de neumáticos: subir foto + encolar, /tyres/scans
 └── tools/
     └── fake_worker.py   # Worker falso: simula el de Eric contra la cola real
 supabase/
 ├── migrations/
-│   ├── 01_tyres_schema.sql            # Tablas, cola, bucket, funciones y trigger
+│   ├── 01_tyres_schema.sql            # vehicles, tyre_readings, tyre_jobs, bucket, funciones de la cola
 │   ├── 02_tyres_secure_functions.sql  # Fija search_path en las funciones (aviso de seguridad)
-│   └── 03_tyres_grants.sql            # Permisos de service_role (sin esto: "permission denied")
-└── seed.sql             # Dos coches de prueba con sus códigos
+│   ├── 03_tyres_grants.sql            # Permisos de service_role (sin esto: "permission denied")
+│   └── 04_inspections_v2.sql          # inspections, technicians, vehicle_history, tyre_jobs.inspection_id
+└── seed.sql             # Coches, códigos, técnico tec_1 e histórico de prueba
 ```
 
 ## Arranque
 
-Desde la **raíz del repositorio** (los imports son `backend.app...` y `ai.tyres...`):
+Desde la **raíz del repositorio** (los imports son `backend.app...` y `ai...`):
 
 ```powershell
 python -m venv .venv
@@ -43,8 +49,15 @@ python -m venv .venv
 .venv\Scripts\python.exe -m uvicorn backend.main:app --reload --port 8000
 ```
 
-- Documentación interactiva: [localhost:8000/docs](http://localhost:8000/docs). Desde ahí se puede probar cada endpoint, incluida la subida de fotos.
+Y en otra terminal, para que las fotos se analicen:
+
+```powershell
+.venv\Scripts\python.exe -m backend.tools.fake_worker
+```
+
+- Documentación interactiva: [localhost:8000/docs](http://localhost:8000/docs).
 - Comprobación rápida: `GET http://localhost:8000/health` → `{"status": "ok"}`.
+- Sin worker, las ruedas se quedan en `analysing` y la inspección nunca llega a `ready_for_review`.
 
 ### Variables de entorno
 
@@ -61,71 +74,66 @@ SIGNED_URL_TTL=3600
 | Variable | Para qué | Por defecto |
 | --- | --- | --- |
 | `SUPABASE_URL` | URL del proyecto HackEPS26 | — |
-| `SUPABASE_SERVICE_KEY` | Clave `service_role`. Salta RLS: solo backend y workers, **nunca en el front ni en el repo** | — |
+| `SUPABASE_SERVICE_KEY` | Clave `service_role` (Supabase → Project Settings → API Keys → Legacy API Keys). Salta RLS: solo backend y workers, **nunca en el front ni en el repo** | — |
 | `TYRE_BUCKET` | Bucket de las fotos | `tyre-images` |
-| `SIGNED_URL_TTL` | Validez en segundos de la URL de la foto que devuelve la API | `3600` |
-
-Sin `.env`, la API arranca igual: las inspecciones funcionan y los endpoints de neumáticos responden `503 supabase_not_configured`.
+| `SIGNED_URL_TTL` | Validez en segundos de la URL de la foto en `/tyres/scans` | `3600` |
 
 ## Endpoints
 
-Todos los errores tienen la forma `{"error": {"code", "message", "retryable"}}`.
+Base `/api/v1`. Errores: `{"error": {"code", "message", "retryable"}}`. Ruedas: `dd`, `di`, `td`, `ti`. La matrícula se normaliza (`1234 abc` → `1234ABC`).
 
-### Inspecciones (en memoria, con mocks)
-
-| Método y ruta | Entrada | Salida |
-| --- | --- | --- |
-| `GET /health` | — | `200 {status: "ok"}` |
-| `POST /api/v1/inspections` | `{vehicle: {plate, make, model, year?, km?}, customer?, moment?}` | `201 {id, status: "draft"}` |
-| `GET /api/v1/inspections/{id}` | — | `200` inspección con ruedas, vídeo y daños |
-| `POST /api/v1/inspections/{id}/tyres/{position}/photos` | multipart `file` (imagen), `kind` (`sidewall`\|`tread`), `index?` (1–3) | `202 {photo_id, url}` |
-| `POST /api/v1/inspections/{id}/video` | multipart `file` (vídeo) | `202 {video_id}` |
-| `PATCH /api/v1/inspections/{id}/tyres/{position}` | `{depth: {inner_mm, center_mm, outer_mm}}` | `200` rueda |
-| `PATCH /api/v1/inspections/{id}/damages/{damage_id}` | `{confirmed: bool}` | `200` daño |
-| `POST /api/v1/inspections/{id}/confirm` | `{send: false}` | `200 {status, public_url, pdf_url}` |
-| `GET /api/v1/reports/{token}` | — | `200` informe público (sin matrícula ni contacto) |
-
-Flujo: `draft` → `ready_for_review` (cuatro ruedas con flanco y banda + vídeo) → `confirmed`. Las fotos y el vídeo se descartan; los resultados salen de `ai/tyres/mock.py` y `ai/vehicle360/mock.py`. Profundidad mínima: `< 1.6 mm` ilegal, `< 3` cambiar, `< 4` planificar, resto ok.
-
-### Escaneo de neumáticos (Supabase)
+### Contrato v2 (lo que usa el front)
 
 | Método y ruta | Entrada | Salida |
 | --- | --- | --- |
-| `POST /api/v1/tyres/scans` | multipart `plate`, `position`, `file` (JPEG/PNG/WebP) | `202 {scan_id, status: "pending", plate, position, vehicle_found, previous_code}` |
-| `GET /api/v1/tyres/scans/{scan_id}` | — | `200 {scan_id, status, plate, position, previous_code, new_code, matches, confidence, error, image_url, created_at, finished_at}` |
-| `GET /api/v1/vehicles/{plate}/tyres` | — | `200 {vehicle, tyres: {front_left: código\|null, ...}}` o `404 vehicle_not_found` |
+| `POST /auth/nfc` | `{uid}` | `200 {technician: {id, name, role}}` o `401` |
+| `POST /auth/pin` | `{pin}` | `200 {technician}` o `401` |
+| `POST /inspections` | `{plate}` + cabecera `X-Technician-Id` opcional | `201 Inspection` |
+| `GET /vehicles/{plate}/inspection` | — | `200 Inspection` (abierta o última confirmada) |
+| `POST /vehicles/{plate}/tyres/{code}` | multipart `file` (JPEG/PNG/WebP) | `202 {photo_id}`; encola el análisis |
+| `POST /vehicles/{plate}/video` | multipart `file` (vídeo) | `202 {video_id}` |
+| `PATCH /vehicles/{plate}/tyres/{code}` | `{depth: {inner_mm, center_mm, outer_mm}}` | `200 Tyre` |
+| `PATCH /vehicles/{plate}/damages/{id}` | `{confirmed}` | `200 Damage` |
+| `POST /vehicles/{plate}/confirm` | `{send: false}` | `200 {public_url, pdf_url}` (idempotente) |
+| `GET /reports/{token}` | — | `200 {vehicle: {make, model}, tyres: [{code, depth}], damages, technician: {name}}` |
 
-- `position` acepta `DD` (delantera derecha), `DI`, `TD`, `TI` o el nombre largo (`front_right`, ...). Las respuestas siempre usan el nombre largo.
-- La matrícula se normaliza: `1234 abc` → `1234ABC`.
-- `status`: `pending` → `processing` → `done` | `failed`. El front hace polling del GET cada 1–2 s.
-- `matches`: `true`/`false` comparando con el último código guardado de esa rueda; `null` si no había ninguno.
-- `image_url`: URL firmada de la foto, válida 1 h.
+Estado de la inspección: `draft` → `ready_for_review` (las 4 ruedas y el vídeo en `done`) → `confirmed`. Semáforo de la profundidad mínima: `< 1.6 mm` ilegal, `< 3` cambiar, `< 4` planificar, resto ok.
+
+### Cola de neumáticos suelta (para pruebas y para Eric)
+
+| Método y ruta | Entrada | Salida |
+| --- | --- | --- |
+| `POST /tyres/scans` | multipart `plate`, `position`, `file` | `202 {scan_id, status, plate, position, vehicle_found, previous_code}` |
+| `GET /tyres/scans/{scan_id}` | — | `200 {scan_id, status, new_code, matches, confidence, error, image_url, ...}` |
+| `GET /vehicles/{plate}/tyres` | — | `200 {vehicle, tyres: {front_left: código\|null, ...}}` o `404` |
 
 ## Base de datos (Supabase · HackEPS26)
 
 | Objeto | Qué es |
 | --- | --- |
-| `vehicles` | Un coche por matrícula normalizada (`plate` único) |
-| `tyre_readings` | Histórico: una fila por código leído de una rueda |
-| `tyre_jobs` | Cola de trabajos de visión (`pending` / `processing` / `done` / `failed`) |
-| Bucket `tyre-images` (privado) | Fotos, en `{matrícula}/{scan_id}/{posición}.{ext}` |
-| `claim_tyre_job()` | Reclama el siguiente trabajo de forma atómica (`FOR UPDATE SKIP LOCKED`). Recupera los que llevan > 5 min en `processing` |
-| `complete_tyre_job(p_id, p_new_code, p_matches?, p_confidence?, p_result?)` | Marca `done`. Si no se pasa `p_matches`, compara con `previous_code` ignorando espacios y mayúsculas |
-| `fail_tyre_job(p_id, p_error)` | Marca `failed` con el motivo |
-| Trigger `tyre_jobs_done` | Al pasar a `done`: crea el vehículo si no existía y guarda la lectura en `tyre_readings` |
+| `vehicles` | Un coche por matrícula (`make`, `model`) |
+| `vehicle_history` | Visitas anteriores (`date`, `summary`) |
+| `tyre_readings` | Histórico de códigos leídos por rueda |
+| `tyre_jobs` | Cola de análisis de fotos (`pending` / `processing` / `done` / `failed`), con `inspection_id` |
+| `inspections` | Inspección v2: estado, técnico, profundidades manuales, vídeo, daños e informe congelado |
+| `technicians` | Técnicos con `nfc_uid` y `pin` |
+| Bucket `tyre-images` (privado) | Fotos, en `{matrícula}/{job_id}/{posición}.{ext}` |
+| `claim_tyre_job()` / `complete_tyre_job(...)` / `fail_tyre_job(...)` | Funciones de la cola para el worker |
+| Trigger `tyre_jobs_done` | Al terminar un trabajo: crea el vehículo si no existía y guarda la lectura en `tyre_readings` |
 
-Seguridad: RLS activo sin políticas en las tres tablas y las funciones revocadas para `anon` y `authenticated`. Solo la `service_role` key accede. El aviso "RLS enabled, no policy" de Supabase es intencionado.
+Seguridad: RLS activo sin políticas y permisos solo para `service_role`. El aviso "RLS enabled, no policy" de Supabase es intencionado.
 
 Datos de prueba (`seed.sql`):
 
-| Matrícula | Coche | Ruedas con código |
-| --- | --- | --- |
-| `1234ABC` | SEAT Ibiza | Las cuatro (delanteras `205/55 R16 91V DOT 3423`, traseras `... DOT 1222`) |
-| `5678DEF` | Renault Clio | Solo las delanteras (`185/65 R15 88H DOT 0524`) |
+| Dato | Valor |
+| --- | --- |
+| `1234ABC` | SEAT Ibiza, códigos en las 4 ruedas, una visita el 2026-05-12 |
+| `5678DEF` | Renault Clio, códigos en las delanteras |
+| Técnico | `tec_1` Gaizka · PIN `1234` · NFC `04:60:50:b0:8f:61:80` |
 
-Una matrícula que no está en la tabla sirve para probar un coche nuevo (`vehicle_found: false`, `matches: null`).
+Cualquier otra matrícula sirve para probar un coche nuevo (sin marca, modelo ni histórico).
 
-Para recrear el esquema en otro proyecto: pega en el SQL Editor las tres migraciones en orden y después `seed.sql`.
+Para recrear el esquema en otro proyecto: pega en el SQL Editor las migraciones en orden y después `seed.sql`.
 
 ## Cómo os conectáis
 
@@ -133,43 +141,26 @@ La pieza compartida es **Supabase**, no mi portátil. Todo el que necesite datos
 
 ```
 Front (Gaizka) ──HTTP──▶ Backend (FastAPI :8000) ──▶ Supabase HackEPS26 ◀── Worker visión (Eric)
-                                │                     tablas + cola + fotos
+                                │                   inspecciones, cola, fotos
                                 └── ai/vehicle360/mock.py (Josep)
 ```
 
 ### Gaizka · frontend
 
-El front llama a rutas relativas `/api/v1/...` y Vite las redirige a `http://127.0.0.1:8000` (`frontend/vite.config.js`). Dos formas de trabajar:
+El front ya habla v2 con el backend real: `npm --prefix frontend run dev` (sin `:mock`). Vite redirige `/api` a `http://127.0.0.1:8000`.
 
-1. **Recomendada: levanta el backend en tu portátil.** `git pull` de `main` (o de mi rama), crea el `.env` y ejecuta el arranque de arriba. Como la base de datos es la misma, ves exactamente lo mismo que yo y no dependes de la red de la hackathon.
-2. **Usar mi backend por la red.** Yo arranco con `--host 0.0.0.0` (y acepto el aviso del firewall de Windows para redes privadas) y os paso mi IP (`ipconfig` → IPv4). Tú cambias en `vite.config.js` el destino del proxy a `http://<mi-ip>:8000`. No lo subas así: si queréis, lo pasamos a una variable de entorno de Vite.
+1. **Recomendado: backend y worker falso en tu portátil** con el mismo `.env` (ver Arranque). Ves los mismos datos que yo y no dependes de la red.
+2. **Usar mi backend por la red:** arranco con `--host 0.0.0.0` y te paso mi IP; cambias el destino del proxy en `vite.config.js` (sin subirlo).
 
-Flujo del escaneo de una rueda:
-
-```js
-const form = new FormData();
-form.append('plate', '1234ABC');
-form.append('position', 'DI');
-form.append('file', fileInput.files[0]);
-const { scan_id } = await (await fetch('/api/v1/tyres/scans', { method: 'POST', body: form })).json();
-
-let scan;
-do {
-  await new Promise((r) => setTimeout(r, 1500));
-  scan = await (await fetch(`/api/v1/tyres/scans/${scan_id}`)).json();
-} while (scan.status === 'pending' || scan.status === 'processing');
-// scan.matches: true (mismo neumático), false (cambiado) o null (sin histórico)
-```
-
-Para pintar el estado de un coche antes de escanear: `GET /api/v1/vehicles/1234ABC/tyres`.
+Para probar: PIN `1234`, matrícula `1234ABC` (coche conocido con histórico) o una inventada (coche nuevo).
 
 ### Eric · worker de neumáticos
 
-**No necesitas mi API.** Tu worker habla directamente con Supabase con el cliente de Python y la service key (mismo `.env`):
+**No necesitas mi API.** Tu worker habla con Supabase con la service key:
 
-1. `claim_tyre_job()` → lista con 0 o 1 trabajo. Si está vacía, espera 1–2 s y repite.
-2. Descarga `job["image_path"]` del bucket `tyre-images`. En el trabajo tienes `plate`, `position` y `previous_code`.
-3. Ejecuta el modelo y llama a `complete_tyre_job` con el código leído, o a `fail_tyre_job` con el error.
+1. `claim_tyre_job()` → 0 o 1 trabajo. Si no hay, espera 1–2 s.
+2. Descarga `job["image_path"]` del bucket `tyre-images`. El trabajo trae `plate`, `position` y `previous_code`.
+3. `complete_tyre_job` con el código y, en `p_result`, `spec` y `depth`; o `fail_tyre_job` con el error.
 
 ```python
 from supabase import create_client
@@ -178,25 +169,21 @@ jobs = sb.rpc("claim_tyre_job").execute().data
 if jobs:
     job = jobs[0]
     image = sb.storage.from_("tyre-images").download(job["image_path"])  # bytes
-    code = leer_codigo(image)
-    sb.rpc("complete_tyre_job", {"p_id": job["id"], "p_new_code": code, "p_confidence": 0.9,
-                                 "p_result": {"spec": ...}}).execute()
+    spec, depth = analizar(image)  # spec: TyreSpec; depth: {inner_mm, center_mm, outer_mm}
+    sb.rpc("complete_tyre_job", {"p_id": job["id"], "p_new_code": spec["raw_text"],
+                                 "p_confidence": spec["confidence"],
+                                 "p_result": {"spec": spec, "depth": depth}}).execute()
 ```
 
-La referencia que ya funciona es [`tools/fake_worker.py`](tools/fake_worker.py). Para probar de punta a punta sin el front:
-
-1. Arranca el backend y sube una foto desde [localhost:8000/docs](http://localhost:8000/docs) → `POST /api/v1/tyres/scans`.
-2. Arranca tu worker (o el falso: `.venv\Scripts\python.exe -m backend.tools.fake_worker`, con `--mismatch` para simular un neumático cambiado).
-3. Consulta `GET /api/v1/tyres/scans/{scan_id}` hasta ver `done`.
-
-No pongas dos workers a la vez si no quieres que se repartan los trabajos (el falso y el tuyo competirían por la cola).
+Referencia que funciona: [`tools/fake_worker.py`](tools/fake_worker.py) (`--mismatch` simula un neumático cambiado). No dejes el falso y el tuyo a la vez: se repartirían los trabajos.
 
 ### Josep · inspección 360°
 
-De momento el backend importa `mock_walkaround_damage()` de `ai/vehicle360/mock.py` y la llama al subir el vídeo. Si cambias el nombre de la función o la forma del daño que devuelve (`id`, `part`, `type`, `severity`, `description`, `confirmed`...), avísame en la PR para adaptar `main.py` y el contrato. Cuando tengas un modelo real, lo integramos igual que los neumáticos (cola en Supabase) o como llamada directa si es rápido.
+El backend llama a `mock_walkaround_damage()` de `ai/vehicle360/mock.py` al subir el vídeo y guarda el daño tal cual (`id`, `part`, `type`, `severity`, `description`, `confidence`, `confirmed`...). Si cambias el nombre o la forma, avísame en la PR. Cuando haya modelo real, el vídeo irá a Storage y a una cola como la de neumáticos.
 
-## Pendiente y atajos
+## Pendiente
 
-- Las inspecciones viven en memoria: pasarlas a Supabase.
-- Sin CORS: el front tiene que ir por el proxy de Vite.
-- Cola por polling de una tabla; los endpoints usan el cliente síncrono con la service key. Ver [`docs/DEUDA.md`](../docs/DEUDA.md).
+- Validar el JWT de Auth0.
+- Vídeo real (Storage + cola para Josep).
+- Reglas: recomendación por eje y edad DOT > 5 años. PDF con QR. n8n y email.
+- Atajos tomados: [`docs/DEUDA.md`](../docs/DEUDA.md).

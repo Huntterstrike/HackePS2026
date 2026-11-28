@@ -1,24 +1,21 @@
 # Contrato de la API del MVP
 
-El [documento Rodi Vision](../rodi-vision-contexto.md) describe el contrato objetivo. La API de desarrollo implementa este subconjunto y publica su esquema interactivo en [localhost:8000/docs](http://localhost:8000/docs).
+El [documento Rodi Vision](../rodi-vision-contexto.md) describe el contrato objetivo. La API implementa el contrato v2 de abajo y publica su esquema interactivo en [localhost:8000/docs](http://localhost:8000/docs). `GET /health` → `200 {status: "ok"}`. Los errores tienen la forma `{error: {code, message, retryable}}`.
 
-| Método y ruta | Entrada | Salida |
-| --- | --- | --- |
-| `GET /health` | — | `200 {status: "ok"}` |
-| `POST /api/v1/inspections` | `{vehicle: {plate, make, model}, moment?}` | `201 {id, status}` |
-| `GET /api/v1/inspections/{id}` | — | `200 Inspection` con ruedas, vídeo y daños |
-| `POST /api/v1/inspections/{id}/tyres/{position}/photos` | multipart `file`, `kind` (`sidewall` o `tread`), `index?` (1–3) | `202 {photo_id, url}` |
-| `POST /api/v1/inspections/{id}/video` | multipart `file` | `202 {video_id}` |
-| `PATCH /api/v1/inspections/{id}/tyres/{position}` | `{depth: {inner_mm, center_mm, outer_mm}}` | `200 Tyre` |
-| `PATCH /api/v1/inspections/{id}/damages/{damage_id}` | `{confirmed: boolean}` | `200 Damage` |
-| `POST /api/v1/inspections/{id}/confirm` | `{send: false}` | `200 {status, public_url, pdf_url}` |
-| `GET /api/v1/reports/{token}` | — | `200` con marca, modelo, profundidad de las cuatro ruedas y daños confirmados |
+El contrato v1 (inspección por `id` con dos fotos por rueda) se retiró al implementar v2.
 
-El backend importa las funciones de ejemplo de `ai/tyres/mock.py` y `ai/vehicle360/mock.py`. Los mocks procesan las cargas de forma inmediata y descartan los archivos, por lo que `url` y `evidence` valen `null`. La inspección pasa de `draft` a `ready_for_review` al completar las cuatro ruedas y el vídeo, y de ahí a `confirmed`. La confirmación devuelve la misma URL en los reintentos. `pdf_url` vale `null`. El informe omite matrícula y datos de contacto.
+## Contrato v2: flujo por matrícula (implementado)
 
-## Propuesta v2: flujo por matrícula (pendiente en el backend)
+Flujo acordado por el equipo: el mecánico solo introduce la matrícula, porque marca, modelo e histórico salen de la base de datos de clientes. Después hace una foto por rueda, que el backend analiza en segundo plano, y por último el vídeo 360°. El frontend lo usa con `npm --prefix frontend run dev` (backend real) o `dev:mock` (mock del navegador, `frontend/src/mock.js`).
 
-Flujo acordado por el equipo: el mecánico solo introduce la matrícula, porque marca, modelo e histórico salen de la base de datos de clientes. Después hace una foto por rueda, que el backend analiza en segundo plano, y por último el vídeo 360°. El frontend de `feat/front-gaizka` ya usa este contrato. Mientras el backend no lo implemente, se prueba con el mock del navegador: `npm --prefix frontend run dev:mock` (`frontend/src/mock.js`).
+Cómo lo resuelve el backend:
+
+- La inspección vive en la tabla `inspections` de Supabase; `make`, `model` e `history` salen de `vehicles` y `vehicle_history`.
+- Cada foto crea un trabajo en `tyre_jobs` (ver Cola de neumáticos). La rueda está en `analysing` mientras el trabajo está `pending` o `processing`, y en `done` cuando termina. Si el worker falla, la rueda pasa igualmente a `done` con `spec` y `depth` a `null` y `error` relleno, para que el mecánico la complete a mano.
+- Cada rueda lleva además `previous_code`, `new_code`, `matches` y `error` (comparación con la última visita).
+- Una profundidad corregida con `PATCH` gana a la del worker y lleva `source: "manual"`.
+- El vídeo sigue con el mock de `ai/vehicle360`: se analiza al momento y el archivo se descarta.
+- Crear una inspección para una matrícula con otra abierta descarta la anterior. `GET /vehicles/{plate}/inspection` devuelve la abierta o, si ya se confirmó, la última confirmada.
 
 Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera izquierda), `td` (trasera derecha) y `ti` (trasera izquierda). El frontend las captura en el orden `di` → `dd` → `ti` → `td`, dando la vuelta al coche. La matrícula viaja normalizada: en mayúsculas y sin espacios ni guiones (`1234ABC`).
 
@@ -64,9 +61,9 @@ El técnico se identifica al abrir la app acercando su tarjeta NFC al móvil, o 
 | `POST /api/v1/auth/nfc` | `{uid: "04:60:50:b0:8f:61:80"}` | `200 {technician: {id, name, role}}` o `401` |
 | `POST /api/v1/auth/pin` | `{pin: "1234"}` | `200 {technician: {id, name, role}}` o `401` |
 
-Mientras no esté Auth0, el frontend envía la cabecera `X-Technician-Id` en cada petición y el backend la guarda en `Inspection.technician = {id, name}`. El informe público incluye `technician: {name}`.
+Los técnicos están en la tabla `technicians` (seed: `tec_1`, Gaizka, PIN `1234`). Mientras no esté Auth0, el frontend envía la cabecera `X-Technician-Id` en cada petición y el backend la guarda en `Inspection.technician = {id, name}`. El informe público incluye `technician: {name}`.
 
-**Con Auth0 (premio del patrocinador):** el técnico inicia sesión con Auth0 Universal Login y cada petición lleva `Authorization: Bearer <access token>`. El backend valida el JWT (issuer `https://{AUTH0_DOMAIN}/`, audience `AUTH0_AUDIENCE`). Después, `POST /auth/nfc` comprueba que el UID coincide con el `app_metadata.nfc_uid` del usuario autenticado: Auth0 autentica y el NFC demuestra que el técnico está delante del coche.
+**Con Auth0 (premio del patrocinador, pendiente en el backend: todavía no valida el JWT):** el técnico inicia sesión con Auth0 Universal Login y cada petición lleva `Authorization: Bearer <access token>`. El backend valida el JWT (issuer `https://{AUTH0_DOMAIN}/`, audience `AUTH0_AUDIENCE`). Después, `POST /auth/nfc` comprueba que el UID coincide con el `app_metadata.nfc_uid` del usuario autenticado: Auth0 autentica y el NFC demuestra que el técnico está delante del coche.
 
 ## Cola de neumáticos (Supabase)
 
@@ -92,6 +89,8 @@ El worker usa el cliente de Supabase con la service key y llama a tres funciones
 2. Descarga `image_path` del bucket `tyre-images` y ejecuta el modelo. `previous_code` viene en el trabajo.
 3. `complete_tyre_job(p_id, p_new_code, p_matches?, p_confidence?, p_result?)` → `done`. Si `p_matches` no se pasa, la BD compara `p_new_code` con `previous_code` ignorando espacios y mayúsculas. `p_result` es JSON libre (por ejemplo, el `TyreSpec`).
    O bien `fail_tyre_job(p_id, p_error)` → `failed`.
+
+Para la inspección v2, `p_result` debe llevar `spec` (`TyreSpec`, al menos `raw_text`) y `depth` (`{inner_mm, center_mm, outer_mm}`). Si falta `depth`, el mecánico la introduce en la revisión. Los trabajos de una inspección llevan `inspection_id`; los de `/tyres/scans`, `null`.
 
 Al pasar a `done`, un trigger crea el vehículo si no existía y guarda la lectura en `tyre_readings`, así la siguiente visita ya tiene `previous_code`.
 

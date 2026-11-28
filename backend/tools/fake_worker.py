@@ -9,7 +9,7 @@ Es el mismo ciclo que debe implementar el worker real (ver docs/CONTRATO.md).
 import argparse
 import time
 
-from ai.tyres.mock import mock_tyre_spec
+from ai.tyres.mock import mock_tread_measurements, mock_tyre_spec
 from backend.app import config
 from backend.app.db import get_client
 
@@ -18,10 +18,17 @@ def process(job, mismatch):
     image = get_client().storage.from_(config.TYRE_BUCKET).download(job["image_path"])
     spec = mock_tyre_spec()
     new_code = spec["raw_text"] if mismatch or not job["previous_code"] else job["previous_code"]
+    spec["raw_text"] = new_code
     return {
         "p_new_code": new_code,
         "p_confidence": spec["confidence"],
-        "p_result": {"spec": spec, "image_bytes": len(image), "worker": "fake"},
+        # Forma que lee el backend v2: spec (TyreSpec) y depth (tres zonas en mm).
+        "p_result": {
+            "spec": spec,
+            "depth": mock_tread_measurements(job["position"]),
+            "image_bytes": len(image),
+            "worker": "fake",
+        },
     }
 
 
