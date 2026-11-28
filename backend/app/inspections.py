@@ -22,7 +22,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from storage3.exceptions import StorageApiError
 
-from ai.vehicle360.gemini_review import PART_TEXT
+from ai.vehicle360.gemini_review import DAMAGE_TEXT, LOCATION_TEXT, PART_TEXT
 from backend.app import config
 from backend.app.auth import technician_by_id
 from backend.app.caliper import AUDIO_TYPES, MAX_AUDIO_BYTES, transcribe
@@ -103,6 +103,9 @@ class ReviseDamage(BaseModel):
     status: Literal["pending", "confirmed", "discarded"] | None = None
     part: str | None = Field(default=None, max_length=80)
     description: str | None = Field(default=None, max_length=300)
+    description_generated: bool = False
+    description_type: str | None = Field(default=None, max_length=32)
+    description_location: str | None = Field(default=None, max_length=32)
 
 
 class ReviewWithGemini(BaseModel):
@@ -507,6 +510,11 @@ def revise_damage(plate: str, damage_id: str, payload: ReviseDamage, request: Re
         damage["part"] = payload.part
     if payload.description is not None:
         damage["description"] = payload.description.strip()
+        damage["description_generated"] = payload.description_generated
+        damage["description_type"] = payload.description_type if payload.description_generated and payload.description_type in DAMAGE_TEXT else None
+        damage["description_location"] = (
+            payload.description_location if payload.description_generated and payload.description_location in LOCATION_TEXT else None
+        )
     if damage.get("confirmed") and not damage.get("description"):
         fail(422, "missing_description", "Escribe una descripción antes de confirmar.")
     save_damages(row, damages)
