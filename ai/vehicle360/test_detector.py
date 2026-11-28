@@ -203,6 +203,35 @@ class VideoDetectionTests(TestCase):
             self.assertEqual([view["timestamp_s"] for view in damage["evidence_views"]], [0.0, 0.5])
             self.assertEqual(len(list((output / "frames").glob("*.jpg"))), 2)
 
+    def test_hybrid_scans_once_and_shares_panel_segmentation(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
+
+        from ai.vehicle360.scan import infer_videos
+
+        def segmenter(detections):
+            model = Mock(fixed_size=None)
+            model.prepare_input.side_effect = Segmenter.prepare
+            model.detect.return_value = detections, np.ones((1, 8, 8))
+            return model
+
+        frame = np.zeros((320, 320, 3), dtype=np.uint8)
+        marks = [Detection("scratch", 0.9, Box(32, 32, 64, 64))]
+        parts = segmenter([])
+        with TemporaryDirectory() as temp, patch("ai.vehicle360.scan.iter_frames", return_value=iter([(0, 0.0, frame)])) as read:
+            root = Path(temp)
+            models = {name: (root / name, segmenter(marks)) for name in ("cardd", "colcar")}
+            result = infer_videos("mock", models, parts, 2, 0.35, 0.3, 320)
+
+            read.assert_called_once_with("mock", 2)
+            self.assertEqual(parts.detect.call_count, 1)
+            self.assertEqual(result["cardd"], result["colcar"])
+            self.assertEqual(len(result["cardd"]["damages"]), 1)
+            for path, model in models.values():
+                self.assertEqual(model.detect.call_count, 1)
+                self.assertTrue((path / "frames" / "000000.jpg").is_file())
+
     def test_auto_review_uses_crops_and_preserves_candidates_on_partial_failure(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
