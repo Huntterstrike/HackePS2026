@@ -81,6 +81,17 @@ def test_dot_inventado_no_se_devuelve():
     assert "DOT" not in a.spec.raw_text
 
 
+def test_sin_paddleocr_instalado_el_dot_queda_sin_verificar():
+    def no_paddle(image):
+        raise ImportError("No module named 'paddleocr'")
+
+    a = analysis()
+    verify_dot(a, IMAGE, ocr_texts=no_paddle, today=TODAY)
+    assert a.spec.dot is None and "dot_unverified" in a.spec.warnings
+    assert any(note.startswith("dot_ocr_unavailable") for note in a.notes)
+    assert a.spec.width_mm == 205  # la medida no se pierde
+
+
 def test_palabras_no_se_convierten_en_fechas():
     # IMG_5499: "SILICA" pasaba a "5111CA" y salía DOT 51/2011.
     from ai.tyres.sidewall_ai import dot_codes_in_texts

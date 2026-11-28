@@ -82,8 +82,34 @@ Evaluación (error medio por zona, lo que decide el desempate):
 - Etiquetas: `ai/tyres/data/labels_parking.csv` (`file, car, kind, raw_text, dot, notes`).
   `kind`: `wheel` (rueda entera), `sidewall` (primer plano del flanco), `tread` (banda).
 
-## Integración con el backend
+## Worker de la cola (integración con el backend)
 
-Arnau ha montado una cola en Supabase (`tyre_jobs`, ver `docs/CONTRATO.md` en `feat/api-arnau`):
-el worker reclama un trabajo, descarga la foto, llama a `read_sidewall` y completa con
-`new_code = spec.raw_text` y `p_result = spec.model_dump()`.
+Consume `tyre_jobs` de Supabase (contrato de Arnau): reclama el trabajo, descarga flanco y banda,
+analiza el flanco y completa el trabajo. No devuelve `depth`: los mm los dicta el operario.
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r ai/tyres/requirements.txt
+.venv\Scripts\python.exe -m ai.tyres.worker            # escucha la cola sin parar
+.venv\Scripts\python.exe -m ai.tyres.worker --once     # un trabajo y sale
+.venv\Scripts\python.exe -m ai.tyres.worker --local flanco.jpg banda.jpg   # sin tocar la cola
+```
+
+Necesita en el `.env` local (no se sube): `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `TYRE_BUCKET`
+y `GEMINI_API_KEY` (opcional `GEMINI_MODEL`, por defecto `gemini-3.1-flash-lite`).
+PaddleOCR es opcional: sin él, el DOT sale como `dot_unverified`.
+
+`p_result` por rueda:
+
+| Campo | Contenido |
+| --- | --- |
+| `spec` | TyreSpec + `brand` y `model`; `warnings` incluye `size_not_read`, `dot_unverified`… |
+| `sidewall_condition` | `status` (`ok`/`warning`/`damaged`/`unknown`) y `findings` (tipo, gravedad, descripción, `bbox`) |
+| `text_bbox`, `dot_bbox` | Dónde están la medida y el DOT en la foto, `[x, y, w, h]` en 0–1 |
+| `wear_map` | Mapa de calor de la banda (pendiente, `null` de momento) |
+| `reader`, `notes`, `seconds` | Quién leyó el código, avisos internos (p. ej. `dot_suggestion`) y tiempo |
+
+`p_new_code` es la medida sin DOT (`205/55R16 91V`), para comparar con la visita anterior.
+
+Lectura del flanco (`sidewall_ai.py`): Gemini lee el código y revisa el flanco en una llamada (~4 s).
+El DOT de Gemini no es fiable (se inventa o cambia cifras), así que Gemini solo lo localiza y
+PaddleOCR lee las cifras en el recorte. PaddleOCR completo solo si Gemini no responde.

@@ -193,10 +193,14 @@ def verify_dot(analysis: SidewallAnalysis, image, ocr_texts=None, today: date | 
     codes = []
     if analysis.dot_bbox:
         crop = crop_box(image, analysis.dot_bbox)
-        for angle in (0, 90, 270):
-            codes = dot_codes_in_texts(ocr_texts(crop.rotate(angle, expand=True)), today)
-            if codes:
-                break
+        try:
+            for angle in (0, 90, 270):
+                codes = dot_codes_in_texts(ocr_texts(crop.rotate(angle, expand=True)), today)
+                if codes:
+                    break
+        except Exception as error:  # noqa: BLE001 — sin PaddleOCR instalado: DOT sin verificar
+            analysis.notes.append(f"dot_ocr_unavailable: {type(error).__name__}")
+            codes = []
     if suggestion and suggestion in codes:
         return  # confirmado por el OCR
     from .code_parser import parse_dot
