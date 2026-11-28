@@ -4,7 +4,8 @@ import TyreLoader from '../common/TyreLoader';
 import { NO_POSTER } from './videoPoster';
 
 // Cámara trasera a pantalla completa con una guía para encuadrar la rueda:
-// guide = 'sidewall' (círculo: el flanco, la rueda entera) o 'tread' (franja vertical: la banda de rodadura).
+// guide = 'sidewall' (círculo: el flanco, la rueda entera), 'tread' (franja vertical: la banda de rodadura)
+// o null (sin guía, p. ej. la foto del pie de rey).
 // getUserMedia necesita HTTPS (o localhost); si falla, se ofrece elegir la foto con el selector del sistema.
 export default function CameraCapture({ label, guide = 'sidewall', onPhoto, onClose, onFallback }) {
   const { t } = useT();
@@ -56,7 +57,7 @@ export default function CameraCapture({ label, guide = 'sidewall', onPhoto, onCl
           {!ready && <div className="camera-loading"><TyreLoader label={t('camera_opening')} /></div>}
           <video ref={video} autoPlay muted playsInline poster={NO_POSTER} className={ready ? '' : 'hidden'}
             onPlaying={() => setReady(true)} />
-          {ready && <div className={'camera-guide ' + guide} aria-hidden="true"><span>{t('camera_hint_' + guide)}</span></div>}
+          {ready && guide && <div className={'camera-guide ' + guide} aria-hidden="true"><span>{t('camera_hint_' + guide)}</span></div>}
         </>
       )}
       <div className="camera-bar">
