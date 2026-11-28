@@ -169,6 +169,97 @@ n8n → backend: `POST {callback_url}` con la misma cabecera, una sola vez tras 
 
 Los datos de contacto salen de `vehicles.owner_name`, `owner_email`, `owner_phone` y `owner_telegram_chat_id`.
 
+## Informe PDF (implementado en el backend y en n8n)
+
+Maqueta, origen de cada dato y lo que falta por persona: [`INFORME-PDF.md`](INFORME-PDF.md). Migración `13_report_pdf.sql` (nº de orden, km, condiciones y bucket `reports`). Todo es **opcional para el front**: lo que ya funcionaba no cambia.
+
+### Front → backend: datos de la entrada
+
+`POST /api/v1/inspections` acepta además (todos opcionales):
+
+```json
+{ "plate": "1543LBN", "country": "ES",
+  "make": "Renault", "color": "blue", "year": 2018, "owner_dni": "…", "owner_email": "…",
+  "model": "Clio", "odometer_km": 84512, "conditions": { "wet": true } }
+```
+
+- `make`, `color`, `year`, `owner_dni` y `owner_email` solo se usan al dar de alta una matrícula nueva (lo que ya hace el front). `color` es un código: `white | black | grey | silver | blue | red | green | yellow | orange | brown | beige | other`; el PDF lo escribe en castellano.
+- `model`, `odometer_km` (0–2 000 000) y `conditions.wet` son nuevos. Si no vienen, el PDF deja la línea en blanco, como el ejemplo.
+
+`PATCH /api/v1/vehicles/{plate}/inspection` corrige esos datos hasta confirmar; solo cambia lo que viene → `200 Inspection`, `409 inspection_confirmed` si ya está confirmada, `422` si un valor no es válido:
+
+```json
+{ "odometer_km": 84512, "conditions": { "wet": true },
+  "vehicle": { "make": "Renault", "model": "Clio", "color": "blue", "year": 2018 } }
+```
+
+`Inspection` añade:
+
+```json
+{
+  "order_number": "RV-20261127-0042",
+  "odometer_km": 84512,
+  "conditions": { "wet": true },
+  "centre": "RODI Lleida",
+  "suggestions": null,
+  "report": { "public_url": "/r/{token}", "pdf_url": "https://…/storage/v1/object/sign/reports/…pdf?token=…" }
+}
+```
+
+- `order_number`: lo pone la base de datos al crear la inspección (`RV-AAAAMMDD-NNNN`).
+- `centre`: el taller del técnico (`technicians.workshop`).
+- `suggestions`: `{color, make, model}` del 360 cuando Josep lo añada; hoy `null`.
+- `pdf_url`: URL firmada de 7 días. Tras confirmar, el PDF tarda unos segundos en generarse: hasta entonces es `null`. También viene en la respuesta de `POST /vehicles/{plate}/confirm` cuando ya existe.
+- `GET /api/v1/reports/{token}/pdf` → `302` a la URL firmada (si aún no existe, lo genera en el momento), `404 report_not_found` o `503 pdf_unavailable`.
+
+### Informe congelado (`report`) y `GET /reports/{token}`
+
+Al confirmar se añaden (los campos de antes no cambian):
+
+```json
+{
+  "order_number": "RV-20261127-0042",
+  "date": "2026-11-27",
+  "odometer_km": 84512,
+  "centre": "RODI Lleida",
+  "conditions": { "wet": true },
+  "vehicle": { "make": "Renault", "model": "Clio", "color": "blue", "year": 2018 },
+  "damages": [{
+    "n": 1, "id": "dmg_004", "part": "front_bumper", "type": "scratch", "severity": null, "location": "near_wheel_arch",
+    "zone": "Paragolpes delantero, junto al paso de rueda",
+    "description": "Rozadura en el paragolpes delantero.",
+    "status": "confirmed | pending",
+    "evidence": { "storage_path": "…/evidence/cardd-000150.jpg", "bbox": [0.40, 0.67, 0.19, 0.15] }
+  }],
+  "undamaged_groups": ["laterales", "techo", "capó", "lunas", "llantas", "ópticas"],
+  "summary": { "…": "…", "bodywork_text": "No se han detectado golpes ni piezas dañadas. Se han anotado 2 puntos menores que se revisarán junto al cliente, con el vehículo seco, antes de firmar." }
+}
+```
+
+- `damages` lleva los **confirmados** y los **pendientes** principales ("Pendiente de verificar"); nunca los descartados por el mecánico o por Gemini, ni los `review_only` sin confirmar. `summary.damages_count` cuenta los dos.
+- `zone` y `description` en castellano: la pieza y la zona salen del daño o, si no las tiene, de `gemini_review`.
+- `evidence` es la primera captura del 360; `GET /reports/{token}` la devuelve como `{url, bbox}` (URL firmada) para el coche 3D. El front debería enseñar `status` ("Pendiente de verificar") en los pendientes.
+- `GET /reports/{token}` no devuelve la ruta interna del PDF ni datos de contacto; el PDF lleva el nombre del cliente.
+
+### Backend → n8n
+
+El webhook añade `order_number`, `pdf_filename` (`Informe-RodiVision-{matrícula}-{AAAA-MM-DD}.pdf`), `pdf_url` y **`pdf_base64`** (el PDF entero, 1–2 MB). n8n lo adjunta al **correo** y lo manda por **Telegram como documento**, con un pie corto (titular, resumen y enlace). Sin PDF (`pdf_base64: null`, si falla la generación) se envía como antes, sin adjunto.
+
+### 360 (Josep) → backend (pendiente)
+
+```json
+"video": {
+  "…": "…",
+  "cover": { "storage_path": "{inspection}/{video}/cover.jpg", "timestamp_s": 0.5 },
+  "suggestions": { "color": "blue", "make": "Renault", "model": "Clio" }
+},
+"damages": [{ "…": "…", "part": "front_bumper", "location": "near_wheel_arch" }]
+```
+
+- `cover`: fotograma con el coche entero, mejor frontal ¾. Sin portada, el PDF usa el fotograma del primer daño.
+- `suggestions.color` con los mismos códigos de color.
+- `location` (`near_wheel_arch | near_panel_edge | lower_area | upper_area | center | unknown`) y `part` en el primer nivel del daño; hoy el backend los toma de `gemini_review` si faltan. La primera `evidence_view` es la que sale en el PDF.
+
 ## Cola de neumáticos (Supabase)
 
 Esquema en [`supabase/migrations/`](../supabase/migrations/) (de `01_` a `10_`). Fotos en el bucket privado `tyre-images`; la cola es la tabla `tyre_jobs`.
