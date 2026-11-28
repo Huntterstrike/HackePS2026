@@ -11,7 +11,7 @@ import './styles/theme.css';
 import './styles/base.css';
 import './styles/components.css';
 
-// Auth0 se activa solo si frontend/.env tiene sus variables (ver frontend/.env.example).
+// Auth0 se activa solo si el .env de la raíz tiene sus variables (ver .env.example).
 const { VITE_AUTH0_DOMAIN: domain, VITE_AUTH0_CLIENT_ID: clientId, VITE_AUTH0_AUDIENCE: audience } = import.meta.env;
 const AUTH0 = Boolean(domain && clientId);
 
