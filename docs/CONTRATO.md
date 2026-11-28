@@ -84,7 +84,7 @@ Cómo lo resuelve el backend:
 - La inspección vive en la tabla `inspections` de Supabase; `make`, `model` e `history` salen de `vehicles` y `vehicle_history`, y pueden venir a `null` o vacíos si la matrícula no está en la base de datos.
 - Las fotos se guardan en `inspection_photos` (una por rueda y vista; repetir una vista la sustituye y conserva su `id`). Cuando la rueda tiene las dos, se crea un trabajo en `tyre_jobs` con `image_path` = flanco y `tread_image_path` = banda (ver Cola de neumáticos). Si se repite una foto, los trabajos anteriores de esa rueda que el worker aún no había cogido se anulan (`failed`, `error: "superseded"`) y manda el último.
 - La rueda está en `pending` hasta tener las dos fotos, en `analysing` mientras el trabajo está `pending` o `processing`, y en `done` cuando termina. Si el worker falla o no puede medir, la rueda pasa igualmente a `done` con `spec` o `depth` a `null`, y `error` o `warnings` rellenos, para que el mecánico la complete a mano.
-- `previous_code`, `new_code` y `matches` comparan el código leído con el de la última visita (`matches` es `null` si no había). `warnings` reúne los avisos del worker (`spec.warnings` y `depth.warnings`), por ejemplo `low_quality_image`, para pedir repetir la foto.
+- `previous_code`, `new_code` y `matches` comparan el código leído con el de la última visita (`matches` es `null` si no había). Se compara solo la medida: el DOT no cuenta (migración `10_tyre_code_ignores_dot.sql`). `warnings` reúne los avisos del worker (`spec.warnings` y `depth.warnings`), por ejemplo `low_quality_image`, para pedir repetir la foto.
 - Una profundidad corregida con `PATCH` gana a la del worker y lleva `source: "manual"`. Semáforo de la profundidad mínima: `< 1.6 mm` ilegal, `< 3` cambiar, `< 4` planificar, resto ok.
 - El vídeo sigue con el mock de `ai/vehicle360`: se analiza al momento y el archivo se descarta (ver la propuesta del vídeo 360° más abajo).
 - La inspección pasa a `ready_for_review` cuando las 4 ruedas y el vídeo están en `done`.
@@ -164,7 +164,7 @@ Los datos de contacto salen de `vehicles.owner_name`, `owner_email`, `owner_phon
 
 ## Cola de neumáticos (Supabase)
 
-Esquema en [`supabase/migrations/`](../supabase/migrations/) (de `01_` a `07_`). Fotos en el bucket privado `tyre-images`; la cola es la tabla `tyre_jobs`.
+Esquema en [`supabase/migrations/`](../supabase/migrations/) (de `01_` a `10_`). Fotos en el bucket privado `tyre-images`; la cola es la tabla `tyre_jobs`.
 
 **Un solo worker contra HackEPS26 a la vez.** La cola es compartida por todo el equipo: el worker real es `ai/tyres/worker.py`. El `fake_worker` se ha borrado; si alguien tiene una copia antigua encendida, compite con el real y mete resultados simulados (`result.worker = "fake"`).
 
@@ -184,7 +184,7 @@ El worker usa el cliente de Supabase con la service key y llama a tres funciones
 
 1. `claim_tyre_job()` → lista con 0 o 1 trabajo, que pasa a `processing`. Es atómico: varios workers no cogen el mismo. Un trabajo en `processing` más de 5 min vuelve a estar disponible.
 2. Descarga `image_path` (flanco) y, si viene, `tread_image_path` (banda) del bucket `tyre-images` y ejecuta el modelo. El trabajo trae `plate`, `position` y `previous_code`. Los trabajos de `/tyres/scans` solo tienen `image_path`; los de una inspección llevan `inspection_id`.
-3. `complete_tyre_job(p_id, p_new_code, p_matches?, p_confidence?, p_result?)` → `done`. Si `p_matches` no se pasa, la BD compara `p_new_code` con `previous_code` ignorando espacios y mayúsculas.
+3. `complete_tyre_job(p_id, p_new_code, p_matches?, p_confidence?, p_result?)` → `done`. Si `p_matches` no se pasa, la BD compara `p_new_code` con `previous_code` ignorando espacios, mayúsculas y el DOT (`… DOT 3423`).
    O bien `fail_tyre_job(p_id, p_error)` → `failed`.
 
 Para la inspección v2, `p_result = {spec, depth}` con los modelos de `ai/tyres` tal cual:
