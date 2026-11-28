@@ -1,0 +1,51 @@
+# Servicio de neumáticos (niveles 1–3) · Eric
+
+Librería Python con funciones puras; la CLI de corrección y el worker de la cola de Supabase
+son envoltorios finos sobre ellas.
+
+| Nivel | Función | Estado |
+| --- | --- | --- |
+| 1 · Descifrar el código | `code_parser.parse_code(text) -> TyreSpec` | Hecho, con tests |
+| 2 · Leer el flanco | `sidewall.read_sidewall(path) -> TyreSpec` | Stub (`not_implemented`) |
+| 3 · Profundidad | `tread.measure_tread(paths) -> TreadDepth` | Stub (`not_implemented`) |
+
+## Uso
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r ai/tyres/requirements.txt
+.venv\Scripts\python.exe -m pytest ai/tyres -q
+
+# Script de corrección: un objeto JSON por elemento, nunca aborta
+.venv\Scripts\python.exe -m ai.tyres.grade --level 1 --input codes.txt   --output out_l1.json
+.venv\Scripts\python.exe -m ai.tyres.grade --level 2 --input sidewalls/  --output out_l2.json
+.venv\Scripts\python.exe -m ai.tyres.grade --level 3 --input treads/     --output out_l3.json
+```
+
+Entrada del nivel 1: `.txt` (una línea por código, opcionalmente `id<TAB>código` o `id;código`),
+`.json` (lista de textos, lista de `{id, text}` o `{id: texto}`) o `.csv` (`id,text`).
+
+## Nivel 1: qué entiende el parser
+
+- Medidas: `205/55 R16`, `205/55R16`, `205 55 R16`, `P215/65R16`, `225/45 ZR17`, `215/65 R16C`, `R17.5`
+  y llanta pegada al índice (`R1691V`).
+- Descripción de servicio: `91V`, `109/107T` (doble índice), `(100Y)`, `101(Y)` (> 300 km/h).
+  Si no hay, deduce la velocidad de `VR`/`ZR`/`HR`.
+- DOT: grupo de 4 cifras tras `DOT` (semana + año) o, sin `DOT`, el último número suelto de 4 cifras
+  que sea una fecha válida. 3 cifras = anterior al 2000. Edad en años a fecha de hoy.
+- Flags: `XL`, `M+S`, `3PMSF`, `RUN_FLAT`, `C`, `ZR`…
+- `confidence` (0–1) baja con cada pieza que falta o no cuadra; `warnings` dice cuál. El nivel 2
+  usará la misma puntuación (`validity`) para elegir entre lecturas del OCR.
+
+## Dataset
+
+- Fotos del parking (iPhone, HEIC 24 MP): convertir con
+  `python -m ai.tyres.tools.heic_to_jpg <carpeta> data/raw/tyres/parking`. `data/raw/` está en
+  `.gitignore`: las fotos no se suben (coches ajenos, condición de RODI con sus datos).
+- Etiquetas: `ai/tyres/data/labels_parking.csv` (`file, car, kind, raw_text, dot, notes`).
+  `kind`: `wheel` (rueda entera), `sidewall` (primer plano del flanco), `tread` (banda).
+
+## Integración con el backend
+
+Arnau ha montado una cola en Supabase (`tyre_jobs`, ver `docs/CONTRATO.md` en `feat/api-arnau`):
+el worker reclama un trabajo, descarga la foto, llama a `read_sidewall` y completa con
+`new_code = spec.raw_text` y `p_result = spec.model_dump()`.
