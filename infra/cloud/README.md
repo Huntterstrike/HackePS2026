@@ -37,3 +37,13 @@ Set-Location android
 ## Prueba local
 
 Instala las dependencias de `backend/requirements.txt` y `ai/vehicle360/requirements.txt`. Descarga los modelos como indica [el detector](../../ai/vehicle360/README.md) y arranca FastAPI con `WALKAROUND_LOCAL=1`. Para desarrollo sin Supabase usa `npm --prefix frontend run dev:mock`. El análisis de neumáticos tiene su propia cola. Si su worker aún está procesando, el operador puede introducir las profundidades de las ruedas en la revisión.
+
+## CI/CD con GitHub Actions
+
+La PR a `main` valida el arranque de FastAPI, las pruebas del detector y las compilaciones web y Android. Un push a `main` también construye las dos imágenes de Cloud Run, las publica en Artifact Registry con el SHA del commit, actualiza el job y la API, despliega los dos sitios de Firebase y comprueba sus respuestas. El mismo flujo se puede ejecutar manualmente desde Actions seleccionando `main`.
+
+El APK de depuración se descarga desde el artefacto `Rodi-Vision-debug` de cada ejecución. Usa `https://rodi-vision.web.app` como URL de la API. La publicación en Google Play requiere una firma de distribución y su propio flujo de lanzamiento.
+
+GitHub se autentica en Google Cloud mediante Workload Identity Federation. El proveedor autoriza el workflow `.github/workflows/deploy.yml` de `main` en este repositorio. Las claves de Supabase y Gemini siguen en Secret Manager para las identidades de ejecución. Los valores `VITE_AUTH0_*` del workflow son la configuración pública del cliente.
+
+Los buckets, las migraciones SQL de Supabase y el workflow de n8n se gestionan por separado. Antes de automatizar las migraciones, registra el historial de la base compartida para distinguir los cambios ya aplicados de los pendientes.

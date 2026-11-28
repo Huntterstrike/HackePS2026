@@ -1,0 +1,166 @@
+name: CI and deploy
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GCP_PROJECT: gen-lang-client-0696158655
+  GCP_REGION: europe-west1
+  REGISTRY: europe-west1-docker.pkg.dev/gen-lang-client-0696158655/rodi-vision
+  VITE_AUTH0_DOMAIN: dev-fdgo86miizd3smze.us.auth0.com
+  VITE_AUTH0_CLIENT_ID: GIHvd5XKqDQUbAxHDVTTz1i3sbCv5EhR
+  VITE_AUTH0_AUDIENCE: https://rodi-vision/api
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            ai/vehicle360/requirements.txt
+      - run: python -m pip install -r backend/requirements.txt -r ai/vehicle360/requirements.txt
+      - run: python -m unittest ai.vehicle360.test_detector
+      - run: python -m compileall -q backend ai/vehicle360
+      - name: Check API startup
+        run: |
+          python - <<'PY'
+          from fastapi.testclient import TestClient
+          from backend.main import app
+
+          with TestClient(app) as client:
+              response = client.get("/health")
+              assert response.status_code == 200
+              assert response.json() == {"status": "ok"}
+          PY
+
+  frontend:
+    name: Web and Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: frontend/android/**/*.gradle*
+      - name: Build web
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: firebase-web
+          path: frontend/dist
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build Android debug APK
+        working-directory: frontend
+        env:
+          VITE_API_URL: https://rodi-vision.web.app
+        run: |
+          npm run build
+          npx --no-install cap sync android
+          cd android
+          bash ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Rodi-Vision-debug
+          path: frontend/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  deploy:
+    name: Deploy production
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: rodi-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - name: Build Cloud Run images
+        run: |
+          docker build --target api -t "$REGISTRY/api:$GITHUB_SHA" .
+          docker build --target worker -t "$REGISTRY/worker:$GITHUB_SHA" .
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: firebase-web
+          path: frontend/dist
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+          workload_identity_provider: projects/872886337952/locations/global/workloadIdentityPools/rodi-github/providers/github-main
+          service_account: rodi-deploy@gen-lang-client-0696158655.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Push images to Artifact Registry
+        run: |
+          gcloud auth configure-docker "${REGISTRY%%/*}" --quiet
+          docker push "$REGISTRY/api:$GITHUB_SHA"
+          docker push "$REGISTRY/worker:$GITHUB_SHA"
+      - name: Check the commit is still at the tip of main
+        id: main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$head_sha" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipped production deploy because main has moved to $head_sha."
+          fi
+      - name: Update Cloud Run
+        if: steps.main.outputs.current == 'true'
+        run: |
+          gcloud run jobs update rodi-360-worker --image="$REGISTRY/worker:$GITHUB_SHA" --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
+          gcloud run services update rodi-api --image="$REGISTRY/api:$GITHUB_SHA" --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
+          url=$(gcloud run services describe rodi-api --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(status.url)')
+          curl --fail --silent --show-error --retry 3 "$url/health"
+      - name: Publish both Firebase Hosting sites
+        if: steps.main.outputs.current == 'true'
+        run: npx --yes firebase-tools@13.27.0 deploy --only hosting --project "$GCP_PROJECT" --non-interactive
+      - name: Verify both sites
+        if: steps.main.outputs.current == 'true'
+        run: |
+          for origin in https://rodi-vision.web.app https://gen-lang-client-0696158655.web.app; do
+            curl --fail --silent --show-error --retry 3 "$origin/" | grep -F 'Rodi Vision'
+            status=$(curl --silent --show-error -o /tmp/rodi-api-response -w '%{http_code}' "$origin/api/v1/inspections")
+            test "$status" = 401
+            grep -F 'authentication_required' /tmp/rodi-api-response
+          done
