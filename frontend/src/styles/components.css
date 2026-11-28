@@ -34,10 +34,7 @@
 .bar div { height: 100%; background: var(--accent); transition: width .25s; }
 
 .wheel-head { display: flex; gap: 1rem; align-items: center; }
-.carmap { flex: 0 0 3.5rem; height: 5.5rem; }
-.carmap .car { fill: var(--bg); stroke: var(--line); stroke-width: 2; }
-.carmap .wheel { fill: var(--line); }
-.carmap .wheel.active { fill: var(--accent); }
+.carmap { flex: 0 0 4.5rem; height: 7.5rem; }
 
 .capture {
   position: relative;
@@ -210,8 +207,27 @@ button.capture.error { border-color: var(--bad); }
 /* Aviso del volante antes de las fotos. */
 .notice { display: grid; justify-items: center; gap: .75rem; text-align: center; padding-block: 1.5rem; }
 .notice.panel > h2 { border-left: 0; padding-left: 0; }
-.steering-art { width: 9rem; height: auto; }
-.steering-art .car { fill: var(--bg); stroke: var(--line); stroke-width: 2; }
-.steering-art .wheel { fill: var(--line); }
-.steering-art .wheel.active { fill: var(--accent); }
-.steering-art .arrow { fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.steering-art { display: flex; align-items: center; justify-content: center; gap: 1rem; }
+.steering-car { width: 9.5rem; height: auto; }
+.steering-wheel { width: 6rem; height: auto; }
+.steering-wheel .rim { fill: none; stroke: var(--ink); stroke-width: 7; }
+.steering-wheel .hub { fill: var(--ink); }
+.steering-wheel .spoke { stroke: var(--ink); stroke-width: 6; stroke-linecap: round; }
+
+/* Dibujo del coche (CarMap): colores por tema y rueda resaltada que late. */
+:root { --car-body: #e4e6e9; --car-roof: #d2d5d9; --car-glass: #5d6f80; --car-tyre: #2a2b2d; --car-line: #40414055; }
+:root[data-theme="dark"] { --car-body: #4a4c51; --car-roof: #3b3d41; --car-glass: #8fa6b8; --car-tyre: #0d0d0e; --car-line: #ffffff40; }
+.carmap .body, .steering-car .body { fill: var(--car-body); stroke: var(--car-line); stroke-width: 2; }
+.carmap .roof, .steering-car .roof { fill: var(--car-roof); }
+.carmap .glass, .steering-car .glass { fill: var(--car-glass); }
+.carmap .crease, .steering-car .crease { fill: none; stroke: var(--car-line); stroke-width: 1.5; }
+.carmap .mirror, .steering-car .mirror { fill: var(--car-body); stroke: var(--car-line); stroke-width: 1.5; }
+.carmap .headlight, .steering-car .headlight { fill: #fff6c4; stroke: var(--car-line); }
+.carmap .taillight, .steering-car .taillight { fill: #d8322b; }
+.carmap .tyre, .steering-car .tyre { fill: var(--car-tyre); }
+.carmap .tread, .steering-car .tread { fill: #ffffff33; }
+.tyre-ring { fill: none; stroke: var(--accent); stroke-width: 4; animation: ring 1.4s ease-in-out infinite; }
+@keyframes ring { 50% { stroke-opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .tyre-ring { animation: none; } }
+.steer-arrow { fill: none; stroke: var(--ink); stroke-width: 4; stroke-linecap: round; }
+.arrow-head { fill: var(--ink); }
