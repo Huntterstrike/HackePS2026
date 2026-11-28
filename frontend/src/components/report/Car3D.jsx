@@ -116,9 +116,8 @@ export default function Car3D({ damages, selected, onSelect, label }) {
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('pointerup', onUp);
 
-    const clock = new THREE.Clock();
-    renderer.setAnimationLoop(() => {
-      const time = clock.getElapsedTime();
+    renderer.setAnimationLoop((now) => {
+      const time = now / 1000;
       for (const marker of markers.children) {
         const pulse = 1 + 0.35 * Math.sin(time * 4);
         marker.children[1].scale.setScalar(marker.userData.active ? pulse * 1.4 : pulse);
