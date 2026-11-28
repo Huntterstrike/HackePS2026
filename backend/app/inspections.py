@@ -24,7 +24,7 @@ from backend.app.auth import technician_by_id
 from backend.app.caliper import AUDIO_TYPES, MAX_AUDIO_BYTES, transcribe
 from backend.app.common import db, fail, first, normalize_document, normalize_plate, valid_dni
 from backend.app.delivery import request_delivery
-from backend.app.rules import below_threshold, report_summary, tread_result
+from backend.app.rules import below_threshold, report_summary, tread_result, with_wear_map
 from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_image
 from backend.app.walkaround import (
     MAX_VIDEO_BYTES, VIDEO_EXTENSIONS, bucket, job_update, launch_cloud_job, publish_evidence, timestamp,
@@ -114,6 +114,7 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
         "previous_code": None, "new_code": None, "matches": None, "error": None, "warnings": [],
         "sidewall_condition": None, "text_bbox": None, "dot_bbox": None,
     }
+    photo_map = None  # mapa de la foto de banda (orientativo); el que se enseña sale de los mm
     if job:
         tyre["previous_code"] = job["previous_code"]
         if job["status"] in ("pending", "processing"):
@@ -130,9 +131,12 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
             # Worker real (ai/tyres): estado del flanco y dónde están la medida y el DOT en la foto.
             tyre.update(sidewall_condition=result.get("sidewall_condition"),
                         text_bbox=result.get("text_bbox"), dot_bbox=result.get("dot_bbox"))
+            photo_map = result.get("wear_map") if isinstance(result.get("wear_map"), dict) else None
             # Avisos del worker para que el front pida repetir la foto o revise el DOT
-            # (p. ej. "low_quality_image", "size_not_read", "dot_unverified").
-            for part in (result.get("spec"), result.get("depth"), result.get("sidewall_condition")):
+            # (p. ej. "low_quality_image", "size_not_read", "dot_unverified") y de la banda
+            # ("twi_at_surface": testigo de 1,6 mm a ras, posible rueda bajo el mínimo legal).
+            for part in (result.get("spec"), result.get("depth"), result.get("sidewall_condition"),
+                         result.get("tread")):
                 if isinstance(part, dict) and isinstance(part.get("warnings"), list):
                     tyre["warnings"] += [w for w in part["warnings"] if w not in tyre["warnings"]]
             try:
@@ -144,6 +148,7 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
         tyre["depth"] = tread_result(manual, manual.get("source", "manual"))
         if all((photos or {}).get(view) for view in VIEWS):
             tyre["analysis_status"] = "done"
+    tyre["depth"] = with_wear_map(tyre["depth"], photo_map)
     return tyre
 
 

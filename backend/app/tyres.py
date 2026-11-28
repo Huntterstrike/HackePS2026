@@ -85,7 +85,28 @@ def create_job(plate: str, position: str, image_path: str, tread_image_path=None
             .eq("inspection_id", inspection_id).eq("position", position).eq("status", "pending")
             .lt("created_at", job["created_at"]).execute()
         )
+    launch_tyre_worker()
     return job
+
+
+def launch_tyre_worker() -> None:
+    """En la nube, arranca el Cloud Run Job del worker de neumáticos (`TYRE_JOB`), como el del 360.
+    El job procesa lo pendiente de `tyre_jobs` y termina (`ai.tyres.worker --drain`); varios a la
+    vez no se pisan porque `claim_tyre_job` es atómico. Sin `TYRE_JOB` no hace nada (en local el
+    worker corre aparte). Nunca hace fallar la subida: si no arranca, el trabajo queda pendiente y
+    lo recoge el siguiente job o un worker local."""
+    if not config.TYRE_JOB:
+        return
+    try:
+        import google.auth
+        from google.auth.transport.requests import AuthorizedSession
+
+        credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        with AuthorizedSession(credentials) as session:
+            response = session.post(f"https://run.googleapis.com/v2/{config.TYRE_JOB}:run", json={}, timeout=20)
+            response.raise_for_status()
+    except Exception as exc:  # noqa: BLE001 — la foto ya está subida y el trabajo encolado
+        print(f"No se pudo arrancar {config.TYRE_JOB}: {type(exc).__name__}: {exc}", flush=True)
 
 
 def enqueue_photo(plate: str, position: str, file: UploadFile, vehicle=None) -> dict:

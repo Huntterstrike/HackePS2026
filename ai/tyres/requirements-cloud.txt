@@ -1,0 +1,4 @@
+# Worker de neumáticos en Cloud Run (etapa tyre-worker del Dockerfile), sobre la imagen de la API,
+# que ya trae supabase, python-dotenv, Pillow y pydantic. Sin PaddleOCR: el DOT sale como
+# dot_unverified hasta que se añada (paddlepaddle + paddleocr, >1 GB).
+pillow-heif>=1.0

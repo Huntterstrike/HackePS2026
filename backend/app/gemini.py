@@ -3,6 +3,7 @@ from io import BytesIO
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 from PIL import Image
 
@@ -85,10 +86,12 @@ def review_walkaround(damages, frames):
     key, model = settings()
     if not key:
         return {}, "unavailable"
+    started = perf_counter()
     batches = [damages[i:i + BATCH_SIZE] for i in range(0, len(damages), BATCH_SIZE)]
     with ThreadPoolExecutor(max_workers=3) as executor:
         requests = executor.map(lambda batch: review_batch(batch, frames, key, model), batches)
         reviews = {item["candidate_id"]: {**item, "source": "automatic"} for items in requests for item in items}
+    log.info("Gemini reviewed %d/%d walkaround candidates in %.2fs.", len(reviews), len(damages), perf_counter() - started)
     if len(reviews) == len(damages):
         return reviews, "complete"
     return reviews, "partial" if reviews else "unavailable"

@@ -1,16 +1,19 @@
 """Cloud Run job for an inspection video stored in Supabase."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 from ai.vehicle360.detector import Segmenter
 from ai.vehicle360.fetch_models import DETECTORS
 from ai.vehicle360.hybrid import combine_video
 from ai.vehicle360.refine import refine_run
-from ai.vehicle360.scan import infer_video
+from ai.vehicle360.scan import infer_videos
 from backend.app import config
 from backend.app.common import db, first
 from backend.app.gemini import review_walkaround
@@ -31,19 +34,18 @@ DAMAGE_LABELS = {
 def analyze(source, root):
     models = Path(config.WALKAROUND_MODELS)
     parts = Segmenter(models / "car_parts_seg.onnx")
-    outputs = {}
-    for name, model_filename in DETECTORS.items():
-        target = root / name
-        damage = Segmenter(models / model_filename, preoptimized=name == "cardd")
-        result = infer_video(source, target, damage, parts, 2, 0.35, 0.3, 640)
+    detectors = {
+        name: (root / name, Segmenter(models / filename, preoptimized=name == "cardd"))
+        for name, filename in DETECTORS.items()
+    }
+    results = infer_videos(source, detectors, parts, 2, 0.35, 0.3, 640)
+    for name, result in results.items():
         result["settings"] = {
             "fps": 2, "size": 640, "confidence": 0.35, "part_confidence": 0.3, "detector": name,
         }
-        (target / "result.json").write_text(json.dumps(result), encoding="utf-8")
-        outputs[name] = target
-        del damage
+        (root / name / "result.json").write_text(json.dumps(result), encoding="utf-8")
     combined = root / "combined"
-    combine_video(outputs["cardd"], outputs["colcar"], combined)
+    combine_video(root / "cardd", root / "colcar", combined)
     refined = root / "refined"
     return refined, refine_run(combined, refined)
 
@@ -85,11 +87,23 @@ def run(inspection_id, video_id):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             source = root / Path(video["storage_path"]).name
+            started = perf_counter()
             source.write_bytes(bucket().download(video["storage_path"]))
+            logging.info("Walkaround video downloaded in %.2fs.", perf_counter() - started)
+            started = perf_counter()
             refined, result = analyze(source, root)
+            logging.info("Walkaround detection and grouping finished in %.2fs.", perf_counter() - started)
             frames = refined / "frames"
-            damages = prepare_damages(result, frames, video["storage_path"].rsplit("/", 1)[0])
-            reviews, gemini_status = review_walkaround(result["damages"] + result["review_only"], frames)
+            started = perf_counter()
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                proposals = executor.submit(review_walkaround, result["damages"] + result["review_only"], frames)
+                damages = prepare_damages(result, frames, video["storage_path"].rsplit("/", 1)[0])
+                logging.info("Walkaround evidence uploaded in %.2fs.", perf_counter() - started)
+                reviews, gemini_status = proposals.result()
+            logging.info(
+                "Walkaround evidence and Gemini finished in %.2fs (%d candidates; Gemini %s).",
+                perf_counter() - started, len(damages), gemini_status,
+            )
             for damage in damages:
                 if damage["id"] in reviews:
                     damage["gemini_review"] = reviews[damage["id"]]
@@ -102,6 +116,7 @@ def run(inspection_id, video_id):
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout)
     parser = argparse.ArgumentParser()
     parser.add_argument("inspection_id")
     parser.add_argument("video_id")

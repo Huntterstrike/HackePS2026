@@ -46,4 +46,28 @@ El APK de depuración se descarga desde el artefacto `Rodi-Vision-debug` de cada
 
 GitHub se autentica en Google Cloud mediante Workload Identity Federation. El proveedor autoriza el workflow `.github/workflows/deploy.yml` de `main` en este repositorio. Las claves de Supabase y Gemini siguen en Secret Manager para las identidades de ejecución. Los valores `VITE_AUTH0_*` del workflow son la configuración pública del cliente.
 
+## Worker de neumáticos (`rodi-tyre-worker`)
+
+Funciona igual que el job del 360: al crear un trabajo de rueda en `tyre_jobs`, la API arranca el Cloud Run Job `rodi-tyre-worker` (`backend/app/tyres.py`, `launch_tyre_worker`). El job ejecuta `python -m ai.tyres.worker --drain`: procesa lo pendiente y termina. Varias ejecuciones a la vez no se pisan porque `claim_tyre_job` es atómico. La imagen es la etapa `tyre-worker` del `Dockerfile` (la de la API más `pillow-heif`; sin PaddleOCR, así que el DOT sale como `dot_unverified`).
+
+El workflow construye y publica `tyre-worker:$GITHUB_SHA` en cada push a `main` y actualiza el job **si ya existe**; si falla o no existe, el resto del despliegue sigue igual. Hay que crearlo una vez a mano (sustituye `SHA` por el commit de `main` ya desplegado, y `SA_DEL_JOB` / `SA_DE_LA_API` por las identidades de ejecución que ya usan `rodi-360-worker` y `rodi-api`):
+
+```powershell
+gcloud run jobs create rodi-tyre-worker `
+  --image=europe-west1-docker.pkg.dev/gen-lang-client-0696158655/rodi-vision/tyre-worker:SHA `
+  --region=europe-west1 --project=gen-lang-client-0696158655 `
+  --service-account=SA_DEL_JOB `
+  --set-secrets=SUPABASE_URL=rodi-supabase-url:latest,SUPABASE_SERVICE_KEY=rodi-supabase-service-key:latest,GEMINI_API_KEY=rodi-gemini-api-key:1 `
+  --set-env-vars=TYRE_BUCKET=tyre-images `
+  --task-timeout=600 --max-retries=1 --memory=1Gi --cpu=1
+
+gcloud run jobs add-iam-policy-binding rodi-tyre-worker --region=europe-west1 --project=gen-lang-client-0696158655 `
+  --member=serviceAccount:SA_DE_LA_API --role=roles/run.jobsExecutor
+
+gcloud run services update rodi-api --region=europe-west1 --project=gen-lang-client-0696158655 `
+  --update-env-vars=TYRE_JOB=projects/gen-lang-client-0696158655/locations/europe-west1/jobs/rodi-tyre-worker
+```
+
+`SA_DEL_JOB` necesita acceso a los tres secretos. Para comprobarlo: `gcloud run jobs execute rodi-tyre-worker --region=europe-west1 --wait` y en los registros debe salir `eric-tyres-v1 escuchando tyre_jobs…` y `cola vacía · N trabajos procesados · fin`. Sin `TYRE_JOB` en la API no se arranca nada y el worker puede correr en un portátil (`python -m ai.tyres.worker`).
+
 Los buckets, las migraciones SQL de Supabase y el workflow de n8n se gestionan por separado. Antes de automatizar las migraciones, registra el historial de la base compartida para distinguir los cambios ya aplicados de los pendientes.

@@ -119,6 +119,11 @@ jobs:
         run: |
           docker build --target api -t "$REGISTRY/api:$GITHUB_SHA" .
           docker build --target worker -t "$REGISTRY/worker:$GITHUB_SHA" .
+      # Worker de neumáticos: si falla, el resto del despliegue sigue igual.
+      - name: Build tyre worker image
+        id: tyre_build
+        continue-on-error: true
+        run: docker build --target tyre-worker -t "$REGISTRY/tyre-worker:$GITHUB_SHA" .
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: firebase-web
@@ -134,6 +139,11 @@ jobs:
           gcloud auth configure-docker "${REGISTRY%%/*}" --quiet
           docker push "$REGISTRY/api:$GITHUB_SHA"
           docker push "$REGISTRY/worker:$GITHUB_SHA"
+      - name: Push tyre worker image
+        id: tyre_push
+        if: steps.tyre_build.outcome == 'success'
+        continue-on-error: true
+        run: docker push "$REGISTRY/tyre-worker:$GITHUB_SHA"
       - name: Check the commit is still at the tip of main
         id: main
         env:
@@ -152,6 +162,15 @@ jobs:
           gcloud run services update rodi-api --image="$REGISTRY/api:$GITHUB_SHA" --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
           url=$(gcloud run services describe rodi-api --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(status.url)')
           curl --fail --silent --show-error --retry 3 "$url/health"
+      - name: Update tyre worker job
+        if: steps.main.outputs.current == 'true' && steps.tyre_push.outcome == 'success'
+        continue-on-error: true
+        run: |
+          if gcloud run jobs describe rodi-tyre-worker --project="$GCP_PROJECT" --region="$GCP_REGION" >/dev/null 2>&1; then
+            gcloud run jobs update rodi-tyre-worker --image="$REGISTRY/tyre-worker:$GITHUB_SHA" --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
+          else
+            echo "::notice::El job rodi-tyre-worker todavía no existe: créalo una vez (infra/cloud/README.md)."
+          fi
       - name: Publish both Firebase Hosting sites
         if: steps.main.outputs.current == 'true'
         run: npx --yes firebase-tools@13.27.0 deploy --only hosting --project "$GCP_PROJECT" --non-interactive
