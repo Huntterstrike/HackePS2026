@@ -14,7 +14,8 @@ import './styles/components.css';
 
 // Auth0 se activa solo si el .env de la raíz tiene sus variables (ver .env.example).
 const { VITE_AUTH0_DOMAIN: domain, VITE_AUTH0_CLIENT_ID: clientId, VITE_AUTH0_AUDIENCE: audience } = import.meta.env;
-const AUTH0 = Boolean(domain && clientId);
+// Auth0 exige HTTPS (o localhost): sin origen seguro la app arranca solo con NFC/PIN en vez de quedarse en blanco.
+const AUTH0 = Boolean(domain && clientId) && window.isSecureContext;
 
 function save(key, value) {
   try { localStorage.setItem(key, value); } catch {}
