@@ -184,7 +184,8 @@ export default function Inspection() {
     });
   }
 
-  const back = () => { setDirection('back'); setStep(step - 1); };
+  // Desde la primera rueda, «Atrás» vuelve al aviso de las ruedas giradas (no hay rueda 0).
+  const back = () => { setDirection('back'); if (step <= 1) setBriefed(false); else setStep(step - 1); };
   const next = () => { setDirection('forward'); setStep(step + 1); };
 
   let content;
@@ -195,7 +196,7 @@ export default function Inspection() {
   } else if (inspection.status === 'confirmed') {
     content = <ConfirmedStep reportUrl={inspection.report.public_url} />;
   } else if (!briefed) {
-    content = <SteeringNotice onContinue={() => setBriefed(true)} />;
+    content = <SteeringNotice onContinue={() => { setStep(Math.max(step, 1)); setBriefed(true); }} />;
   } else if (step < VIDEO_STEP) {
     const code = codes[step - 1];
     content = <WheelStep key={step} code={code} depth={inspection.tyres.find((tyre) => tyre.code === code)?.depth}
