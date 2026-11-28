@@ -44,10 +44,10 @@ def identify(column: str, value: str) -> dict:
 
 
 def technician_by_id(technician_id: str | None):
-    """{id, name} del técnico de la cabecera X-Technician-Id, o None si no viene o no existe."""
+    """{id, name, workshop} del técnico de la cabecera X-Technician-Id, o None si no viene o no existe."""
     if not technician_id:
         return None
-    return first(db().table("technicians").select("id,name").eq("id", technician_id).limit(1).execute().data)
+    return first(db().table("technicians").select("id,name,workshop").eq("id", technician_id).limit(1).execute().data)
 
 
 @router.post("/nfc")

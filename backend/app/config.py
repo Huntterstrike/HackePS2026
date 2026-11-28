@@ -9,6 +9,9 @@ SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY", "")
 TYRE_BUCKET = os.getenv("TYRE_BUCKET", "tyre-images")
 SIGNED_URL_TTL = int(os.getenv("SIGNED_URL_TTL", "3600"))
+# Informe PDF (docs/INFORME-PDF.md): bucket privado y validez de la URL firmada que se envía al cliente.
+REPORTS_BUCKET = os.getenv("REPORTS_BUCKET", "reports")
+PDF_URL_TTL = int(os.getenv("PDF_URL_TTL", str(7 * 24 * 3600)))
 
 # Envío del informe por n8n.
 N8N_WEBHOOK_URL = os.getenv("N8N_WEBHOOK_URL", "")   # p. ej. https://<n8n>/webhook/rodi-report

@@ -2,11 +2,12 @@
 
 1. Al confirmar con `send: true`, el backend marca `delivery.status = sending` y, en segundo plano,
    hace POST al webhook de n8n con los datos del cliente, el resumen y los enlaces.
-2. n8n envía el correo y el Telegram (los que tengan dato) y llama a `callback_url` con
+2. n8n envía el correo y el Telegram (los que tengan dato), con el informe PDF adjunto, y llama a `callback_url` con
    `{status: sent | failed, channel, channels: {email, telegram}, ...}`.
 3. El backend guarda el resultado en `delivery` (`sent` o `send_failed`).
 """
 
+import base64
 import hmac
 import logging
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ from pydantic import BaseModel
 
 from backend.app import config
 from backend.app.common import db, fail, first
+from backend.app.report_pdf import ensure_pdf, pdf_filename, signed_pdf_url
 
 router = APIRouter(prefix="/api/v1", tags=["delivery"])
 log = logging.getLogger("rodi.delivery")
@@ -38,7 +40,8 @@ def telegram_chat_id(vehicle: dict) -> str | None:
     return vehicle.get("owner_telegram_chat_id") or config.TELEGRAM_DEFAULT_CHAT_ID or None
 
 
-def build_payload(inspection: dict, vehicle: dict) -> dict:
+def build_payload(inspection: dict, vehicle: dict, pdf: tuple[str, bytes] | None = None) -> dict:
+    """Contrato D + informe PDF: `pdf_base64` para adjuntarlo sin que n8n tenga que descargarlo."""
     report = inspection["report"]
     base = config.PUBLIC_BASE_URL
     return {
@@ -55,7 +58,10 @@ def build_payload(inspection: dict, vehicle: dict) -> dict:
         "summary": report["summary"],
         "tyres": report["tyres"],
         "damages": report["damages"],
-        "pdf_url": None,
+        "order_number": report.get("order_number") or inspection.get("order_number"),
+        "pdf_url": signed_pdf_url(pdf[0]) if pdf else None,
+        "pdf_filename": pdf_filename(inspection) if pdf else None,
+        "pdf_base64": base64.b64encode(pdf[1]).decode("ascii") if pdf else None,
         "public_url": f"{base}/r/{inspection['report_token']}",
         "callback_url": f"{base}/api/v1/inspections/{inspection['id']}/delivery",
     }
@@ -92,12 +98,17 @@ def _send_report(inspection_id: str) -> None:
     if not config.N8N_WEBHOOK_URL or not config.N8N_SECRET:
         set_delivery(inspection_id, "send_failed", error="n8n_not_configured")
         return
+    pdf = None
+    try:
+        pdf = ensure_pdf(inspection)
+    except Exception:  # noqa: BLE001 — sin PDF se envía igual, sin adjunto
+        log.exception("No se pudo generar el PDF de %s", inspection_id)
     try:
         response = httpx.post(
             config.N8N_WEBHOOK_URL,
-            json=build_payload(inspection, vehicle),
+            json=build_payload(inspection, vehicle, pdf),
             headers={"X-Rodi-Secret": config.N8N_SECRET},
-            timeout=15,
+            timeout=60,  # el PDF va en el cuerpo (1–3 MB)
         )
         response.raise_for_status()
     except httpx.HTTPError as exc:
