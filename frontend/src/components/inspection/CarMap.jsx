@@ -1,6 +1,7 @@
 // Coche visto desde arriba (el frontal arriba), en el estilo de iconos de rodi.es: dos tonos y trazo grueso.
 // active: un código de rueda ('di') o una lista, que se pintan en amarillo; steer: grados de giro de las delanteras.
-const wheels = { di: [20, 64], dd: [120, 64], ti: [20, 178], td: [120, 178] };
+// La carrocería se dibuja encima y tapa la mitad interior de cada rueda, como el guardabarros.
+const wheels = { di: [24, 66], dd: [116, 66], ti: [24, 178], td: [116, 178] };
 const FRONT = ['di', 'dd'];
 
 const turn = (code, steer) => {
@@ -17,16 +18,13 @@ export default function CarMap({ active = [], steer = 0, arrows = false, classNa
           <path d="M0 0 L10 5 L0 10 Z" className="arrow-head" />
         </marker>
       </defs>
-      {highlighted.map((code) => {
-        const [x, y] = wheels[code];
-        return <rect key={'halo-' + code} x={x - 15} y={y - 25} width="30" height="50" rx="12" className="tyre-halo" transform={turn(code, steer)} />;
-      })}
       {Object.entries(wheels).map(([code, [x, y]]) => (
-        <rect key={code} x={x - 9} y={y - 19} width="18" height="38" rx="6" transform={turn(code, steer)}
+        <rect key={code} x={x - 9} y={y - 19} width="18" height="38" rx="5" transform={turn(code, steer)}
           className={highlighted.includes(code) ? 'tyre active' : 'tyre'} />
       ))}
       <path className="body" d="M70 10 C102 10 110 22 111 50 L112 192 C112 218 100 230 70 230 C40 230 28 218 28 192 L29 50 C30 22 38 10 70 10 Z" />
-      <path className="body" d="M29 86 L18 82 Q14 88 18 94 L29 96 M111 86 L122 82 Q126 88 122 94 L111 96" />
+      {/* Retrovisores, a la altura del final del parabrisas para no tocar las ruedas */}
+      <path className="body" d="M29 100 L19 97 Q15 103 19 109 L29 110 M111 100 L121 97 Q125 103 121 109 L111 110" />
       <path className="glass" d="M44 76 Q70 64 96 76 L91 102 Q70 96 49 102 Z" />
       <path className="glass" d="M49 170 Q70 176 91 170 L94 190 Q70 198 46 190 Z" />
       <path className="detail" d="M52 112 L52 158 M88 112 L88 158 M46 24 Q52 18 60 18 M94 24 Q88 18 80 18" />
