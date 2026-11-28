@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from .code_parser import SERVICE_RE, SIZE_RE, normalize, parse_code, parse_dot
 from .models import TyreSpec
+from .tables import LOAD_INDEX_KG
 
 MIN_FRAGMENT_SCORE = 0.5
 SERVICE_MAX_GAP = 2.0  # hueco máximo medida → "88H", en anchos de la caja de la medida
@@ -79,8 +80,11 @@ def rotated_180(text: str) -> str:
 
 
 def _service_only(text: str) -> bool:
+    """El fragmento es solo índice + velocidad ("88H") y el índice existe en la tabla de carga:
+    descarta lecturas imposibles como "10T" u "01S" (IMG_5505, IMG_5510)."""
     match = SERVICE_RE.search(text)
-    return bool(match) and match.group().strip() == text.strip()
+    return (bool(match) and match.group().strip() == text.strip()
+            and int(match["li"]) in LOAD_INDEX_KG)
 
 
 def _service_variants(fragment: Fragment) -> list[str]:

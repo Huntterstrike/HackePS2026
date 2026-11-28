@@ -93,6 +93,13 @@ def test_caja_de_imagen_girada_vuelve_a_la_original():
     assert _unrotate_bbox([0.0, 0.0, 0.2, 0.1], "ccw") == [0.9, 0.0, 0.1, 0.2]
 
 
+def test_lecturas_parciales_imposibles_se_descartan():
+    # IMG_5505/5506/5510: "10T", "11U", "01S" no son índices de carga de turismo.
+    for text in ("10T", "11U", "01S"):
+        spec = read([frag("RADIAL", 500, 500), frag(text, 1000, 1000)]).spec
+        assert spec.load_index is None, text
+
+
 def test_sin_medida_no_rompe():
     reading = read([frag("MICHELIN", 1000, 1000), frag("TUBELESS", 2000, 1000)])
     assert reading.spec.width_mm is None
