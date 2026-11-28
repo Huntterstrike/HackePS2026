@@ -3,6 +3,7 @@ from pathlib import PurePosixPath
 
 from backend.app import config
 from backend.app.common import db
+from backend.app.signing import sign_many
 
 
 MAX_VIDEO_BYTES = 50 * 1024 * 1024
@@ -35,8 +36,7 @@ def publish_evidence(damages):
     }
     if not paths:
         return damages
-    signed = bucket().create_signed_urls(sorted(paths), config.SIGNED_URL_TTL)
-    urls = {item["path"]: (item.get("signedURL") or item.get("signedUrl")) for item in signed}
+    urls = sign_many(config.WALKAROUND_BUCKET, paths)
     result = []
     for damage in damages:
         views = []

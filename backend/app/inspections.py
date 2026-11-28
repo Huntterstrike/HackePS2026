@@ -7,6 +7,7 @@
 - El vídeo se guarda en un bucket privado y se analiza fuera de la petición HTTP.
 """
 
+import hashlib
 import json
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -15,7 +16,8 @@ from secrets import token_urlsafe
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, Header, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, Header, Request, Response, UploadFile
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from storage3.exceptions import StorageApiError
@@ -26,9 +28,10 @@ from backend.app.auth import technician_by_id
 from backend.app.caliper import AUDIO_TYPES, MAX_AUDIO_BYTES, transcribe
 from backend.app.gemini_json import classify_body
 from backend.app.common import db, fail, first, normalize_document, normalize_plate, valid_dni
-from backend.app.delivery import request_delivery
+from backend.app.delivery import effective_delivery, request_delivery
 from backend.app.report_content import bodywork_text, local_date, report_damages, undamaged_groups
-from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url
+from backend.app.signing import sign_many
+from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url, save_thumbnail
 from backend.app.rules import below_threshold, report_summary, tread_result, with_wear_map
 from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_image
 from backend.app.walkaround import (
@@ -44,7 +47,6 @@ CAPTURE_ORDER = ("di", "dd", "ti", "td")
 LEGAL_MIN_MM = 1.6  # umbral si la ficha del cliente no tiene otro
 # Colores del alta de una matrícula nueva (el frontend los traduce).
 COLORS = ("white", "black", "grey", "silver", "blue", "red", "green", "yellow", "orange", "brown", "beige", "other")
-JOB_FIELDS = "id,position,status,previous_code,new_code,matches,confidence,result,error,created_at"
 
 
 class Conditions(BaseModel):
@@ -113,15 +115,23 @@ class ConfirmInspection(BaseModel):
 
 # --- Lectura -----------------------------------------------------------------------------
 
+def fetch_bundle(inspection_id: str) -> dict:
+    """Inspección, último trabajo por rueda, fotos, vehículo, histórico y taller en una sola petición
+    (RPC `inspection_bundle`, migración 15)."""
+    return db().rpc("inspection_bundle", {"p_inspection_id": inspection_id}).execute().data
+
+
+def current_bundle(plate: str) -> dict:
+    """Bundle de la inspección abierta de la matrícula o, si ya se confirmó, de la última confirmada."""
+    bundle = db().rpc("current_inspection_bundle", {"p_plate": normalize_plate(plate)}).execute().data
+    if not bundle:
+        fail(404, "inspection_not_found", "No hay inspección abierta para esa matrícula.")
+    return bundle
+
+
 def current_inspection(plate: str) -> dict:
     """La inspección abierta de la matrícula o, si ya se confirmó, la última confirmada."""
-    row = first(
-        db().table("inspections").select("*").eq("plate", normalize_plate(plate))
-        .in_("status", ["draft", "confirmed"]).order("created_at", desc=True).limit(1).execute().data
-    )
-    if not row:
-        fail(404, "inspection_not_found", "No hay inspección abierta para esa matrícula.")
-    return row
+    return current_bundle(plate)["inspection"]
 
 
 def editable_inspection(plate: str) -> dict:
@@ -139,7 +149,7 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
         "analysis_status": "pending", "spec": None, "depth": None,
         "evidence": [{"zone": item["zone"], "photo_id": item["photo_id"]} for item in evidence or []],
         "previous_code": None, "new_code": None, "matches": None, "error": None, "warnings": [],
-        "sidewall_condition": None, "text_bbox": None, "dot_bbox": None,
+        "sidewall_condition": None, "text_bbox": None, "dot_bbox": None, "simulated": False,
     }
     photo_map = None  # mapa de la foto de banda (orientativo); el que se enseña sale de los mm
     if job:
@@ -150,6 +160,8 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
             # 'failed' también cuenta como terminado: el mecánico completa la rueda a mano en la revisión.
             tyre["analysis_status"] = "done"
             result = job["result"] or {}
+            # Resultado de una copia antigua del worker falso: el front puede avisar de que no es real.
+            tyre["simulated"] = result.get("worker") == "fake"
             tyre.update(new_code=job["new_code"], matches=job["matches"], error=job["error"])
             spec = result.get("spec") or ({"raw_text": job["new_code"]} if job["new_code"] else None)
             if spec and job["confidence"] is not None:
@@ -179,25 +191,16 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
     return tyre
 
 
-def inspection_view(row: dict, *, with_evidence=False) -> dict:
-    jobs = (
-        db().table("tyre_jobs").select(JOB_FIELDS).eq("inspection_id", row["id"])
-        .order("created_at", desc=True).execute().data
-    )
-    latest = {}
-    for job in jobs:
-        latest.setdefault(CODES[job["position"]], job)
+def inspection_view(row: dict, *, with_evidence=False, bundle: dict | None = None) -> dict:
+    """Inspección del contrato v2. Los datos de la inspección salen de `row` (puede ser más reciente que el
+    bundle, p. ej. tras un `save`); el resto, del bundle (una sola petición a Supabase)."""
+    bundle = bundle or fetch_bundle(row["id"])
+    latest = {CODES[job["position"]]: job for job in bundle["jobs"]}
     photos = {}
-    for photo in db().table("inspection_photos").select("id,code,view").eq("inspection_id", row["id"]).execute().data:
+    for photo in bundle["photos"]:
         photos.setdefault(photo["code"], {})[photo["view"]] = {"id": photo["id"], "url": None}
-
-    vehicle, history = None, []
-    if row["vehicle_id"]:
-        vehicle = first(db().table("vehicles").select("make,model,color,year,threshold_mm").eq("id", row["vehicle_id"]).execute().data)
-        history = (
-            db().table("vehicle_history").select("date,summary").eq("vehicle_id", row["vehicle_id"])
-            .order("date").execute().data
-        )
+    vehicle = bundle["vehicle"] if row["vehicle_id"] else None
+    history = bundle["history"] if row["vehicle_id"] else []
 
     # Umbral de cambio de la ficha del cliente (null = sin preferencia, se usa el legal).
     customer_threshold = float(vehicle["threshold_mm"]) if vehicle and vehicle.get("threshold_mm") is not None else None
@@ -232,7 +235,7 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
         "order_number": row.get("order_number"),
         "odometer_km": row.get("odometer_km"),
         "conditions": row.get("conditions") or {},
-        "centre": centre_of(row.get("technician")),
+        "centre": centre_of(row.get("technician"), bundle.get("workshop")),
         # Sugerencias del 360 (Gemini sobre la foto de portada) para prerrellenar; null si no hay.
         "suggestions": (video or {}).get("suggestions"),
         "history": history,
@@ -244,20 +247,15 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
                   "gemini_available": config.GEMINI_AVAILABLE, "gemini_status": video.get("gemini_status")} if video else None,
         "damages": publish_evidence(row["damages"]) if with_evidence else row["damages"],
         "report": {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row)} if row["report_token"] else None,
-        "delivery": row.get("delivery"),
+        "delivery": effective_delivery(row.get("delivery")),
     }
 
 
-def centre_of(technician: dict | None) -> str | None:
-    """Taller del técnico: lo lleva la inspección desde que se crea; las antiguas lo buscan."""
+def centre_of(technician: dict | None, workshop: str | None = None) -> str | None:
+    """Taller del técnico: lo lleva la inspección desde que se crea; para las antiguas viene en el bundle."""
     if not technician:
         return None
-    if technician.get("workshop"):
-        return technician["workshop"]
-    if not technician.get("id"):
-        return None
-    row = first(db().table("technicians").select("workshop").eq("id", technician["id"]).limit(1).execute().data)
-    return (row or {}).get("workshop")
+    return technician.get("workshop") or (workshop if technician.get("id") else None)
 
 
 def save(row: dict, **changes) -> dict:
@@ -326,32 +324,36 @@ def update_entry(plate: str, payload: EntryDetails):
 
 
 @router.get("/vehicles/{plate}/inspection")
-def read_inspection(plate: str):
-    return inspection_view(current_inspection(plate), with_evidence=True)
+def read_inspection(plate: str, if_none_match: str | None = Header(default=None)):
+    """Una petición a Supabase (más una firma de Storage si hay capturas nuevas). Con ETag: si la
+    inspección no ha cambiado desde la última consulta, `304` sin cuerpo (el front la pide cada 2 s)."""
+    bundle = current_bundle(plate)
+    body = json.dumps(jsonable_encoder(inspection_view(bundle["inspection"], with_evidence=True, bundle=bundle)),
+                      ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    etag = '"' + hashlib.blake2b(body, digest_size=12).hexdigest() + '"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if if_none_match and etag in {tag.strip() for tag in if_none_match.split(",")}:
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
 
 
 @router.get("/inspections")
 def list_today(x_technician_id: str | None = Header(default=None)):
-    """Inspecciones de hoy (hora local del servidor) del técnico de la cabecera, la más reciente primero."""
-    start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
-    query = (
-        db().table("inspections").select("*, vehicles(make,model)")
-        .gte("created_at", start.isoformat()).neq("status", "abandoned")
-    )
-    if x_technician_id:  # sin cabecera (p. ej. herramientas internas), todas las del taller
-        query = query.eq("technician->>id", x_technician_id)
-    rows = query.order("created_at", desc=True).execute().data
+    """Inspecciones de hoy (Europe/Madrid) del técnico de la cabecera, la más reciente primero.
+    Una sola petición (RPC `today_inspections`): los borradores traen su bundle para saber si están listos."""
+    # Sin cabecera (p. ej. herramientas internas), todas las del taller.
+    rows = db().rpc("today_inspections", {"p_technician_id": x_technician_id or None}).execute().data or []
     items = []
     for row in rows:
-        vehicle = row.pop("vehicles", None) or {}
+        bundle = row.get("bundle")
         # Solo los borradores necesitan calcular si ya están listos para revisar.
-        status = inspection_view(row)["status"] if row["status"] == "draft" else row["status"]
+        status = inspection_view(bundle["inspection"], bundle=bundle)["status"] if bundle else row["status"]
         items.append({
             "id": row["id"],
             "plate": row["plate"],
             "country": row.get("country", "ES"),
-            "make": vehicle.get("make"),
-            "model": vehicle.get("model"),
+            "make": row.get("make"),
+            "model": row.get("model"),
             "status": status,
             "created_at": row["created_at"],
             "report_url": f"/r/{row['report_token']}" if row["report_token"] else None,
@@ -360,13 +362,13 @@ def list_today(x_technician_id: str | None = Header(default=None)):
 
 
 @router.post("/vehicles/{plate}/tyres/{code}/sidewall", status_code=202)
-def upload_sidewall(plate: str, code: TyreCode, file: UploadFile = File()):
-    return upload_tyre_photo(plate, code, file, "sidewall")
+def upload_sidewall(plate: str, code: TyreCode, background_tasks: BackgroundTasks, file: UploadFile = File()):
+    return upload_tyre_photo(plate, code, background_tasks, file, "sidewall")
 
 
 @router.post("/vehicles/{plate}/tyres/{code}/tread", status_code=202)
-def upload_tread(plate: str, code: TyreCode, file: UploadFile = File()):
-    return upload_tyre_photo(plate, code, file, "tread")
+def upload_tread(plate: str, code: TyreCode, background_tasks: BackgroundTasks, file: UploadFile = File()):
+    return upload_tyre_photo(plate, code, background_tasks, file, "tread")
 
 
 @router.post("/vehicles/{plate}/tyres/{code}/evidence", status_code=202)
@@ -404,10 +406,14 @@ def dictate_caliper(plate: str, code: TyreCode, file: UploadFile = File()):
 
 
 @router.post("/vehicles/{plate}/tyres/{code}", status_code=202)
-def upload_tyre_photo(plate: str, code: TyreCode, file: UploadFile = File(), view: PhotoView = Form()):
+def upload_tyre_photo(plate: str, code: TyreCode, background_tasks: BackgroundTasks, file: UploadFile = File(),
+                      view: PhotoView = Form()):
     """Guarda la foto del flanco o de la banda. Con las dos, encola el análisis de la rueda."""
     row = editable_inspection(plate)
     path = upload_image(f"{row['plate']}/{row['id']}/{code}", f"{view}-{token_urlsafe(4)}", file)
+    if view == "sidewall":  # miniatura para el PDF, en segundo plano
+        file.file.seek(0)
+        background_tasks.add_task(save_thumbnail, path, file.file.read())
     photo = db().table("inspection_photos").upsert(
         {"inspection_id": row["id"], "code": code, "view": view, "image_path": path},
         on_conflict="inspection_id,code,view",
@@ -577,7 +583,8 @@ def report_tyre(tyre: dict) -> dict:
 
 
 def confirm_response(row: dict) -> dict:
-    return {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row), "delivery": row.get("delivery")}
+    return {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row),
+            "delivery": effective_delivery(row.get("delivery"))}
 
 
 @router.post("/vehicles/{plate}/confirm")
@@ -673,8 +680,7 @@ def get_report(token: str):
     urls = {}
     if paths:
         try:
-            urls = {item["path"]: item.get("signedURL") or item.get("signedUrl")
-                    for item in bucket().create_signed_urls(paths, config.SIGNED_URL_TTL)}
+            urls = sign_many(config.WALKAROUND_BUCKET, paths)
         except StorageApiError:
             urls = {}  # sin fotos, el informe se sigue viendo
     report["damages"] = [

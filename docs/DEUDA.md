@@ -10,10 +10,12 @@
 | Bucket `tyre-images` | Las fotos sustituidas no se borran | Borrar la anterior al sustituirla, o una limpieza periódica |
 | `backend/app/tyres.py` | Endpoints síncronos con el cliente de Supabase con la service key | Cliente async y claves por servicio con permisos mínimos |
 | `backend/app/inspections.py` | El vídeo se descarta y los daños salen del mock al momento | Subir el vídeo a Storage y encolarlo para el servicio 360 de Josep (propuesta en `docs/CONTRATO.md`) |
-| `inspection_view` | Cada GET hace 5 consultas a Supabase (el front lo llama cada 2 s) y `GET /inspections` repite la vista por cada borrador | Una vista o RPC en la BD que devuelva la inspección entera |
-| `GET /inspections` | "Hoy" es la fecha local del servidor (el portátil) | Zona horaria del taller (`Europe/Madrid`) explícita |
-| `backend/app/delivery.py` | El webhook a n8n va en un BackgroundTask del proceso de la API, sin reintentos | Cola de salida (outbox) con reintentos |
+| `inspection_view` | Resuelto (migración 15): 1 petición por GET con `inspection_bundle`. Queda el polling cada 2 s (con `ETag`/`304`) | Realtime de Supabase o SSE en vez de polling |
+| `backend/app/signing.py` | Caché de URLs firmadas en memoria del proceso (por instancia de Cloud Run) | Caché compartida (Redis) o URLs públicas con CDN para lo que no es sensible |
+| `tyre_readings` | Las lecturas del worker falso siguen en la tabla; se filtran al leer (`last_tyre_code`) | Borrarlas tras revisarlas y rechazar `worker = "fake"` en `complete_tyre_job` |
+| `backend/app/delivery.py` | El webhook a n8n va en un BackgroundTask del proceso de la API, con 3 reintentos en memoria; si la instancia muere, el `sending` caduca a los 10 min y hay que pulsar «Reenviar» | Cola de salida (outbox) en la BD con un worker que reintenta |
 | `vehicles.owner_*` | El cliente es una columna del vehículo | Tabla `customers` (un cliente puede tener varios coches) |
 | Migraciones | Aplicadas en HackEPS26 por MCP: el historial de Supabase no coincide con los nombres `01_`…`07_` del repo | Supabase CLI (`supabase migration new` + `db push`) desde el principio |
 | `frontend/ios/` | App de iPhone con NFC (CoreNFC) escrita sin compilar ni probar: en el equipo no hay Mac ni cuenta de Apple Developer de pago | Compilarla en un Mac con Xcode, firmar con la cuenta de pago (capacidad NFC Tag Reading) y probar con la tarjeta en un iPhone 7+ |
 | `ios/App/App/Info.plist` | `NSAllowsArbitraryLoads` para hablar con el backend por http (IP del PC) | Backend en HTTPS y quitar la excepción |
+| Bucket `tyre-images` | Miniatura del flanco para el PDF (`…-pdf.jpg`, 1200 px) creada en un BackgroundTask al subir; las inspecciones antiguas usan la foto de 24 MP | Redimensionar en el móvil antes de subir, o Supabase Image Transformations (no está activo en el plan actual) |

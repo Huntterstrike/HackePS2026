@@ -88,4 +88,5 @@ En todas las páginas:
 
 - **Ruido del 360:** entran los confirmados y los pendientes principales; los `review_only` y los que Gemini descarta, solo si el mecánico los confirma.
 - **Peso:** fotos reescaladas a 1200 px en JPEG; un informe con 3 daños pesa ~1,2 MB (adjunto de correo y Telegram sin problema).
+- **Tiempo:** al subir el flanco se guarda una miniatura de 1200 px (`…-pdf.jpg`) y las fotos se descargan en paralelo (6 hilos). Con `1234XYZ` el PDF pasa de 4–6 s a ~1,3 s.
 - **Datos personales:** el PDF lleva el nombre del cliente y se descarga con el token público del informe. No lleva DNI, email ni teléfono.

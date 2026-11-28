@@ -7,6 +7,7 @@ from fastapi import APIRouter, File, Form, UploadFile
 
 from backend.app import config
 from backend.app.common import db, fail, first, normalize_plate
+from backend.app.signing import sign
 
 router = APIRouter(prefix="/api/v1", tags=["tyres"])
 
@@ -35,17 +36,12 @@ def find_vehicle(plate: str):
 
 
 def last_code(vehicle_id: str, position: str):
-    row = first(
-        db().table("tyre_readings").select("code")
-        .eq("vehicle_id", vehicle_id).eq("position", position)
-        .order("created_at", desc=True).limit(1).execute().data
-    )
-    return row["code"] if row else None
+    """Último código leído de esa rueda, sin las lecturas del worker falso (migración 14)."""
+    return db().rpc("last_tyre_code", {"p_vehicle_id": vehicle_id, "p_position": position}).execute().data
 
 
 def signed_url(path: str):
-    result = db().storage.from_(config.TYRE_BUCKET).create_signed_url(path, config.SIGNED_URL_TTL)
-    return result.get("signedURL") or result.get("signedUrl")
+    return sign(config.TYRE_BUCKET, path)
 
 
 def upload_image(folder: str, name: str, file: UploadFile) -> str:

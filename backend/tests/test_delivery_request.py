@@ -13,7 +13,8 @@ def test_email_button_claims_dispatch_once():
         pending = delivery.request_delivery(row, background, email_only=True)
 
     assert pending["status"] == "sending"
-    background.add_task.assert_called_once_with(delivery.send_report, "inspection", email_only=True)
+    background.add_task.assert_called_once_with(delivery.send_report, "inspection", email_only=True,
+                                                attempt=pending["attempt"])
 
 
 def test_email_button_does_not_queue_if_another_request_won():

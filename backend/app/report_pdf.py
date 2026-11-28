@@ -10,6 +10,7 @@ ReportLab + Pillow, sin dependencias del sistema: funciona igual en Windows y en
 
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from reportlab.platypus import (
 
 from backend.app import config
 from backend.app.common import db, first
+from backend.app.signing import sign
 from backend.app.report_content import (
     COLOR_ES, DEPTH_ES, FINDING_ES, SIDEWALL_ES, STATUS_ES, TYRE_NAMES, bodywork_text, join_es, local_date, report_damages,
     undamaged_groups,
@@ -148,9 +150,17 @@ def km_es(value) -> str | None:
 
 # --- Imágenes ------------------------------------------------------------------------------
 
+MAX_SOURCE_PX = 2400  # el PDF pinta a 1200 px como mucho; la ampliación del daño recorta de aquí
+
+
 def open_image(data: bytes) -> Image.Image:
+    """Abre la foto ya reducida: los flancos llegan a 24 MP y decodificarlos enteros tardaba ~0,3 s cada uno.
+    Con `draft`, el JPEG se decodifica directamente a 1/2, 1/4 u 1/8 (las bbox son relativas, no cambian)."""
     with Image.open(BytesIO(data)) as source:
-        return ImageOps.exif_transpose(source).convert("RGB")
+        source.draft("RGB", (MAX_SOURCE_PX, MAX_SOURCE_PX))
+        image = ImageOps.exif_transpose(source).convert("RGB")
+    image.thumbnail((MAX_SOURCE_PX, MAX_SOURCE_PX))
+    return image
 
 
 def pil_font(size: int):
@@ -306,40 +316,86 @@ def pdf_context(row: dict) -> dict:
     }
 
 
-def download(bucket: str, path: str | None) -> Image.Image | None:
+def download(bucket: str, path: str | None, quiet: bool = False) -> Image.Image | None:
     if not path:
         return None
     try:
         return open_image(db().storage.from_(bucket).download(path))
     except Exception:  # noqa: BLE001 — una foto que falta no impide el informe
-        log.warning("No se pudo descargar %s/%s", bucket, path)
+        if not quiet:
+            log.warning("No se pudo descargar %s/%s", bucket, path)
         return None
 
 
+THUMB_PX = 1200
+
+
+def thumb_path(path: str) -> str:
+    """Miniatura del flanco para el PDF, junto a la foto: `…/sidewall-abcd.jpg` → `…/sidewall-abcd-pdf.jpg`."""
+    return path.rsplit(".", 1)[0] + "-pdf.jpg"
+
+
+def save_thumbnail(path: str, data: bytes) -> None:
+    """Tarea en segundo plano al subir el flanco: guarda una copia de 1200 px (~150 KB en vez de ~7 MB)
+    para que el PDF no descargue las fotos de 24 MP. Si falla, el PDF usa la original."""
+    try:
+        image = open_image(data)
+        image.thumbnail((THUMB_PX, THUMB_PX))
+        buffer = BytesIO()
+        image.save(buffer, "JPEG", quality=85, optimize=True)
+        db().storage.from_(config.TYRE_BUCKET).upload(
+            thumb_path(path), buffer.getvalue(), {"content-type": "image/jpeg", "upsert": "true"})
+    except Exception:  # noqa: BLE001
+        log.warning("No se pudo guardar la miniatura de %s", path)
+
+
+def sidewall_image(path: str) -> Image.Image | None:
+    return download(config.TYRE_BUCKET, thumb_path(path), quiet=True) or download(config.TYRE_BUCKET, path)
+
+
+# Pool fijo: cada hilo conserva su cliente de Supabase (db.get_client es por hilo) y su conexión abierta.
+DOWNLOADS = ThreadPoolExecutor(max_workers=6, thread_name_prefix="pdf-download")
+
+
 def collect_images(row: dict, context: dict) -> dict:
-    """Portada, fotograma de cada daño (con su bbox) y foto del flanco de cada rueda."""
+    """Portada, fotograma de cada daño (con su bbox) y foto del flanco de cada rueda.
+
+    Las descargas van en paralelo (6 hilos)."""
     by_id = {damage.get("id"): damage for damage in row.get("damages") or []}
     images = {"damages": {}, "sidewalls": {}, "cover": None}
-    first_frame = None
+    wanted = {}  # clave -> (bucket, ruta)
+    bboxes = {}
     for damage in context["damages"]:
         views = (by_id.get(damage.get("id")) or {}).get("evidence_views") or []
         view = next((item for item in views if item.get("storage_path")), None)
-        if not view:
-            continue
-        frame = download(config.WALKAROUND_BUCKET, view["storage_path"])
-        if frame is not None:
-            images["damages"][damage["n"]] = (frame, view.get("bbox") or [0.4, 0.4, 0.2, 0.2])
-            first_frame = first_frame or frame
+        if view:
+            wanted[("damage", damage["n"])] = (config.WALKAROUND_BUCKET, view["storage_path"])
+            bboxes[damage["n"]] = view.get("bbox") or [0.4, 0.4, 0.2, 0.2]
     cover = ((row.get("video") or {}).get("cover") or {}).get("storage_path")
-    images["cover"] = download(config.WALKAROUND_BUCKET, cover) if cover else first_frame
+    if cover:
+        wanted[("cover", None)] = (config.WALKAROUND_BUCKET, cover)
     photos = (
         db().table("inspection_photos").select("code,image_path").eq("inspection_id", row["id"])
         .eq("view", "sidewall").execute().data
     )
     for photo in photos:
-        image = download(config.TYRE_BUCKET, photo["image_path"])
-        if image is not None:
-            images["sidewalls"][photo["code"]] = image
+        wanted[("sidewall", photo["code"])] = ("sidewall", photo["image_path"])
+
+    def fetch(item):
+        bucket, path = item
+        return sidewall_image(path) if bucket == "sidewall" else download(bucket, path)
+
+    loaded = dict(zip(wanted, DOWNLOADS.map(fetch, wanted.values())))
+    first_frame = None
+    for damage in context["damages"]:  # en el orden del informe: la portada por defecto es el primer daño
+        frame = loaded.get(("damage", damage["n"]))
+        if frame is not None:
+            images["damages"][damage["n"]] = (frame, bboxes[damage["n"]])
+            first_frame = first_frame or frame
+    images["cover"] = loaded.get(("cover", None)) if cover else first_frame
+    for (kind, code), image in loaded.items():
+        if kind == "sidewall" and image is not None:
+            images["sidewalls"][code] = image
     return images
 
 
@@ -682,11 +738,10 @@ def signed_pdf_url(path: str | None) -> str | None:
     if not path:
         return None
     try:
-        result = reports_bucket().create_signed_url(path, config.PDF_URL_TTL)
+        return sign(config.REPORTS_BUCKET, path, config.PDF_URL_TTL)
     except Exception:  # noqa: BLE001
         log.warning("No se pudo firmar la URL de %s", path)
         return None
-    return result.get("signedURL") or result.get("signedUrl")
 
 
 def pdf_url(row: dict) -> str | None:
