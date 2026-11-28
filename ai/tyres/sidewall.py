@@ -236,9 +236,8 @@ def _ocr():
     )
 
 
-def load_image(image_path: str | Path):
-    """BGR numpy con la rotación EXIF aplicada; acepta HEIC del iPhone."""
-    import numpy as np
+def open_pil(image_path: str | Path):
+    """Imagen PIL RGB con la rotación EXIF aplicada; acepta HEIC del iPhone."""
     from PIL import Image, ImageOps
 
     try:
@@ -247,8 +246,14 @@ def load_image(image_path: str | Path):
         pillow_heif.register_heif_opener()
     except ImportError:
         pass
-    image = ImageOps.exif_transpose(Image.open(image_path)).convert("RGB")
-    return np.ascontiguousarray(np.asarray(image)[:, :, ::-1])
+    return ImageOps.exif_transpose(Image.open(image_path)).convert("RGB")
+
+
+def load_image(image_path: str | Path):
+    """BGR numpy con la rotación EXIF aplicada; acepta HEIC del iPhone."""
+    import numpy as np
+
+    return np.ascontiguousarray(np.asarray(open_pil(image_path))[:, :, ::-1])
 
 
 def ocr_fragments(image) -> list[Fragment]:
@@ -272,6 +277,14 @@ def _unrotate_bbox(bbox: list[float] | None, rotation: str) -> list[float] | Non
     if rotation == "cw":  # original (x, y) -> girada (1 - y, x)
         return [round(y, 4), round(1 - x - w, 4), round(h, 4), round(w, 4)]
     return [round(1 - y - h, 4), round(x, 4), round(h, 4), round(w, 4)]  # ccw
+
+
+def ocr_texts_pil(image) -> list[str]:
+    """Textos que lee PaddleOCR en una imagen PIL pequeña (p. ej. el recorte del DOT)."""
+    import numpy as np
+
+    array = np.ascontiguousarray(np.asarray(image.convert("RGB"))[:, :, ::-1])
+    return [f.text for f in ocr_fragments(array) if f.score >= MIN_FRAGMENT_SCORE]
 
 
 def read_sidewall_detailed(image_path: str | Path) -> SidewallReading:
