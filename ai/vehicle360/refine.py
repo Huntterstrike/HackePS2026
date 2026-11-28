@@ -56,26 +56,54 @@ def motion_overlap(previous, current, features, matcher):
     return Box(left, top, right, bottom).iou(pixel_box(current, next_size))
 
 
-def group_candidates(candidates, features):
+def model_class(candidate):
+    return candidate.get("model_class", "").replace("_", " ")
+
+
+def duplicate_score(first, second, features, matcher, review_only):
+    different_type = first["type"] != second["type"]
+    if different_type and {first["type"], second["type"]} != {"scratch", "crack"}:
+        return 0.0
+    if review_only and model_class(first) != model_class(second):
+        return 0.0
+    different_part = first["part"] and second["part"] and first["part"] != second["part"]
+
+    best = 0.0
+    for prior_view in views_for(first):
+        for current_view in views_for(second):
+            gap = abs(prior_view["timestamp_s"] - current_view["timestamp_s"])
+            if gap > 1.05:
+                continue
+            prior, current = {"evidence": prior_view}, {"evidence": current_view}
+            if gap < 0.001:
+                overlap = pixel_box(prior, (1, 1)).iou(pixel_box(current, (1, 1)))
+                if overlap >= 0.75:
+                    best = max(best, overlap)
+                continue
+            if different_part and not review_only:
+                continue
+            overlap = motion_overlap(prior, current, features, matcher)
+            if overlap is None:
+                if different_type or different_part:
+                    continue
+                overlap = pixel_box(prior, (1, 1)).iou(pixel_box(current, (1, 1)))
+                minimum = 0.60
+            else:
+                minimum = 0.45 if different_type or different_part else 0.20
+            if overlap >= minimum:
+                best = max(best, overlap)
+    return best
+
+
+def group_candidates(candidates, features, *, review_only=False):
     groups = []
     matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
     for current in sorted(candidates, key=lambda item: item["evidence"]["timestamp_s"]):
         best_score, best_group = 0.0, None
         for group in groups:
-            previous = group[-1]
-            gap = current["evidence"]["timestamp_s"] - previous["evidence"]["timestamp_s"]
-            if not 0 < gap <= 1.05 or current["type"] != previous["type"]:
-                continue
-            if previous["part"] and current["part"] and previous["part"] != current["part"]:
-                continue
-            overlap = motion_overlap(previous, current, features, matcher)
-            if overlap is None:
-                overlap = pixel_box(previous, (1, 1)).iou(pixel_box(current, (1, 1)))
-                minimum = 0.60
-            else:
-                minimum = 0.20
-            if overlap >= minimum and overlap > best_score:
-                best_score, best_group = overlap, group
+            score = max(duplicate_score(previous, current, features, matcher, review_only) for previous in group)
+            if score > best_score:
+                best_score, best_group = score, group
         if best_group is None:
             groups.append([current])
         else:
@@ -83,17 +111,28 @@ def group_candidates(candidates, features):
     return groups
 
 
+def refine_groups(groups):
+    for group in groups:
+        best = max(group, key=lambda item: (item["part"] is not None, item["confidence"]))
+        yield {
+            **best,
+            "evidence_views": select_views(best["evidence"], [view for item in group for view in views_for(item)]),
+            "supporting_observations": [
+                {"candidate_id": item["id"], "confidence": item["confidence"], **item["evidence"]}
+                for item in group
+            ],
+        }
+
+
 def refine_run(source: Path, output: Path):
     previous = json.loads((source / "result.json").read_text(encoding="utf-8"))
     if "refinement" in previous:
         raise ValueError("Fes servir el resultat original del detector o del mode combinat.")
     candidates = previous["damages"]
-    geometric, review = [], []
+    geometric, uncertain = [], []
     for item in candidates:
-        model_class = item.get("model_class", "").replace("_", " ")
-        if model_class in {"glass shatter", "lamp broken"}:
-            review.append({**item, "evidence_views": views_for(item),
-                           "review_reason": "glass_or_light_needs_confirmation"})
+        if model_class(item) in {"glass shatter", "lamp broken"}:
+            uncertain.append(item)
         else:
             geometric.append(item)
 
@@ -112,17 +151,11 @@ def refine_run(source: Path, output: Path):
         height, width = reduced.shape
         return np.float32([point.pt for point in points]), descriptors, (width, height)
 
-    refined = []
-    for group in group_candidates(geometric, features):
-        best = max(group, key=lambda item: (item["part"] is not None, item["confidence"]))
-        refined.append({
-            **best,
-            "evidence_views": select_views(best["evidence"], [view for item in group for view in views_for(item)]),
-            "supporting_observations": [
-                {"candidate_id": item["id"], "confidence": item["confidence"], **item["evidence"]}
-                for item in group
-            ],
-        })
+    refined = list(refine_groups(group_candidates(geometric, features)))
+    review = [
+        {**item, "review_reason": "glass_or_light_needs_confirmation"}
+        for item in refine_groups(group_candidates(uncertain, features, review_only=True))
+    ]
     refined.sort(key=review_sort_key)
     review.sort(key=review_sort_key)
     result = {
@@ -131,7 +164,7 @@ def refine_run(source: Path, output: Path):
         "review_only": review,
         "refinement": {
             "input_candidates": len(candidates),
-            "merged_duplicates": len(geometric) - len(refined),
+            "merged_duplicates": len(candidates) - len(refined) - len(review),
             "separate_review_count": len(review),
         },
     }

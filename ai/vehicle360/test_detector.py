@@ -139,6 +139,29 @@ class VideoDetectionTests(TestCase):
             self.assertEqual([view["timestamp_s"] for view in result["damages"][0]["evidence_views"]], [1.5, 1.0])
             self.assertEqual([view["timestamp_s"] for view in result["review_only"][0]["evidence_views"]], [1.5])
 
+    def test_refinement_deduplicates_labels_and_groups_matching_glass(self):
+        from unittest.mock import patch
+
+        from ai.vehicle360.refine import group_candidates
+
+        def candidate(key, kind, part, seconds, bbox, label=None):
+            return {
+                "id": key, "type": kind, "part": part, "model_class": label or kind,
+                "evidence": {"timestamp_s": seconds, "frame_url": f"{seconds}.jpg", "bbox": bbox},
+            }
+
+        scratch = candidate("scratch", "scratch", None, 8, [0.13, 0.59, 0.19, 0.05])
+        crack = candidate("crack", "crack", None, 8, [0.129, 0.591, 0.19, 0.049])
+        separate = candidate("separate", "crack", None, 8, [0.40, 0.59, 0.18, 0.05])
+        glass = candidate("glass", "broken_part", "trunk", 8, [0, 0.20, 0.98, 0.30], "glass_shatter")
+        glass_next = candidate("glass-next", "broken_part", "rear_window", 8.5, [0, 0.21, 0.98, 0.30], "glass shatter")
+        lamp = candidate("lamp", "broken_part", "rear_window", 8.5, [0, 0.21, 0.98, 0.30], "lamp broken")
+        with patch("ai.vehicle360.refine.motion_overlap", return_value=0.60):
+            self.assertEqual(group_candidates([scratch, crack, separate], None), [[scratch, crack], [separate]])
+            self.assertEqual(group_candidates([glass, glass_next, lamp], None, review_only=True), [[glass, glass_next], [lamp]])
+        with patch("ai.vehicle360.refine.motion_overlap", return_value=None):
+            self.assertEqual(group_candidates([glass, glass_next], None, review_only=True), [[glass], [glass_next]])
+
     def test_evidence_selection_prefers_sharp_spaced_views_and_keeps_primary(self):
         from ai.vehicle360.evidence import select_views
 
