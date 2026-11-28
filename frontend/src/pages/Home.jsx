@@ -11,7 +11,7 @@ export default function Home({ technician, onStart }) {
     let ignore = false;
     request('/inspections').then(
       (list) => { if (!ignore) setState({ list }); },
-      (error) => { if (!ignore) setState({ error: error.message }); },
+      () => { if (!ignore) setState({ error: true }); }, // p. ej. el backend aún no tiene GET /inspections
     );
     return () => { ignore = true; };
   }, []);
@@ -35,7 +35,7 @@ export default function Home({ technician, onStart }) {
       </button>
       <section className="panel">
         <h2>{t('today')}{list && <span className="count"> · {list.length}</span>}</h2>
-        {error ? <p className="feedback error" role="alert">{error}</p>
+        {error ? <p className="hint">{t('list_error')}</p>
           : !list ? <p className="hint" role="status">{t('loading_list')}</p>
           : list.length === 0 ? <p className="hint">{t('no_inspections')}</p>
           : <ul className="inspection-list">{list.map((item) => <li key={item.id}><InspectionRow item={item} /></li>)}</ul>}

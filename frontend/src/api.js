@@ -16,8 +16,8 @@ export async function request(path, options = {}) {
   const headers = {};
   if (!multipart && body !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = 'Bearer ' + token;
-  // shortcut: sin Auth0 el técnico viaja en una cabecera sin firmar; solo vale para la demo.
-  else if (technician) headers['X-Technician-Id'] = technician.id;
+  // shortcut: el técnico también viaja en una cabecera sin firmar, porque el backend aún no valida el JWT; quitarla cuando lo haga.
+  if (technician) headers['X-Technician-Id'] = technician.id;
   const response = await fetch('/api/v1' + path, {
     method,
     headers,
