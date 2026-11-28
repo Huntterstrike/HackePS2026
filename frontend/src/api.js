@@ -29,7 +29,9 @@ export async function request(path, options = {}) {
   });
   const result = await response.json();
   if (!response.ok) {
-    throw new Error(result.error?.message ?? 'Comprueba los datos y vuelve a intentarlo.');
+    const error = new Error(result.error?.message ?? 'Comprueba los datos y vuelve a intentarlo.');
+    error.status = response.status;
+    throw error;
   }
   return result;
 }

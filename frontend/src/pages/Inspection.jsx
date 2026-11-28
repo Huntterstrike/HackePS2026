@@ -123,7 +123,15 @@ export default function Inspection() {
     const data = new FormData();
     data.set('file', file);
     try {
-      await request(base + suffix, { method: 'POST', body: data });
+      try {
+        await request(base + suffix, { method: 'POST', body: data });
+      } catch (failure) {
+        // shortcut: el backend aún no tiene …/tyres/{rueda}/sidewall|tread; se reenvía a …/tyres/{rueda} con `view`. Quitar cuando las tenga.
+        const view = suffix.match(/\/tyres\/\w+\/(sidewall|tread)$/)?.[1];
+        if (failure.status !== 404 || !view) throw failure;
+        data.set('view', view);
+        await request(base + suffix.replace('/' + view, ''), { method: 'POST', body: data });
+      }
       setSlot('done');
     } catch (failure) {
       setSlot('error');

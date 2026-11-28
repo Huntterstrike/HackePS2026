@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { request } from '../api';
+import { login, logout } from '../auth0';
 import { useT } from '../i18n';
 import NfcTap from '../components/login/NfcTap';
 import PinForm from '../components/login/PinForm';
@@ -34,7 +35,7 @@ export default function Login({ auth, onLogin }) {
         {auth.error && <p className="feedback error" role="alert">{auth.error.message}</p>}
         <section className="panel">
           <p className="step-label">{t('login_step', { n: 1 })}</p>
-          <button className="wide" onClick={() => auth.loginWithRedirect()}>{t('auth0_button')}</button>
+          <button className="wide" onClick={() => login(auth)}>{t('auth0_button')}</button>
         </section>
       </>
     );
@@ -52,7 +53,7 @@ export default function Login({ auth, onLogin }) {
         <NfcTap busy={busy} onUid={(uid) => identify('/auth/nfc', { uid })} />
         <p className="divider"><span>{t('or')}</span></p>
         <PinForm busy={busy} onPin={(pin) => identify('/auth/pin', { pin })} />
-        {auth && <button className="link other-user" onClick={() => auth.logout({ logoutParams: { returnTo: window.location.origin } })}>
+        {auth && <button className="link other-user" onClick={() => logout(auth)}>
           {t('not_you')}</button>}
       </section>
     </>

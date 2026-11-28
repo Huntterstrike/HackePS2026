@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Auth0Provider, useAuth0 } from '@auth0/auth0-react';
-import { Capacitor } from '@capacitor/core';
 import { setSession } from './api';
+import { listenForCallback, logout as auth0Logout, redirectUri } from './auth0';
 import { LangContext, initialLang } from './i18n';
 import Shell from './components/common/Shell';
 import Home from './pages/Home';
@@ -16,8 +16,7 @@ import './styles/components.css';
 // Auth0 se activa solo si el .env de la raíz tiene sus variables (ver .env.example).
 const { VITE_AUTH0_DOMAIN: domain, VITE_AUTH0_CLIENT_ID: clientId, VITE_AUTH0_AUDIENCE: audience } = import.meta.env;
 // Auth0 exige HTTPS (o localhost): sin origen seguro la app arranca solo con NFC/PIN en vez de quedarse en blanco.
-// shortcut: en la APK, Auth0 queda desactivado hasta adaptar el login al navegador del sistema (deep link).
-const AUTH0 = Boolean(domain && clientId) && window.isSecureContext && !Capacitor.isNativePlatform();
+const AUTH0 = Boolean(domain && clientId) && window.isSecureContext;
 
 function save(key, value) {
   try { localStorage.setItem(key, value); } catch {}
@@ -47,6 +46,8 @@ function App() {
   useEffect(() => {
     try { sessionStorage.setItem('technician', JSON.stringify(technician)); } catch {}
   }, [technician]);
+  // En la APK, el login vuelve por un enlace es.rodi.vision://… (ver auth0.js).
+  useEffect(() => (auth ? listenForCallback(auth) : undefined), []);
   // En el render, para que la primera petición ya lleve la sesión.
   setSession(technician, auth?.isAuthenticated ? () => auth.getAccessTokenSilently() : null);
 
@@ -62,7 +63,7 @@ function App() {
     setTech(null);
     setInspecting(false);
     forgetInspection();
-    auth?.logout({ logoutParams: { returnTo: window.location.origin } });
+    if (auth) auth0Logout(auth);
   }
 
   // El informe es público: el cliente lo abre sin iniciar sesión.
@@ -87,7 +88,7 @@ function App() {
 
 const app = AUTH0 ? (
   <Auth0Provider domain={domain} clientId={clientId} cacheLocation="localstorage"
-    authorizationParams={{ redirect_uri: window.location.origin, audience }}>
+    authorizationParams={{ redirect_uri: redirectUri, audience }}>
     <App />
   </Auth0Provider>
 ) : <App />;
