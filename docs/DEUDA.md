@@ -18,3 +18,4 @@
 | Migraciones | Aplicadas en HackEPS26 por MCP: el historial de Supabase no coincide con los nombres `01_`…`07_` del repo | Supabase CLI (`supabase migration new` + `db push`) desde el principio |
 | `frontend/ios/` | App de iPhone con NFC (CoreNFC) escrita sin compilar ni probar: en el equipo no hay Mac ni cuenta de Apple Developer de pago | Compilarla en un Mac con Xcode, firmar con la cuenta de pago (capacidad NFC Tag Reading) y probar con la tarjeta en un iPhone 7+ |
 | `ios/App/App/Info.plist` | `NSAllowsArbitraryLoads` para hablar con el backend por http (IP del PC) | Backend en HTTPS y quitar la excepción |
+| Bucket `tyre-images` | Miniatura del flanco para el PDF (`…-pdf.jpg`, 1200 px) creada en un BackgroundTask al subir; las inspecciones antiguas usan la foto de 24 MP | Redimensionar en el móvil antes de subir, o Supabase Image Transformations (no está activo en el plan actual) |

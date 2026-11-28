@@ -30,7 +30,7 @@ from backend.app.common import db, fail, first, normalize_document, normalize_pl
 from backend.app.delivery import request_delivery
 from backend.app.report_content import bodywork_text, local_date, report_damages, undamaged_groups
 from backend.app.signing import sign_many
-from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url
+from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url, save_thumbnail
 from backend.app.rules import below_threshold, report_summary, tread_result, with_wear_map
 from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_image
 from backend.app.walkaround import (
@@ -361,13 +361,13 @@ def list_today(x_technician_id: str | None = Header(default=None)):
 
 
 @router.post("/vehicles/{plate}/tyres/{code}/sidewall", status_code=202)
-def upload_sidewall(plate: str, code: TyreCode, file: UploadFile = File()):
-    return upload_tyre_photo(plate, code, file, "sidewall")
+def upload_sidewall(plate: str, code: TyreCode, background_tasks: BackgroundTasks, file: UploadFile = File()):
+    return upload_tyre_photo(plate, code, background_tasks, file, "sidewall")
 
 
 @router.post("/vehicles/{plate}/tyres/{code}/tread", status_code=202)
-def upload_tread(plate: str, code: TyreCode, file: UploadFile = File()):
-    return upload_tyre_photo(plate, code, file, "tread")
+def upload_tread(plate: str, code: TyreCode, background_tasks: BackgroundTasks, file: UploadFile = File()):
+    return upload_tyre_photo(plate, code, background_tasks, file, "tread")
 
 
 @router.post("/vehicles/{plate}/tyres/{code}/evidence", status_code=202)
@@ -405,10 +405,14 @@ def dictate_caliper(plate: str, code: TyreCode, file: UploadFile = File()):
 
 
 @router.post("/vehicles/{plate}/tyres/{code}", status_code=202)
-def upload_tyre_photo(plate: str, code: TyreCode, file: UploadFile = File(), view: PhotoView = Form()):
+def upload_tyre_photo(plate: str, code: TyreCode, background_tasks: BackgroundTasks, file: UploadFile = File(),
+                      view: PhotoView = Form()):
     """Guarda la foto del flanco o de la banda. Con las dos, encola el análisis de la rueda."""
     row = editable_inspection(plate)
     path = upload_image(f"{row['plate']}/{row['id']}/{code}", f"{view}-{token_urlsafe(4)}", file)
+    if view == "sidewall":  # miniatura para el PDF, en segundo plano
+        file.file.seek(0)
+        background_tasks.add_task(save_thumbnail, path, file.file.read())
     photo = db().table("inspection_photos").upsert(
         {"inspection_id": row["id"], "code": code, "view": view, "image_path": path},
         on_conflict="inspection_id,code,view",
