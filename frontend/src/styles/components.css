@@ -1,0 +1,145 @@
+/* Estilos de cada componente de components/. */
+.topbar { background: var(--bar); color: #fff; position: sticky; top: 0; z-index: 2; padding-top: env(safe-area-inset-top); }
+.topbar-inner {
+  max-width: 40rem;
+  margin: auto;
+  padding: .5rem var(--space);
+  min-height: 3.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.wordmark { font-size: 1.35rem; font-weight: 800; text-decoration: none; text-transform: uppercase; color: var(--accent); }
+.wordmark span { color: #fff; font-weight: 600; margin-left: .22em; }
+.toolbar { display: flex; gap: .5rem; }
+.toolbar select, .toolbar .icon {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  border: 1px solid #ffffff40;
+  border-radius: var(--radius);
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  padding: 0 .5rem;
+}
+.toolbar select option { color: #182528; }
+.toolbar .icon { font-size: 1.2rem; }
+.toolbar .icon:not(:disabled):hover { background: #ffffff1a; color: #fff; }
+.demo-label { background: var(--accent); color: #000; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; font-size: .75rem; text-align: center; padding: .2rem; }
+
+.progress { display: grid; gap: .35rem; margin-bottom: 1rem; font-size: .85rem; font-weight: 650; color: var(--muted); }
+.bar { height: .4rem; border-radius: 1rem; background: var(--line); overflow: hidden; }
+.bar div { height: 100%; background: var(--accent); transition: width .25s; }
+
+.wheel-head { display: flex; gap: 1rem; align-items: center; }
+.carmap { flex: 0 0 3.5rem; height: 5.5rem; }
+.carmap .car { fill: var(--bg); stroke: var(--line); stroke-width: 2; }
+.carmap .wheel { fill: var(--line); }
+.carmap .wheel.active { fill: var(--accent); }
+
+.capture {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  min-height: 9.5rem;
+  border: 2px dashed var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--bg);
+}
+.capture img, .capture video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.capture-text { position: relative; display: grid; gap: .1rem; width: 100%; padding: .75rem 1rem; }
+.capture:not(.empty) { border-style: solid; }
+.capture:not(.empty) .capture-text { background: linear-gradient(transparent, #000c); color: #fff; }
+.capture small { font-weight: 500; }
+.capture.done { border-color: var(--accent); }
+.capture.error { border-color: var(--bad); }
+.capture.uploading small::before { content: '⏳ '; }
+.capture.done small::before { content: '✓ '; }
+.capture:has(input:focus-visible) { outline: 3px solid var(--ink); outline-offset: 3px; }
+
+.tile { border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; }
+.tile .hint { margin-top: .25rem; }
+.check { display: flex; align-items: center; gap: .75rem; min-height: 3rem; font-weight: 500; }
+.check input { flex: 0 0 auto; width: 1.4rem; height: 1.4rem; accent-color: var(--accent); }
+
+.bottombar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 2;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+  padding: .75rem var(--space) calc(.75rem + env(safe-area-inset-bottom));
+}
+.bottombar-inner { max-width: 40rem; margin: auto; display: flex; gap: .75rem; }
+.bottombar-inner > * { flex: 1; }
+
+.depth { display: inline-block; margin-top: .6rem; padding: .28rem .55rem; border-radius: .3rem; font-weight: 700; font-size: .87rem; }
+.depth.ok { background: var(--ok-bg); color: var(--ok); }
+.depth.plan { background: var(--plan-bg); color: var(--plan); }
+.depth.replace { background: var(--replace-bg); color: var(--replace); }
+.depth.illegal, .feedback.error { background: var(--bad-bg); color: var(--bad); }
+.feedback { padding: .75rem 1rem; margin-bottom: 1rem; border-radius: .45rem; }
+.report-damages { margin-top: 1.5rem; }
+
+
+/* Matrícula: campo grande y placa con la franja azul de la UE. */
+input.plate { font-size: 1.6rem; font-weight: 700; text-transform: uppercase; letter-spacing: .12em; text-align: center; }
+.vehicle-summary { display: flex; align-items: center; gap: .75rem; }
+.vehicle-summary .hint { font-size: .9rem; }
+.plate-badge {
+  flex: 0 0 auto;
+  padding: .3rem .6rem .3rem 1.1rem;
+  border: 2px solid #000;
+  border-left: .7rem solid #003399;
+  border-radius: var(--radius);
+  background: #fff;
+  color: #000;
+  font-weight: 800;
+  letter-spacing: .08em;
+}
+/* Código de rueda del contrato (DD, DI, TD, TI) como etiqueta amarilla. */
+.wheel-code { display: inline-block; margin-right: .35rem; padding: 0 .35rem; border-radius: var(--radius); background: var(--accent); color: var(--on-accent); font-size: .85em; text-transform: uppercase; vertical-align: .08em; }
+
+/* Franja amarilla: aviso de prototipo y técnico identificado. */
+.demo-label { display: flex; justify-content: center; gap: 1rem; flex-wrap: wrap; }
+.session { display: inline-flex; gap: .5rem; align-items: center; }
+button.link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  text-decoration: underline;
+}
+button.link:not(:disabled):hover { background: none; color: inherit; }
+
+/* Inicio de sesión: lector NFC y PIN de respaldo. */
+.nfc { display: grid; justify-items: center; gap: .75rem; text-align: center; padding: 1rem 0; }
+.nfc-icon {
+  display: grid;
+  place-items: center;
+  width: 6rem;
+  height: 6rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 2rem;
+  font-weight: 800;
+  transform: rotate(-90deg);
+}
+.nfc.scanning .nfc-icon { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 1rem color-mix(in srgb, var(--accent) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .nfc.scanning .nfc-icon { animation: none; } }
+.nfc.unsupported .nfc-icon { background: var(--line); color: var(--muted); }
+.nfc button { width: 100%; }
+.divider { display: flex; align-items: center; gap: .75rem; margin: 1rem 0; color: var(--muted); text-transform: uppercase; font-size: .8rem; }
+.divider::before, .divider::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+.pin { display: grid; gap: .75rem; }
+.step-label { font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: .75rem; }
+button.wide { width: 100%; }
+.other-user { display: block; margin: 1.25rem auto 0; color: var(--muted); }

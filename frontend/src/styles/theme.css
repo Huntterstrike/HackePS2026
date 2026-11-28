@@ -1,0 +1,33 @@
+/* Colores del modo claro y del modo oscuro (html[data-theme]), tomados de rodi.es. */
+:root {
+  --ink: #404140;
+  --muted: #747171;
+  --bg: #f5f6f6;
+  --paper: #fff;
+  --line: #d6d6d6;
+  --accent: #f6d000; /* amarillo RODI: fondos y detalles, nunca texto sobre blanco */
+  --accent-hover: #ffdb26;
+  --on-accent: #000;
+  --bar: #36373a;
+  --radius: 4px;
+  --ok-bg: #e1f4eb; --ok: #145d45;
+  --plan-bg: #fdf3c4; --plan: #5e4b00;
+  --replace-bg: #fce8d2; --replace: #783909;
+  --bad-bg: #fbe4e2; --bad: #8b2020;
+  --space: 1rem;
+  font-family: 'Fira Sans Condensed', system-ui, sans-serif;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --ink: #ececec;
+  --muted: #b1b0b0;
+  --bg: #1b1c1e;
+  --paper: #26272a;
+  --line: #3c3d40;
+  --bar: #000;
+  --ok-bg: #12352a; --ok: #8fe0bf;
+  --plan-bg: #3a3112; --plan: #f2d77a;
+  --replace-bg: #3d2512; --replace: #f5b77d;
+  --bad-bg: #3e1a1a; --bad: #f4a3a3;
+  color-scheme: dark;
+}

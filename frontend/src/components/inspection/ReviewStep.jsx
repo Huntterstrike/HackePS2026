@@ -1,0 +1,33 @@
+import { useT } from '../../i18n';
+import BottomBar from '../common/BottomBar';
+import TyreReview from './TyreReview';
+
+// Revisión final: corregir profundidades, elegir daños y confirmar.
+export default function ReviewStep({ inspection, busy, update, back }) {
+  const { t } = useT();
+  return (
+    <section className="panel">
+      <h2>{t('review')}</h2>
+      <p className="hint">{t('review_hint')}</p>
+      <div className="wheel-grid">
+        {inspection.tyres.map((tyre) => (
+          <TyreReview key={tyre.code} tyre={tyre} busy={busy}
+            save={(depth) => update('/tyres/' + tyre.code, 'PATCH', { depth })} />
+        ))}
+      </div>
+      <h3>{t('damages')}</h3>
+      {inspection.damages.length === 0 && <p className="hint">{t('no_damages')}</p>}
+      {inspection.damages.map((damage) => (
+        <label key={damage.id} className="check">
+          <input type="checkbox" checked={damage.confirmed} disabled={busy}
+            onChange={(event) => update('/damages/' + damage.id, 'PATCH', { confirmed: event.target.checked })} />
+          <span>{damage.description}<small className="hint"> · {t('include')}</small></span>
+        </label>
+      ))}
+      <BottomBar>
+        <button type="button" className="secondary" onClick={back}>{t('back')}</button>
+        <button disabled={busy} onClick={() => update('/confirm', 'POST', { send: false })}>{t('confirm')}</button>
+      </BottomBar>
+    </section>
+  );
+}

@@ -1,0 +1,70 @@
+/* Reset, tipografía, maquetación general, formularios y botones. */
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); -webkit-tap-highlight-color: transparent; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+h1, h2, h3, p { margin: 0; }
+p { line-height: 1.5; }
+
+main { max-width: 40rem; margin: auto; padding: 0 var(--space) 7rem; }
+.intro { padding: 1.25rem 0 1rem; }
+h1 { font-size: 1.9rem; line-height: 1.1; }
+h2 { font-size: 1.3rem; }
+.panel > h2, .wheel-head h2 { border-left: 4px solid var(--accent); padding-left: .6rem; } /* franja amarilla de las tarjetas de rodi.es */
+h3 { font-size: 1.05rem; }
+.intro p, .hint { color: var(--muted); }
+.intro p, .panel > p, .panel > .fields + .hint { margin-top: .5rem; }
+.panel {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--space);
+}
+.panel > h3 { margin: 1.5rem 0 .5rem; }
+
+.fields, .wheel-grid, .captures { display: grid; gap: 1rem; margin-top: 1rem; }
+.zone-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin: .75rem 0; }
+
+label { display: grid; gap: .35rem; font-weight: 650; font-size: .92rem; }
+input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+  min-height: 3rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: .55rem;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 1rem; /* 16px evita el zoom automático de iOS */
+  font-weight: 400;
+}
+
+button, .button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 3rem;
+  padding: .55rem 1rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .02em;
+  text-decoration: none;
+  cursor: pointer;
+}
+button:not(:disabled):hover, .button:hover { background: var(--accent-hover); color: var(--on-accent); }
+button.secondary, .button.secondary { background: var(--paper); color: var(--ink); }
+button.secondary:not(:disabled):hover, .button.secondary:hover { background: var(--bg); color: var(--ink); }
+button:disabled { opacity: .5; cursor: default; }
+.tile button { width: 100%; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (min-width: 40rem) {
+  .wheel-grid, .captures { grid-template-columns: 1fr 1fr; }
+}

@@ -1,0 +1,60 @@
+import { useState } from 'react';
+import { request } from '../api';
+import { useT } from '../i18n';
+import NfcTap from '../components/login/NfcTap';
+import PinForm from '../components/login/PinForm';
+
+// Inicio de sesión en dos pasos: Auth0 autentica al técnico y su tarjeta NFC (o el PIN)
+// demuestra que está delante del coche. Sin Auth0 configurado, solo el segundo paso.
+export default function Login({ auth, onLogin }) {
+  const { t } = useT();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function identify(path, body) {
+    setBusy(true);
+    setError('');
+    try {
+      const { technician } = await request(path, { method: 'POST', body });
+      onLogin(technician);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (auth && !auth.isAuthenticated) {
+    return (
+      <>
+        <div className="intro">
+          <h1>{t('login_title')}</h1>
+          <p>{t('auth0_subtitle')}</p>
+        </div>
+        {auth.error && <p className="feedback error" role="alert">{auth.error.message}</p>}
+        <section className="panel">
+          <p className="step-label">{t('login_step', { n: 1 })}</p>
+          <button className="wide" onClick={() => auth.loginWithRedirect()}>{t('auth0_button')}</button>
+        </section>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="intro">
+        <h1>{auth ? t('hello', { name: auth.user.name }) : t('login_title')}</h1>
+        <p>{t('login_subtitle')}</p>
+      </div>
+      {error && <p className="feedback error" role="alert">{error}</p>}
+      <section className="panel">
+        {auth && <p className="step-label">{t('login_step', { n: 2 })}</p>}
+        <NfcTap busy={busy} onUid={(uid) => identify('/auth/nfc', { uid })} />
+        <p className="divider"><span>{t('or')}</span></p>
+        <PinForm busy={busy} onPin={(pin) => identify('/auth/pin', { pin })} />
+        {auth && <button className="link other-user" onClick={() => auth.logout({ logoutParams: { returnTo: window.location.origin } })}>
+          {t('not_you')}</button>}
+      </section>
+    </>
+  );
+}

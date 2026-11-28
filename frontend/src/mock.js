@@ -1,0 +1,156 @@
+// Mock en el navegador del contrato v2 (docs/CONTRATO.md) hasta que el backend lo implemente.
+// Se activa con `npm run dev:mock`. Las inspecciones viven en memoria y se pierden al recargar.
+// shortcut: imita el análisis asíncrono con setTimeout; se borra cuando el backend tenga v2.
+
+const codes = ['di', 'dd', 'ti', 'td'];
+const depths = { di: [4.5, 4.8, 4.7], dd: [4.2, 4.5, 4.4], ti: [2.7, 3.3, 3.1], td: [2.9, 3.3, 3.2] };
+const customers = {
+  '1234ABC': { make: 'SEAT', model: 'León', history: [{ date: '2026-05-12', summary: 'Cambio de neumáticos delanteros' }] },
+};
+// Técnicos de la demo. El UID es el número de serie de la tarjeta NFC tal como lo da Web NFC.
+const technicians = [
+  { id: 'tec_1', name: 'Gaizka', role: 'tecnico', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
+];
+const inspections = {};
+let technician = null; // el que envía api.js en cada petición
+// Los informes se guardan en localStorage porque abrir /r/{token} recarga la página.
+const reports = {
+  get: (token) => { try { return JSON.parse(localStorage.getItem('mock-report:' + token)); } catch { return null; } },
+  set: (token, report) => { try { localStorage.setItem('mock-report:' + token, JSON.stringify(report)); } catch {} },
+};
+const ANALYSIS_MS = 1500;
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function tread([inner_mm, center_mm, outer_mm]) {
+  const min_mm = Math.min(inner_mm, center_mm, outer_mm);
+  const status = min_mm < 1.6 ? 'illegal' : min_mm < 3 ? 'replace' : min_mm < 4 ? 'plan' : 'ok';
+  return { inner_mm, center_mm, outer_mm, min_mm, status };
+}
+
+function refreshStatus(inspection) {
+  const done = inspection.tyres.every((tyre) => tyre.analysis_status === 'done')
+    && inspection.video?.analysis_status === 'done';
+  if (done && inspection.status === 'draft') inspection.status = 'ready_for_review';
+}
+
+// Simula que el backend termina de analizar un rato después de recibir el archivo.
+function analyse(inspection, target, apply) {
+  target.analysis_status = 'analysing';
+  setTimeout(() => {
+    apply();
+    target.analysis_status = 'done';
+    refreshStatus(inspection);
+  }, ANALYSIS_MS);
+}
+
+function fail(message) {
+  throw new Error(message);
+}
+
+const routes = [
+  ['POST', /^\/inspections$/, (_, { plate }) => {
+    const customer = customers[plate] ?? {};
+    inspections[plate] = {
+      id: crypto.randomUUID(),
+      status: 'draft',
+      vehicle: { plate, make: customer.make ?? null, model: customer.model ?? null },
+      history: customer.history ?? [],
+      tyres: codes.map((code) => ({
+        code, photo: null, analysis_status: 'pending', spec: null, depth: null,
+      })),
+      video: null,
+      damages: [],
+      report: null,
+      technician: technician && { id: technician.id, name: technician.name },
+    };
+    return inspections[plate];
+  }],
+  ['GET', /^\/vehicles\/([^/]+)\/inspection$/, (inspection) => inspection],
+  ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)$/, (inspection, _, code) => {
+    const tyre = inspection.tyres.find((item) => item.code === code);
+    tyre.photo = { id: crypto.randomUUID(), url: null };
+    analyse(inspection, tyre, () => {
+      tyre.spec = { raw_text: '205/55 R16 91V DOT 3423' };
+      tyre.depth = tread(depths[code]);
+    });
+    return { photo_id: tyre.photo.id };
+  }],
+  ['POST', /^\/vehicles\/([^/]+)\/video$/, (inspection) => {
+    inspection.video = { id: crypto.randomUUID(), analysis_status: 'pending' };
+    analyse(inspection, inspection.video, () => {
+      inspection.damages = [{
+        id: 'dmg_example', part: 'front_bumper', type: 'scratch', severity: 'low',
+        description: 'Rayadura en el parachoques delantero', confidence: 0.81, confirmed: false,
+      }];
+    });
+    return { video_id: inspection.video.id };
+  }],
+  ['PATCH', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)$/, (inspection, { depth }, code) => {
+    const tyre = inspection.tyres.find((item) => item.code === code);
+    tyre.depth = tread([depth.inner_mm, depth.center_mm, depth.outer_mm]);
+    return tyre;
+  }],
+  ['PATCH', /^\/vehicles\/([^/]+)\/damages\/([^/]+)$/, (inspection, { confirmed }, id) => {
+    const damage = inspection.damages.find((item) => item.id === id) ?? fail('Daño no encontrado.');
+    damage.confirmed = confirmed;
+    return damage;
+  }],
+  ['POST', /^\/vehicles\/([^/]+)\/confirm$/, (inspection) => {
+    if (inspection.status !== 'confirmed') {
+      if (inspection.status !== 'ready_for_review') fail('La inspección aún no está lista.');
+      const token = crypto.randomUUID();
+      reports.set(token, {
+        vehicle: { make: inspection.vehicle.make, model: inspection.vehicle.model },
+        tyres: inspection.tyres.map(({ code, depth }) => ({ code, depth })),
+        damages: inspection.damages.filter((damage) => damage.confirmed),
+        technician: inspection.technician,
+      });
+      inspection.status = 'confirmed';
+      inspection.report = { public_url: '/r/' + token, pdf_url: null };
+    }
+    return inspection.report;
+  }],
+];
+
+function identify(match) {
+  const found = technicians.find(match) ?? fail('Tarjeta o PIN no reconocidos.');
+  const { id, name, role } = found;
+  return { technician: { id, name, role } };
+}
+
+// Claims que la Action de Auth0 añade al access token (docs/CONTRATO.md). Solo se lee, no se verifica la firma.
+const CLAIM = 'https://rodi-vision/';
+function claims(token) {
+  const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+  return JSON.parse(decodeURIComponent(escape(atob(payload))));
+}
+
+// Con Auth0, la tarjeta tiene que ser la del usuario que ha iniciado sesión.
+function identifyWithAuth0(token, uid) {
+  const user = claims(token);
+  if (!user[CLAIM + 'nfc_uid']) fail('Tu usuario de Auth0 no tiene tarjeta asociada (falta app_metadata.nfc_uid o la Action).');
+  if (user[CLAIM + 'nfc_uid'] !== uid.toLowerCase()) fail('Esta tarjeta no es la de tu usuario.');
+  return { technician: { id: user.sub, name: user[CLAIM + 'name'] ?? user.sub, role: user[CLAIM + 'role'] } };
+}
+
+export async function mockRequest(path, { method = 'GET', body, technician: current, token } = {}) {
+  await wait(300);
+  technician = current;
+  if (path === '/auth/nfc') {
+    return token ? identifyWithAuth0(token, body.uid) : identify((item) => item.nfc_uid === body.uid.toLowerCase());
+  }
+  if (path === '/auth/pin') return identify((item) => item.pin === body.pin);
+  const report = path.match(/^\/reports\/([^/]+)$/);
+  if (report) {
+    return reports.get(decodeURIComponent(report[1])) ?? fail('Informe no encontrado.');
+  }
+  for (const [verb, pattern, handler] of routes) {
+    const match = path.match(pattern);
+    if (verb !== method || !match) continue;
+    if (verb === 'POST' && match[0] === '/inspections') return structuredClone(handler(null, body));
+    const inspection = inspections[decodeURIComponent(match[1])] ?? fail('No hay inspección abierta para esa matrícula.');
+    return structuredClone(handler(inspection, body, match[2]));
+  }
+  fail('Ruta no implementada en el mock: ' + method + ' ' + path);
+}

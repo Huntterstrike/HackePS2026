@@ -21,6 +21,8 @@ En macOS o Linux, usa `.venv/bin/python` en los dos últimos comandos. La API ex
 ```sh
 npm --prefix frontend ci
 npm --prefix frontend run dev
+# o, sin backend, contra el mock del contrato v2 (solo matrícula + 1 foto por rueda):
+npm --prefix frontend run dev:mock
 ```
 
 Abre [localhost:5173](http://localhost:5173). Desde un móvil en la misma red, usa la dirección **Network** que muestra Vite. Introduce una matrícula inventada y selecciona fotos y un vídeo de prueba. Las cargas generan metadatos de ejemplo y todos los cambios se guardan en memoria hasta que se reinicia la API. El informe es web. El análisis real, las capturas de evidencia, el visor 3D, el PDF y n8n están pendientes.

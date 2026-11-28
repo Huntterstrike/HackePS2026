@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  // JSX sin tener que importar React en cada componente.
+  esbuild: { jsx: 'automatic' },
   server: {
     host: true,
     strictPort: true,
