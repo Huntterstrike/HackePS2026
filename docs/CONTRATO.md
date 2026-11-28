@@ -22,7 +22,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 
 | Método y ruta | Entrada | Salida |
 | --- | --- | --- |
-| `GET /api/v1/inspections` | — | `200 [{id, plate, country, make, model, status, created_at, report_url}]`: las inspecciones de hoy, para la pantalla de inicio |
+| `GET /api/v1/inspections` | — | `200 [{id, plate, country, make, model, status, created_at, report_url}]`: las inspecciones de hoy del técnico de la cabecera `X-Technician-Id` (todas si no viene), para la pantalla de inicio |
 | `POST /api/v1/inspections` | `{plate, country?}` (+ cabecera `X-Technician-Id`); `country` es el código ISO del país de la matrícula (`ES` por defecto, cualquier país de la UE) | `201 Inspection` (abre la inspección de esa matrícula y la rellena con la ficha del cliente) |
 | `GET /api/v1/vehicles/{plate}/inspection` | — | `200 Inspection` abierta o, si ya se confirmó, la última confirmada (el frontend la consulta cada 2 s hasta `ready_for_review`) |
 | `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/sidewall` y `…/tread` | multipart `file` (JPEG/PNG/WebP): flanco o banda | `202 {photo_id}`; el análisis es asíncrono y empieza al tener las dos vistas. `…/tyres/{code}` con el campo `view` sigue funcionando |

@@ -1,8 +1,8 @@
 import { useT } from '../../i18n';
 import PlateBadge from '../common/PlateBadge';
 
-// Una inspección de hoy: matrícula, coche, hora y estado. Si ya está confirmada, enlaza a su informe.
-export default function InspectionRow({ item }) {
+// Una inspección de hoy: matrícula, coche, hora y estado. Confirmada, abre su informe; si no, la retoma.
+export default function InspectionRow({ item, onResume }) {
   const { t, lang } = useT();
   const content = (
     <>
@@ -16,5 +16,5 @@ export default function InspectionRow({ item }) {
   );
   return item.report_url
     ? <a className="inspection-row" href={item.report_url} aria-label={t('view_report') + ' ' + item.plate}>{content}</a>
-    : <div className="inspection-row">{content}</div>;
+    : <button type="button" className="inspection-row" onClick={onResume} aria-label={t('resume_inspection') + ' ' + item.plate}>{content}</button>;
 }

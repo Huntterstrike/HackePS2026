@@ -15,6 +15,7 @@ import WheelStep from '../components/inspection/WheelStep';
 // Orden de captura dando la vuelta al coche: delantera izquierda, delantera derecha, trasera izquierda, trasera derecha.
 const codes = ['di', 'dd', 'ti', 'td'];
 const VIDEO_STEP = 5;
+const REVIEW_STEP = 6;
 const TOTAL_STEPS = 7;
 
 // La inspección en curso se guarda en sessionStorage: si Chrome recarga la página (p. ej. al volver
@@ -28,6 +29,10 @@ export function forgetInspection() {
 }
 function remember(value) {
   try { sessionStorage.setItem(SAVED, JSON.stringify(value)); } catch {}
+}
+// Desde la lista de hoy: retoma la inspección de esa matrícula (la revisión si ya está lista).
+export function resumeInspection(item) {
+  remember({ plate: item.plate, country: item.country, step: item.status === 'ready_for_review' ? REVIEW_STEP : 1, briefed: true });
 }
 
 // Tras recargar no hay previsualizaciones: se marcan como hechas las fotos y el vídeo que ya tiene el backend.

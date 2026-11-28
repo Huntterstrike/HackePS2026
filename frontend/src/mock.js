@@ -243,11 +243,12 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
   if (path === '/auth/pin') return identify((item) => item.pin === body.pin);
   if (method === 'POST' && path === '/technicians') return register(body, token);
   if (method === 'GET' && path === '/inspections') {
-    const created = Object.values(inspections).map((item) => ({
+    // Solo las del técnico que pregunta; las de ejemplo son de Gaizka.
+    const created = Object.values(inspections).filter((item) => item.technician?.id === technician?.id).map((item) => ({
       id: item.id, plate: item.vehicle.plate, country: item.vehicle.country, make: item.vehicle.make, model: item.vehicle.model,
       status: item.status, created_at: item.created_at, report_url: item.report?.public_url ?? null,
     }));
-    return [...created.reverse(), ...examples];
+    return [...created.reverse(), ...(technician?.id === 'tec_1' ? examples : [])];
   }
   const report = path.match(/^\/reports\/([^/]+)$/);
   if (report) {

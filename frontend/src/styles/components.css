@@ -496,3 +496,7 @@ button.signup { margin-top: .75rem; }
 .register label { display: grid; gap: .35rem; font-weight: 650; font-size: .92rem; }
 .register-card { margin: .25rem 0 -.5rem; font-weight: 650; font-size: .92rem; }
 .register .ready-note { margin-top: 0; }
+/* Filas en curso: botón con aspecto de fila que retoma la inspección. */
+button.inspection-row { width: 100%; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; font-weight: inherit; text-transform: none; letter-spacing: normal; text-align: left; justify-content: flex-start; }
+button.inspection-row:not(:disabled):hover { background: none; color: inherit; }
+button.inspection-row:hover .row-main strong { text-decoration: underline; }

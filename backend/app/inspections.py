@@ -224,14 +224,16 @@ def read_inspection(plate: str):
 
 
 @router.get("/inspections")
-def list_today():
-    """Inspecciones de hoy (hora local del servidor), la más reciente primero, para la pantalla de inicio."""
+def list_today(x_technician_id: str | None = Header(default=None)):
+    """Inspecciones de hoy (hora local del servidor) del técnico de la cabecera, la más reciente primero."""
     start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
-    rows = (
+    query = (
         db().table("inspections").select("*, vehicles(make,model)")
         .gte("created_at", start.isoformat()).neq("status", "abandoned")
-        .order("created_at", desc=True).execute().data
     )
+    if x_technician_id:  # sin cabecera (p. ej. herramientas internas), todas las del taller
+        query = query.eq("technician->>id", x_technician_id)
+    rows = query.order("created_at", desc=True).execute().data
     items = []
     for row in rows:
         vehicle = row.pop("vehicles", None) or {}

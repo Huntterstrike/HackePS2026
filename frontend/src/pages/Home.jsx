@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { request } from '../api';
 import { useT } from '../i18n';
 import InspectionRow from '../components/home/InspectionRow';
+import { resumeInspection } from './Inspection';
 
 // Inicio del técnico tras identificarse: saludo, botón de nueva inspección y las inspecciones de hoy.
 export default function Home({ technician, onStart }) {
@@ -38,7 +39,7 @@ export default function Home({ technician, onStart }) {
         {error ? <p className="hint">{t('list_error')}</p>
           : !list ? <div role="status" aria-label={t('loading_list')}>{[1, 2].map((key) => <span key={key} className="skeleton skeleton-row" />)}</div>
           : list.length === 0 ? <p className="hint">{t('no_inspections')}</p>
-          : <ul className="inspection-list">{list.map((item) => <li key={item.id}><InspectionRow item={item} /></li>)}</ul>}
+          : <ul className="inspection-list">{list.map((item) => <li key={item.id}><InspectionRow item={item} onResume={() => { resumeInspection(item); onStart(); }} /></li>)}</ul>}
       </section>
     </>
   );
