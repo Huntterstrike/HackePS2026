@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from secrets import token_urlsafe
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, Header, Request, UploadFile
 from fastapi.responses import RedirectResponse
@@ -627,6 +628,32 @@ def resend(plate: str, background_tasks: BackgroundTasks):
     if row["status"] != "confirmed":
         fail(409, "inspection_not_confirmed", "Confirma la inspección antes de enviarla.")
     row["delivery"] = request_delivery(row, background_tasks, force=True)
+    return confirm_response(row)
+
+
+def confirmed_for_operator(inspection_id, request):
+    row = first(db().table("inspections").select("*").eq("id", str(inspection_id)).limit(1).execute().data)
+    technician = (row or {}).get("technician") or {}
+    subject = getattr(request.state, "auth_subject", None)
+    owner = technician.get("auth_subject")
+    if config.REQUIRE_AUTH0 and not owner and technician.get("id"):
+        matched = first(db().table("technicians").select("id").eq("auth0_sub", subject).limit(1).execute().data)
+        if matched and matched["id"] == technician["id"]:
+            owner = subject
+    if not row or row["status"] != "confirmed" or (config.REQUIRE_AUTH0 and (not subject or subject != owner)):
+        fail(404, "inspection_not_found", "No se encontró el informe de esta inspección.")
+    return row
+
+
+@router.get("/inspections/{inspection_id}/email")
+def read_report_email(inspection_id: UUID, request: Request):
+    return confirm_response(confirmed_for_operator(inspection_id, request))
+
+
+@router.post("/inspections/{inspection_id}/email", status_code=202)
+def send_report_email(inspection_id: UUID, request: Request, background_tasks: BackgroundTasks):
+    row = confirmed_for_operator(inspection_id, request)
+    row["delivery"] = request_delivery(row, background_tasks, email_only=True)
     return confirm_response(row)
 
 

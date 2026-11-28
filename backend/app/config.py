@@ -29,6 +29,7 @@ WALKAROUND_LOCAL = os.getenv("WALKAROUND_LOCAL", "") == "1"
 # Worker de neumáticos en la nube: ruta completa del Cloud Run Job
 # (projects/PROYECTO/locations/REGIÓN/jobs/rodi-tyre-worker). Vacía en local: el worker corre aparte.
 TYRE_JOB = os.getenv("TYRE_JOB", "")
+TYRE_TARGETED_JOBS = os.getenv("TYRE_TARGETED_JOBS", "") == "1"
 REQUIRE_AUTH0 = os.getenv("REQUIRE_AUTH0", "") == "1"
 AUTH0_DOMAIN = os.getenv("AUTH0_DOMAIN") or os.getenv("VITE_AUTH0_DOMAIN", "")
 AUTH0_AUDIENCE = os.getenv("AUTH0_AUDIENCE") or os.getenv("VITE_AUTH0_AUDIENCE", "")

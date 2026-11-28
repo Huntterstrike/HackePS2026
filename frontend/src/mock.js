@@ -244,6 +244,13 @@ function identifyWithAuth0(token, uid) {
 export async function mockRequest(path, { method = 'GET', body, technician: current, token } = {}) {
   await wait(300);
   technician = current;
+  const emailRoute = path.match(/^\/inspections\/([^/]+)\/email$/);
+  if (emailRoute) {
+    const inspection = Object.values(inspections).find((item) => item.id === emailRoute[1] && item.status === 'confirmed');
+    if (!inspection) fail('No se encontró el informe de esta inspección.', 404);
+    if (method === 'POST') inspection.delivery = { status: 'sent', channel: 'email' };
+    return { ...inspection.report, delivery: inspection.delivery };
+  }
   if (path === '/auth/nfc') {
     return token ? identifyWithAuth0(token, body.uid) : identify((item) => item.nfc_uid === body.uid.toLowerCase());
   }

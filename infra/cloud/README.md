@@ -71,3 +71,5 @@ gcloud run services update rodi-api --region=europe-west1 --project=gen-lang-cli
 `SA_DEL_JOB` necesita acceso a los tres secretos. Para comprobarlo: `gcloud run jobs execute rodi-tyre-worker --region=europe-west1 --wait` y en los registros debe salir `eric-tyres-v1 escuchando tyre_jobs…` y `cola vacía · N trabajos procesados · fin`. Sin `TYRE_JOB` en la API no se arranca nada y el worker puede correr en un portátil (`python -m ai.tyres.worker`).
 
 Los buckets, las migraciones SQL de Supabase y el workflow de n8n se gestionan por separado. Antes de automatizar las migraciones, registra el historial de la base compartida para distinguir los cambios ya aplicados de los pendientes.
+
+Para evitar que una copia antigua del worker reclame fotos de producción, la API usa `TYRE_TARGETED_JOBS=1` cuando CI ha actualizado el job. En este modo el job se reserva para Cloud Run y el worker recibe su ID al arrancar. La identidad de la API necesita `roles/run.jobsExecutorWithOverrides` sobre `rodi-tyre-worker` para pasar ese argumento. El modo local sigue usando la cola compartida.
