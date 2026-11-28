@@ -1,27 +1,47 @@
 import { useEffect, useRef, useState } from 'react';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { useT } from '../../i18n';
 
-// Lee el número de serie de la tarjeta NFC del técnico con Web NFC.
-// Solo existe en Chrome para Android, con HTTPS y tras pulsar un botón.
+// En la APK, plugin nativo propio (android/.../NfcReaderPlugin.java); en el navegador, Web NFC
+// (solo Chrome para Android, con HTTPS y tras pulsar un botón).
+const NATIVE = Capacitor.isNativePlatform();
+const NfcReader = registerPlugin('NfcReader');
+
+// Lee el número de serie de la tarjeta NFC del técnico.
 export default function NfcTap({ onUid, busy }) {
   const { t } = useT();
-  const supported = 'NDEFReader' in window;
+  const supported = NATIVE || 'NDEFReader' in window;
   const [state, setState] = useState(supported ? 'idle' : 'unsupported');
   const controller = useRef(null);
 
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => () => {
+    controller.current?.abort();
+    if (NATIVE) NfcReader.stop();
+  }, []);
+
+  function read(serialNumber) {
+    navigator.vibrate?.([30, 60, 30]); // doble vibración: tarjeta leída
+    setState('idle');
+    onUid(serialNumber);
+  }
 
   async function scan() {
+    setState('scanning');
+    if (NATIVE) {
+      try {
+        read((await NfcReader.scan()).serialNumber);
+      } catch {
+        setState('error'); // NFC apagado o sin lector
+      }
+      return;
+    }
     controller.current?.abort();
     controller.current = new AbortController();
-    setState('scanning');
     try {
       const reader = new NDEFReader();
       reader.onreading = ({ serialNumber }) => {
         controller.current.abort();
-        navigator.vibrate?.([30, 60, 30]); // doble vibración: tarjeta leída
-        setState('idle');
-        onUid(serialNumber);
+        read(serialNumber);
       };
       reader.onreadingerror = () => setState('error');
       await reader.scan({ signal: controller.current.signal });

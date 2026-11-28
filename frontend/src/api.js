@@ -1,5 +1,9 @@
 import { mockRequest } from './mock';
 
+// En el navegador la API va por el proxy de Vite (/api); en la APK no hay proxy y hace falta la URL del
+// backend (VITE_API_URL, p. ej. http://10.32.141.94:8000). El HTTP nativo de Capacitor evita CORS.
+const API = (import.meta.env.VITE_API_URL ?? '') + '/api/v1';
+
 // Técnico identificado y, si hay Auth0, la función que da su access token.
 let technician = null;
 let getToken = null;
@@ -18,7 +22,7 @@ export async function request(path, options = {}) {
   if (token) headers.Authorization = 'Bearer ' + token;
   // shortcut: el técnico también viaja en una cabecera sin firmar, porque el backend aún no valida el JWT; quitarla cuando lo haga.
   if (technician) headers['X-Technician-Id'] = technician.id;
-  const response = await fetch('/api/v1' + path, {
+  const response = await fetch(API + path, {
     method,
     headers,
     body: multipart || body === undefined ? body : JSON.stringify(body),

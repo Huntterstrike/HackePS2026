@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Rodi Vision</string>
+    <string name="title_activity_main">Rodi Vision</string>
+    <string name="package_name">es.rodi.vision</string>
+    <string name="custom_url_scheme">es.rodi.vision</string>
+</resources>

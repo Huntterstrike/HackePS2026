@@ -1,0 +1,10 @@
+{
+  "appId": "es.rodi.vision",
+  "appName": "Rodi Vision",
+  "webDir": "dist",
+  "server": { "androidScheme": "https" },
+  "android": { "backgroundColor": "#36373a" },
+  "plugins": {
+    "CapacitorHttp": { "enabled": true }
+  }
+}
