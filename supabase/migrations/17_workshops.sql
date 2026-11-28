@@ -23,7 +23,9 @@ create index inspections_workshop_created_idx on public.inspections (workshop_id
 -- Personal de demo de Tarragona.
 insert into public.technicians (id, name, role, pin, username, employee_id, workshop, workshop_id) values
   ('rec_tgn', 'Laura (recepción)', 'recepcion', '6789', 'laura', 'RV-0200', 'RODI Tarragona', 'tarragona'),
-  ('tec_tgn', 'Jordi', 'tecnico', '4321', 'jordi', 'RV-0201', 'RODI Tarragona', 'tarragona')
+  ('tec_tgn', 'Jordi Vidal', 'tecnico', '4321', 'jordi', 'RV-0201', 'RODI Tarragona', 'tarragona'),
+  ('tec_tgn2', 'Núria Puig', 'tecnico', '4322', 'nuria', 'RV-0202', 'RODI Tarragona', 'tarragona'),
+  ('tec_tgn3', 'Sergi Ferrer', 'tecnico', '4323', 'sergi', 'RV-0203', 'RODI Tarragona', 'tarragona')
 on conflict (id) do nothing;
 
 -- Lista de hoy de un centro (y, si se pide, de un técnico).
