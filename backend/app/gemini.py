@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -8,23 +10,85 @@ from ai.vehicle360.gemini_review import ask_gemini, build_request, settings
 from backend.app.walkaround import bucket
 
 
+log = logging.getLogger(__name__)
+BATCH_SIZE = 4
+
+
+def save_crop(image, bbox, target):
+    x, y, width, height = bbox
+    if width <= 0 or height <= 0:
+        raise ValueError("Candidate has an empty bounding box")
+    margin_x = min(0.12, max(0.045, width * 0.35))
+    margin_y = min(0.12, max(0.045, height * 0.35))
+    left, top = max(0, x - margin_x), max(0, y - margin_y)
+    right, bottom = min(1, x + width + margin_x), min(1, y + height + margin_y)
+    # Keep a local crop even when the detector marks nearly the entire frame.
+    if right - left > 0.9:
+        left = min(0.1, max(0, x + width / 2 - 0.45))
+        right = left + 0.9
+    if bottom - top > 0.9:
+        top = min(0.1, max(0, y + height / 2 - 0.45))
+        bottom = top + 0.9
+    cropped = image.crop((
+        int(left * image.width), int(top * image.height),
+        int(right * image.width), int(bottom * image.height),
+    )).convert("RGB")
+    cropped.thumbnail((960, 960))
+    cropped.save(target, "JPEG")
+
+
 def review_candidate(damage, view):
     key, model = settings()
     if not key:
         raise ValueError("Gemini no está configurado.")
-    with Image.open(BytesIO(bucket().download(view["storage_path"]))) as original:
-        x, y, width, height = view["bbox"]
-        left, top = max(0, x - width * 0.15), max(0, y - height * 0.15)
-        right, bottom = min(1, x + width * 1.15), min(1, y + height * 1.15)
-        cropped = original.crop((
-            int(left * original.width), int(top * original.height),
-            int(right * original.width), int(bottom * original.height),
-        )).convert("RGB")
-    cropped.thumbnail((960, 960))
     with TemporaryDirectory() as temp:
         directory = Path(temp)
-        cropped.save(directory / "view.jpg", "JPEG")
+        with Image.open(BytesIO(bucket().download(view["storage_path"]))) as image:
+            save_crop(image, view["bbox"], directory / "view.jpg")
         case = {"candidates": [{"id": damage["id"], "views": [{"id": "view-1", "file": "view.jpg"}]}]}
         payload, references = build_request(case, directory)
         result = ask_gemini(payload, references, key, model)
     return result["reviews"][0]
+
+
+def review_batch(damages, frames, key, model):
+    with TemporaryDirectory() as temp:
+        directory = Path(temp)
+        candidates = []
+        for index, damage in enumerate(damages):
+            views = []
+            for number, view in enumerate(damage.get("evidence_views", [])[:3], 1):
+                name = f"{index}-{number}.jpg"
+                try:
+                    with Image.open(frames / Path(view["frame_url"]).name) as image:
+                        save_crop(image, view["bbox"], directory / name)
+                except (OSError, ValueError):
+                    log.warning("Skipped an unreadable 360 candidate view.")
+                    continue
+                views.append({"id": f"view-{number}", "file": name})
+            if views:
+                candidates.append({"id": damage["id"], "views": views})
+        if not candidates:
+            return []
+        try:
+            payload, references = build_request({"candidates": candidates}, directory)
+            response = ask_gemini(payload, references, key, model, timeout=18)
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            log.warning("Gemini could not review a batch of %d walkaround candidates.", len(candidates))
+            return []
+        return response["reviews"]
+
+
+def review_walkaround(damages, frames):
+    if not damages:
+        return {}, "not_needed"
+    key, model = settings()
+    if not key:
+        return {}, "unavailable"
+    batches = [damages[i:i + BATCH_SIZE] for i in range(0, len(damages), BATCH_SIZE)]
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        requests = executor.map(lambda batch: review_batch(batch, frames, key, model), batches)
+        reviews = {item["candidate_id"]: {**item, "source": "automatic"} for items in requests for item in items}
+    if len(reviews) == len(damages):
+        return reviews, "complete"
+    return reviews, "partial" if reviews else "unavailable"

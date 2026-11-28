@@ -15,19 +15,21 @@ const parts = {
 };
 
 export default function DamageReview({ damage, busy, save, askGemini }) {
+  const ai = damage.gemini_review;
+  const status = damage.review_status || (damage.confirmed ? 'confirmed' : 'pending');
+  const suggested = ai?.source === 'automatic' && ai.decision === 'visible' && status === 'pending' && !damage.reviewed_by;
+  const initialPart = suggested && parts[ai.part] ? ai.part : damage.part;
   const [index, setIndex] = useState(0);
-  const [part, setPart] = useState(parts[damage.part] ? damage.part : '');
-  const [description, setDescription] = useState(damage.description || '');
+  const [part, setPart] = useState(parts[initialPart] ? initialPart : '');
+  const [description, setDescription] = useState(suggested ? ai.description : damage.description || '');
   const [approved, setApproved] = useState(false);
   const source = (damage.evidence_views || []).filter((view) => view.url);
   const selected = source[index] || source[0];
-  const status = damage.review_status || (damage.confirmed ? 'confirmed' : 'pending');
   const disabled = busy || status !== 'pending';
-  const ai = damage.gemini_review;
   return (
     <article className="damage-review">
       <div className="damage-review-head">
-        <strong>{parts[damage.part] || 'Pieza por determinar'}</strong>
+        <strong>{parts[part] || 'Pieza por determinar'}</strong>
         <span>{status === 'confirmed' ? 'Confirmado' : status === 'discarded' ? 'Descartado' : 'Por revisar'}</span>
       </div>
       {selected && <>
@@ -41,11 +43,11 @@ export default function DamageReview({ damage, busy, save, askGemini }) {
         </div>}
       </>}
       {ai && <p className="hint">Gemini · {ai.description}</p>}
-      {ai?.decision === 'visible' && !disabled && <button type="button" className="secondary"
+      {ai?.decision === 'visible' && ai.source !== 'automatic' && !disabled && <button type="button" className="secondary"
         onClick={() => { if (parts[ai.part]) setPart(ai.part); setDescription(ai.description); }}>
         Copiar en la descripción
       </button>}
-      {selected && askGemini && status === 'pending' && <>
+      {selected && !ai && askGemini && status === 'pending' && <>
         <label className="check"><input type="checkbox" checked={approved}
           onChange={(event) => setApproved(event.target.checked)} />
           Compruebo que este fotograma se puede enviar a Gemini

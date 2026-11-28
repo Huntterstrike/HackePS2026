@@ -80,16 +80,18 @@ def duplicate_score(first, second, features, matcher, review_only):
                 if overlap >= 0.75:
                     best = max(best, overlap)
                 continue
+            minimum = 0.45 if different_type or different_part else 0.20
             if different_part and not review_only:
-                continue
+                minimum = 0.55
             overlap = motion_overlap(prior, current, features, matcher)
+            # A change in viewpoint can leave too few keypoints on one side of a match.
+            if overlap is None:
+                overlap = motion_overlap(current, prior, features, matcher)
             if overlap is None:
                 if different_type or different_part:
                     continue
                 overlap = pixel_box(prior, (1, 1)).iou(pixel_box(current, (1, 1)))
                 minimum = 0.60
-            else:
-                minimum = 0.45 if different_type or different_part else 0.20
             if overlap >= minimum:
                 best = max(best, overlap)
     return best

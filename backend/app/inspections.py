@@ -203,7 +203,7 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
         "customer_threshold_mm": customer_threshold,
         "tyres": tyres,
         "video": {"id": video["id"], "analysis_status": video["analysis_status"],
-                  "gemini_available": config.GEMINI_AVAILABLE} if video else None,
+                  "gemini_available": config.GEMINI_AVAILABLE, "gemini_status": video.get("gemini_status")} if video else None,
         "damages": publish_evidence(row["damages"]) if with_evidence else row["damages"],
         "report": {"public_url": f"/r/{row['report_token']}", "pdf_url": None} if row["report_token"] else None,
         "delivery": row.get("delivery"),
