@@ -577,10 +577,8 @@ button.heat-toggle { display: block; width: 100%; min-height: 0; padding: 0; bor
   text-transform: none; letter-spacing: normal; text-align: left; cursor: pointer; }
 button.heat-toggle:not(:disabled):hover { background: none; color: inherit; }
 .tread-top { display: block; width: 100%; height: auto; filter: drop-shadow(0 3px 4px #0003); }
-.heat-zones { display: flex; justify-content: space-between; margin-top: .45rem; font-size: .88rem; font-weight: 700; }
+.heat-zones { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: .45rem; font-size: .88rem; font-weight: 700; text-align: center; }
 .heat-zones small { display: block; color: var(--muted); font-size: .68rem; font-weight: 600; text-transform: uppercase; }
-.heat-zones span:nth-child(2) { text-align: center; }
-.heat-zones span:last-child { text-align: right; }
 .heat-more { display: block; margin-top: .3rem; color: var(--muted); font-size: .75rem; text-align: center; }
 .heat-pattern { margin: .5rem 0 0; padding: .45rem .6rem; border-radius: var(--radius); background: var(--bg); font-size: .86rem; font-weight: 600; }
 .heat-pattern:not(.uniform) { background: var(--plan-bg); color: var(--plan); }

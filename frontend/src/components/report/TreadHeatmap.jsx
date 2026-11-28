@@ -6,7 +6,9 @@ import { wearMap, wearPattern } from '../../wear';
 const RIGHT = ['dd', 'td'];
 const NEW_MM = 8;
 const LEGAL_MM = 1.6;
-const GROOVES = [0.25, 0.5, 0.75]; // surcos longitudinales: cuatro nervios
+const GROOVES = [1 / 3, 2 / 3]; // dos surcos: tres nervios, uno por zona medida (interior, centro, exterior)
+const ZONES = ['inner_mm', 'center_mm', 'outer_mm'];
+const wearOf = (mm) => (NEW_MM - mm) / (NEW_MM - LEGAL_MM);
 
 // Desgaste 0 (nuevo) → verde, 0,5 → amarillo, 1 (mínimo legal) → rojo.
 function heat(value) {
@@ -20,26 +22,25 @@ const mmAt = (depth, t) => (t <= 0.5
   ? depth.inner_mm + (depth.center_mm - depth.inner_mm) * t * 2
   : depth.center_mm + (depth.outer_mm - depth.center_mm) * (t - 0.5) * 2);
 
-// Banda vista desde arriba: nervios coloreados por el desgaste de cada columna, láminas y testigos.
-function TreadTop({ id, columns }) {
-  const ribs = [0, ...GROOVES, 1].slice(0, -1).map((start, index) => [start, [...GROOVES, 1][index]]);
+// Banda vista desde arriba: un nervio por zona, del color de su desgaste, con láminas y testigos en los surcos.
+function TreadTop({ id, depth }) {
+  const bounds = [0, ...GROOVES, 1];
   return (
     <svg className="tread-top" viewBox="0 0 300 84" aria-hidden="true">
       <defs>
-        <linearGradient id={id} x1="0" x2="300" gradientUnits="userSpaceOnUse">
-          {columns.map((value, index) => <stop key={index} offset={index / (columns.length - 1)} stopColor={heat(value)} />)}
-        </linearGradient>
         <pattern id={id + '-sipes'} width="16" height="84" patternUnits="userSpaceOnUse" patternTransform="skewX(-28)">
           <rect x="0" y="0" width="3" height="84" fill="#0006" />
         </pattern>
       </defs>
       <rect x="0" y="0" width="300" height="84" rx="12" fill="#1b1c1e" />
-      {ribs.map(([from, to]) => {
-        const x = 8 + from * 284 + (from ? 5 : 0);
-        const width = (to - from) * 284 - (from ? 5 : 0) - (to < 1 ? 5 : 0);
+      {ZONES.map((zone, index) => {
+        const from = bounds[index];
+        const to = bounds[index + 1];
+        const x = 8 + from * 284 + (from ? 6 : 0);
+        const width = (to - from) * 284 - (from ? 6 : 0) - (to < 1 ? 6 : 0);
         return (
-          <g key={from}>
-            <rect x={x} y="6" width={width} height="72" rx="6" fill={`url(#${id})`} />
+          <g key={zone}>
+            <rect x={x} y="6" width={width} height="72" rx="6" fill={heat(wearOf(depth[zone]))} />
             <rect x={x} y="6" width={width} height="72" rx="6" fill={`url(#${id}-sipes)`} />
             <rect x={x} y="6" width={width} height="8" rx="4" fill="#ffffff22" />
           </g>
@@ -60,7 +61,7 @@ function TreadSection({ depth, t }) {
   const steps = 48;
   const x = (u) => 14 + u * 272;
   const top = (u) => base - Math.max(mmAt(depth, u), 0) * scale;
-  const ribs = [0, ...GROOVES].map((from, index) => [from + (from ? 0.018 : 0), [...GROOVES, 1][index] - (index < 3 ? 0.018 : 0)]);
+  const ribs = [0, ...GROOVES].map((from, index) => [from + (from ? 0.02 : 0), [...GROOVES, 1][index] - (index < GROOVES.length ? 0.02 : 0)]);
   const legal = base - LEGAL_MM * scale;
   const fresh = base - NEW_MM * scale;
   return (
@@ -72,7 +73,7 @@ function TreadSection({ depth, t }) {
         const outline = points.map((u) => `${x(u)},${top(u)}`).join(' ');
         return (
           <polygon key={from} className="section-rib" points={`${x(from)},${base} ${outline} ${x(to)},${base}`}
-            fill={heat((NEW_MM - mmAt(depth, (from + to) / 2)) / (NEW_MM - LEGAL_MM))} />
+            fill={heat(wearOf(mmAt(depth, (from + to) / 2)))} />
         );
       })}
       <line x1="10" x2="290" y1={fresh} y2={fresh} className="section-new" />
@@ -106,9 +107,9 @@ export default function TreadHeatmap({ code, depth, photoUrl }) {
       </div>
       <button type="button" className="heat-toggle" aria-expanded={open}
         aria-label={t(open ? 'heat_close' : 'heat_open', { wheel: t(code) })} onClick={() => setOpen(!open)}>
-        <TreadTop id={'tread-' + code} columns={columns} />
+        <TreadTop id={'tread-' + code} depth={depth} />
         <span className="heat-zones" aria-label={t('heat_zones')}>
-          {['inner_mm', 'center_mm', 'outer_mm'].map((zone) => (
+          {ZONES.map((zone) => (
             <span key={zone}><small>{t(zone)}</small> {mm.format(depth[zone])} mm</span>
           ))}
         </span>
