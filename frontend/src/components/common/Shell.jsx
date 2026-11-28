@@ -26,7 +26,7 @@ export default function Shell({ children, lang, setLang, theme, setTheme, techni
             )}
           </div>
         </div>
-        <p className="demo-label">{t('demo')}</p>
+        {import.meta.env.MODE === 'mock' && <p className="demo-label">{t('demo')}</p>}
       </header>
       {card && technician && (
         <TechnicianCard technician={technician} onClose={() => setCard(false)} logout={() => { setCard(false); logout(); }} />

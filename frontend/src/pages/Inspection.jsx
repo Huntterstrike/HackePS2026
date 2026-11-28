@@ -81,11 +81,32 @@ export default function Inspection() {
     else remember({ plate: inspection.vehicle.plate, step, briefed });
   }, [inspection?.vehicle.plate, inspection?.status, step, briefed, resuming]);
 
-  // El backend analiza en segundo plano: consultamos hasta que la inspección esté lista para revisar.
+  // El móvil puede pausar los temporizadores en segundo plano.
   useEffect(() => {
-    if (!inspection || step < VIDEO_STEP || inspection.status !== 'draft') return;
-    const timer = setInterval(() => reload().catch(() => {}), 2000);
-    return () => clearInterval(timer);
+    if (!base || step < VIDEO_STEP || inspection.status !== 'draft') return;
+    let stopped = false;
+    let pending = false;
+    const refresh = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const current = await request(base + '/inspection');
+        if (!stopped) setInspection(current);
+      } catch {
+        // La próxima consulta recupera los fallos de conexión puntuales.
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = setInterval(refresh, 2000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+    };
   }, [inspection?.status, step, base]);
 
   async function run(action) {
