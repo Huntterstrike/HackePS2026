@@ -4,8 +4,11 @@ from fastapi import FastAPI, HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 from postgrest.exceptions import APIError
 
+from backend.app import config
+from backend.app.security import require_operator
 from backend.app.auth import router as auth_router
 from backend.app.delivery import router as delivery_router
 from backend.app.inspections import router as inspections_router
@@ -13,7 +16,12 @@ from backend.app.tyres import router as tyres_router
 
 log = logging.getLogger("rodi")
 
-app = FastAPI(title="Rodi Vision · API")
+app = FastAPI(title="Rodi Vision · API", docs_url=None if config.REQUIRE_AUTH0 else "/docs")
+app.middleware("http")(require_operator)
+app.add_middleware(
+    CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Technician-Id"],
+)
 app.include_router(auth_router)
 app.include_router(inspections_router)
 app.include_router(delivery_router)

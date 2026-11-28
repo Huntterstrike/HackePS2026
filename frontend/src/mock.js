@@ -116,9 +116,12 @@ const routes = [
     tyre.depth = tread([depth.inner_mm, depth.center_mm, depth.outer_mm]);
     return tyre;
   }],
-  ['PATCH', /^\/vehicles\/([^/]+)\/damages\/([^/]+)$/, (inspection, { confirmed }, id) => {
+  ['PATCH', /^\/vehicles\/([^/]+)\/damages\/([^/]+)$/, (inspection, { status, confirmed, part, description }, id) => {
     const damage = inspection.damages.find((item) => item.id === id) ?? fail('Daño no encontrado.');
-    damage.confirmed = confirmed;
+    damage.review_status = status ?? (confirmed ? 'confirmed' : 'pending');
+    damage.confirmed = damage.review_status === 'confirmed';
+    if (part !== undefined) damage.part = part;
+    if (description !== undefined) damage.description = description;
     return damage;
   }],
   ['POST', /^\/vehicles\/([^/]+)\/confirm$/, (inspection) => {

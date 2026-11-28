@@ -4,22 +4,30 @@
 - Cada rueda lleva dos fotos (flanco y banda) en `inspection_photos`. Al tener las dos se crea un
   trabajo en `tyre_jobs`. El estado de la rueda se deriva al leer del último trabajo de esa rueda,
   así las subidas en paralelo no se pisan.
-- El vídeo sigue con el mock de `ai/vehicle360` (análisis inmediato, el archivo se descarta).
+- El vídeo se guarda en un bucket privado y se analiza fuera de la petición HTTP.
 """
 
+import json
+from copy import deepcopy
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
 from secrets import token_urlsafe
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, Header, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, Header, Request, UploadFile
 from pydantic import BaseModel, Field
+from storage3.exceptions import StorageApiError
 
-from ai.vehicle360.mock import mock_walkaround_damage
+from ai.vehicle360.gemini_review import PART_TEXT
+from backend.app import config
 from backend.app.auth import technician_by_id
 from backend.app.common import db, fail, first, normalize_plate
 from backend.app.delivery import request_delivery
 from backend.app.rules import report_summary, tread_result
 from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_image
+from backend.app.walkaround import (
+    MAX_VIDEO_BYTES, VIDEO_EXTENSIONS, bucket, job_update, launch_cloud_job, publish_evidence, timestamp,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["inspections"])
 
@@ -44,8 +52,20 @@ class ReviseTyre(BaseModel):
     depth: Measurements
 
 
+class VideoUpload(BaseModel):
+    content_type: str
+    size: int = Field(gt=0, le=MAX_VIDEO_BYTES)
+
+
 class ReviseDamage(BaseModel):
-    confirmed: bool
+    confirmed: bool | None = None
+    status: Literal["pending", "confirmed", "discarded"] | None = None
+    part: str | None = Field(default=None, max_length=80)
+    description: str | None = Field(default=None, max_length=300)
+
+
+class ReviewWithGemini(BaseModel):
+    view_id: str = Field(min_length=1, max_length=96)
 
 
 class ConfirmInspection(BaseModel):
@@ -103,10 +123,12 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
                 tyre["depth"] = None
     if manual:
         tyre["depth"] = tread_result(manual, "manual")
+        if all((photos or {}).get(view) for view in VIEWS):
+            tyre["analysis_status"] = "done"
     return tyre
 
 
-def inspection_view(row: dict) -> dict:
+def inspection_view(row: dict, *, with_evidence=False) -> dict:
     jobs = (
         db().table("tyre_jobs").select(JOB_FIELDS).eq("inspection_id", row["id"])
         .order("created_at", desc=True).execute().data
@@ -133,7 +155,7 @@ def inspection_view(row: dict) -> dict:
     video = row["video"]
     status = row["status"]
     if status == "draft" and all(t["analysis_status"] == "done" for t in tyres) \
-            and video and video["analysis_status"] == "done":
+            and video and video["analysis_status"] in {"done", "failed"}:
         status = "ready_for_review"
 
     return {
@@ -148,8 +170,9 @@ def inspection_view(row: dict) -> dict:
         "history": history,
         "technician": row["technician"],
         "tyres": tyres,
-        "video": video,
-        "damages": row["damages"],
+        "video": {"id": video["id"], "analysis_status": video["analysis_status"],
+                  "gemini_available": config.GEMINI_AVAILABLE} if video else None,
+        "damages": publish_evidence(row["damages"]) if with_evidence else row["damages"],
         "report": {"public_url": f"/r/{row['report_token']}", "pdf_url": None} if row["report_token"] else None,
         "delivery": row.get("delivery"),
     }
@@ -162,24 +185,27 @@ def save(row: dict, **changes) -> dict:
 # --- Endpoints ---------------------------------------------------------------------------
 
 @router.post("/inspections", status_code=201)
-def create_inspection(payload: CreateInspection, x_technician_id: str | None = Header(default=None)):
+def create_inspection(payload: CreateInspection, request: Request, x_technician_id: str | None = Header(default=None)):
     plate = normalize_plate(payload.plate)
     if not plate:
         fail(422, "invalid_plate", "Matrícula no válida.")
     vehicle = find_vehicle(plate)
     # Empezar de nuevo descarta la inspección abierta anterior de esa matrícula.
     db().table("inspections").update({"status": "abandoned"}).eq("plate", plate).eq("status", "draft").execute()
+    technician = technician_by_id(x_technician_id)
+    if config.REQUIRE_AUTH0:
+        technician = {**(technician or {"name": "Taller"}), "auth_subject": request.state.auth_subject}
     row = db().table("inspections").insert({
         "plate": plate,
         "vehicle_id": vehicle["id"] if vehicle else None,
-        "technician": technician_by_id(x_technician_id),
+        "technician": technician,
     }).execute().data[0]
     return inspection_view(row)
 
 
 @router.get("/vehicles/{plate}/inspection")
 def read_inspection(plate: str):
-    return inspection_view(current_inspection(plate))
+    return inspection_view(current_inspection(plate), with_evidence=True)
 
 
 @router.get("/inspections")
@@ -229,16 +255,56 @@ def upload_tyre_photo(plate: str, code: TyreCode, file: UploadFile = File(), vie
     return {"photo_id": photo["id"]}
 
 
-@router.post("/vehicles/{plate}/video", status_code=202)
-def upload_video(plate: str, file: UploadFile = File()):
+@router.post("/vehicles/{plate}/video/upload", status_code=201)
+def prepare_video_upload(plate: str, payload: VideoUpload):
     row = editable_inspection(plate)
-    if not (file.content_type or "").startswith("video/"):
-        fail(415, "invalid_media_type", "Selecciona un vídeo.")
-    if not file.file.read(1):
-        fail(422, "empty_upload", "El archivo está vacío.")
-    video = {"id": token_urlsafe(8), "analysis_status": "done"}
-    save(row, video=video, damages=[mock_walkaround_damage()])
-    return {"video_id": video["id"]}
+    if not config.WALKAROUND_JOB and not config.WALKAROUND_LOCAL:
+        fail(503, "video_worker_unavailable", "El análisis de vídeo no está configurado.")
+    if payload.content_type not in VIDEO_EXTENSIONS:
+        fail(415, "invalid_media_type", "Selecciona un vídeo MP4, MOV o WebM.")
+    previous = row.get("video") or {}
+    if previous.get("analysis_status") in {"queued", "analysing"}:
+        fail(409, "video_analysis_running", "Ya se está analizando un vídeo.")
+    video_id = token_urlsafe(12)
+    path = f"{row['id']}/{video_id}/source.{VIDEO_EXTENSIONS[payload.content_type]}"
+    upload = bucket().create_signed_upload_url(path)
+    video = {"id": video_id, "analysis_status": "uploading", "storage_path": path,
+             "size": payload.size, "updated_at": timestamp()}
+    changed = db().table("inspections").update({"video": video, "damages": []}).eq("id", row["id"]).eq("status", "draft")
+    changed = changed.eq("video->>id", previous["id"]) if previous else changed.is_("video", "null")
+    if not changed.execute().data:
+        fail(409, "video_changed", "La inspección ha cambiado. Vuelve a intentarlo.")
+    return {"video_id": video_id, "upload_url": upload["signed_url"]}
+
+
+@router.post("/vehicles/{plate}/video/{video_id}/complete", status_code=202)
+def complete_video_upload(plate: str, video_id: str, background_tasks: BackgroundTasks):
+    row = editable_inspection(plate)
+    video = row.get("video") or {}
+    if video.get("id") != video_id:
+        fail(404, "video_not_found", "No se ha encontrado esa subida.")
+    if video["analysis_status"] != "uploading":
+        return {"video_id": video_id, "analysis_status": video["analysis_status"]}
+    try:
+        info = bucket().info(video["storage_path"])
+    except StorageApiError:
+        fail(409, "video_upload_incomplete", "La subida del vídeo no ha terminado.", retryable=True)
+    metadata = info.get("metadata") or {}
+    if info.get("size", metadata.get("size")) != video["size"]:
+        fail(422, "video_incomplete", "El archivo guardado no coincide con el vídeo seleccionado.")
+    queued = {**video, "analysis_status": "queued", "updated_at": timestamp()}
+    if job_update(row["id"], queued, "uploading"):
+        try:
+            if config.WALKAROUND_JOB:
+                launch_cloud_job(row["id"], video_id)
+            else:
+                from backend.tools.walkaround_worker import run
+
+                background_tasks.add_task(run, row["id"], video_id)
+        except Exception:
+            job_update(row["id"], {**queued, "analysis_status": "failed"}, "queued")
+            fail(503, "video_worker_unavailable", "No se pudo iniciar el análisis.", retryable=True)
+    return {"video_id": video_id, "analysis_status": "queued"}
 
 
 @router.patch("/vehicles/{plate}/tyres/{code}")
@@ -249,15 +315,60 @@ def revise_tyre(plate: str, code: TyreCode, payload: ReviseTyre):
 
 
 @router.patch("/vehicles/{plate}/damages/{damage_id}")
-def revise_damage(plate: str, damage_id: str, payload: ReviseDamage):
+def revise_damage(plate: str, damage_id: str, payload: ReviseDamage, request: Request):
     row = editable_inspection(plate)
-    damages = row["damages"]
+    damages = deepcopy(row["damages"])
     damage = next((item for item in damages if item["id"] == damage_id), None)
     if not damage:
         fail(404, "damage_not_found", "Daño no encontrado.")
-    damage["confirmed"] = payload.confirmed
-    save(row, damages=damages)
+    if payload.status is not None or payload.confirmed is not None:
+        status = payload.status or ("confirmed" if payload.confirmed else "pending")
+        damage["review_status"] = status
+        damage["confirmed"] = status == "confirmed"
+        damage["reviewed_by"] = getattr(request.state, "auth_subject", None)
+    if "part" in payload.model_fields_set:
+        if payload.part is not None and payload.part not in PART_TEXT:
+            fail(422, "invalid_part", "Selecciona una pieza reconocida.")
+        damage["part"] = payload.part
+    if payload.description is not None:
+        damage["description"] = payload.description.strip()
+    if damage.get("confirmed") and not damage.get("description"):
+        fail(422, "missing_description", "Escribe una descripción antes de confirmar.")
+    save_damages(row, damages)
     return damage
+
+
+def save_damages(row, damages):
+    changed = (
+        db().table("inspections").update({"damages": damages})
+        .eq("id", row["id"]).eq("status", "draft")
+        .eq("damages", json.dumps(row["damages"], separators=(",", ":"), ensure_ascii=False))
+        .execute().data
+    )
+    if not changed:
+        fail(409, "damages_changed", "La revisión ha cambiado. Recarga y vuelve a intentarlo.", retryable=True)
+
+
+@router.post("/vehicles/{plate}/damages/{damage_id}/gemini")
+def review_damage_with_gemini(plate: str, damage_id: str, payload: ReviewWithGemini):
+    from backend.app.gemini import review_candidate
+
+    row = editable_inspection(plate)
+    damages = deepcopy(row["damages"])
+    damage = next((item for item in damages if item["id"] == damage_id), None)
+    if not damage or damage.get("review_status") != "pending":
+        fail(409, "damage_not_pending", "El candidato ya no está pendiente de revisión.")
+    view = next((view for view in damage.get("evidence_views", [])
+                 if PurePosixPath(view["storage_path"]).stem == payload.view_id), None)
+    if not view:
+        fail(404, "view_not_found", "No se ha encontrado el fotograma seleccionado.")
+    try:
+        proposal = review_candidate(damage, view)
+    except (ValueError, RuntimeError, OSError):
+        fail(502, "gemini_unavailable", "Gemini no ha podido revisar este fotograma.", retryable=True)
+    damage["gemini_review"] = proposal
+    save_damages(row, damages)
+    return proposal
 
 
 def confirm_response(row: dict) -> dict:
@@ -282,6 +393,7 @@ def confirm(plate: str, payload: ConfirmInspection, background_tasks: Background
             "summary": report_summary(tyres, damages),
             "tyres": tyres,
             "damages": damages,
+            "video_analysis_status": view["video"]["analysis_status"],
             "technician": {"name": view["technician"]["name"]} if view["technician"] else None,
         }
         row = save(row, status="confirmed", report_token=token_urlsafe(24), report=report,

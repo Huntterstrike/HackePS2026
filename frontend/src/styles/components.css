@@ -372,3 +372,13 @@ a.inspection-row:hover .row-main strong { text-decoration: underline; }
 .camera video.hidden { visibility: hidden; }
 .camera-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; }
 .camera-loading .tyre-rubber { fill: #3a3b3e; }
+
+.damage-review { display: grid; gap: .65rem; border: 1px solid var(--line); padding: .75rem; margin: .65rem 0; border-radius: var(--radius); }
+.damage-review-head { display: flex; justify-content: space-between; gap: .5rem; }
+.damage-review-head span { color: var(--muted); }
+.damage-review figure { margin: 0; background: var(--bar); color: white; padding: .35rem; }
+.damage-review img { display: block; width: 100%; height: min(17rem, 60vw); object-fit: contain; }
+.damage-review figcaption { padding: .15rem .3rem; }
+.damage-review select, .damage-review textarea { width: 100%; padding: .5rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); font: inherit; }
+.damage-views { display: flex; flex-wrap: wrap; gap: .4rem; }
+.damage-views [aria-pressed="true"] { border-color: var(--ink); }

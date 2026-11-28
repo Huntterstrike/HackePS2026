@@ -207,7 +207,7 @@ Si `depth` viene con las zonas a `null` (como hoy `measure_tread`), la rueda que
 
 ### Josep · inspección 360°
 
-El backend llama a `mock_walkaround_damage()` de `ai/vehicle360/mock.py` al subir el vídeo y guarda el daño tal cual (`id`, `part`, `type`, `severity`, `description`, `confidence`, `confirmed`...). Si cambias el nombre o la forma, avísame en la PR. Para el modelo real hay una propuesta en [`docs/CONTRATO.md`](../docs/CONTRATO.md#propuesta-vídeo-360-pendiente-de-acordar-con-josep): vídeo en Storage y una cola `video_jobs` como la de neumáticos.
+La app sube el vídeo por URL firmada al bucket privado y avisa a la API para ejecutar el análisis. Para configurarlo en local o en el proyecto compartido, consulta [el despliegue del 360°](../infra/cloud/README.md).
 
 ## Pendiente
 

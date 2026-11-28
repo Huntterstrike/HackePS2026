@@ -1,0 +1,37 @@
+# Despliegue del 360°
+
+Firebase Hosting sirve React y reenvía `/api/**` al servicio `rodi-api` de Cloud Run en `europe-west1`. El servicio inicia el job `rodi-360-worker` cuando el cliente termina de subir el vídeo a Supabase. El vídeo y sus fotogramas quedan en el bucket privado `walkaround-media`. La API firma las URLs de carga y de visualización. Gemini recibe el recorte seleccionado por el operador y guarda una propuesta. El informe incluye los daños que el operador confirma.
+
+## Preparación
+
+- Copia `.env.example` a `.env` en la raíz. Configura los tres valores públicos `VITE_AUTH0_*` para compilar el frontend.
+- En Supabase crea el bucket privado `walkaround-media` con límite de 50 MiB y MIME `video/mp4`, `video/webm`, `video/quicktime` e `image/jpeg`. Esta integración usa los campos JSON existentes de `inspections`.
+- En Secret Manager configura `rodi-supabase-url`, `rodi-supabase-service-key` y, para Gemini, `rodi-gemini-api-key`. Monta sus versiones como `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` y `GEMINI_API_KEY`. El worker necesita solo los dos primeros. Concede acceso a cada identidad en los secretos correspondientes.
+- Configura el servicio con `REQUIRE_AUTH0=1`, `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, `AUTH0_OPERATOR_SUBJECTS`, `PUBLIC_BASE_URL` y la ruta completa del job en `WALKAROUND_JOB`. Los sujetos se separan por comas. Concede al servicio `roles/run.jobsExecutorWithOverrides` sobre el job. Firebase necesita que Cloud Run acepte peticiones HTTP y la API aplica el control de acceso del taller.
+- Añade la URL HTTPS de Hosting a Allowed Callback URLs, Allowed Logout URLs y Allowed Web Origins en Auth0. Conserva también el callback de Android `es.rodi.vision://<dominio-auth0>/capacitor/es.rodi.vision/callback` y el origen `https://localhost` de Capacitor para Android.
+
+## Publicación
+
+Con Artifact Registry y los servicios habilitados, ejecuta desde la raíz:
+
+```powershell
+gcloud builds submit --config infra/cloud/cloudbuild.yaml --substitutions '_REGISTRY=europe-west1-docker.pkg.dev/PROJECT/rodi-vision,_TAG=VERSION' --project=PROJECT .
+gcloud run jobs update rodi-360-worker --image=europe-west1-docker.pkg.dev/PROJECT/rodi-vision/worker:VERSION --region=europe-west1 --project=PROJECT
+gcloud run services update rodi-api --image=europe-west1-docker.pkg.dev/PROJECT/rodi-vision/api:VERSION --region=europe-west1 --project=PROJECT
+npm --prefix frontend run build
+firebase deploy --only hosting --project PROJECT
+```
+
+Para la web, deja `VITE_API_URL` vacía. Para Android, compila con `VITE_API_URL` apuntando a Firebase Hosting y ejecuta en `frontend`:
+
+```powershell
+$env:VITE_API_URL = 'https://PROJECT.web.app'
+npm run build
+npx cap sync android
+Set-Location android
+.\gradlew.bat assembleDebug
+```
+
+## Prueba local
+
+Instala las dependencias de `backend/requirements.txt` y `ai/vehicle360/requirements.txt`. Descarga los modelos como indica [el detector](../../ai/vehicle360/README.md) y arranca FastAPI con `WALKAROUND_LOCAL=1`. Para desarrollo sin Supabase usa `npm --prefix frontend run dev:mock`. El análisis de neumáticos tiene su propia cola. Si su worker aún está procesando, el operador puede introducir las profundidades de las ruedas en la revisión.

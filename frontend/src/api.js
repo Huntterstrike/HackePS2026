@@ -20,7 +20,7 @@ export async function request(path, options = {}) {
   const headers = {};
   if (!multipart && body !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = 'Bearer ' + token;
-  // shortcut: el técnico también viaja en una cabecera sin firmar, porque el backend aún no valida el JWT; quitarla cuando lo haga.
+  // El identificador del técnico conserva la selección por NFC o PIN dentro de la sesión.
   if (technician) headers['X-Technician-Id'] = technician.id;
   const response = await fetch(API + path, {
     method,
@@ -34,4 +34,20 @@ export async function request(path, options = {}) {
     throw error;
   }
   return result;
+}
+export async function uploadWalkaround(base, file) {
+  const contentType = file.type.split(';')[0] || 'video/mp4';
+  const { video_id: videoId, upload_url: uploadUrl } = await request(base + '/video/upload', {
+    method: 'POST', body: { content_type: contentType, size: file.size },
+  });
+  const uploadBody = new FormData();
+  uploadBody.set('file', file);
+  // Supabase permite CORS también desde el WebView de Android. La subida directa
+  // evita serializar el vídeo a Base64 a través del puente de Capacitor.
+  const options = { method: 'PUT', body: uploadBody };
+  const response = window.CapacitorWebFetch
+    ? await window.CapacitorWebFetch(uploadUrl, options)
+    : await fetch(uploadUrl, options);
+  if (!response.ok) throw new Error('No se pudo guardar el vídeo. Inténtalo otra vez.');
+  return request(base + '/video/' + encodeURIComponent(videoId) + '/complete', { method: 'POST' });
 }

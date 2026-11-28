@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!.dockerignore
+!backend/
+!backend/**
+!ai/
+!ai/vehicle360/
+!ai/vehicle360/**
+**/.env*
+**/__pycache__
+**/*.pyc
+**/*.onnx

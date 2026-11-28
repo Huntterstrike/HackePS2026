@@ -15,3 +15,5 @@ __pycache__/
 *.ckpt
 data/raw/
 .DS_Store
+.firebase/
+firebase-debug.log*

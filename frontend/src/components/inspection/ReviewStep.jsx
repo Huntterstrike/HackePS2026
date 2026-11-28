@@ -3,11 +3,13 @@ import { useT } from '../../i18n';
 import BottomBar from '../common/BottomBar';
 import TyreLoader from '../common/TyreLoader';
 import TyreReview from './TyreReview';
+import DamageReview from './DamageReview';
 
 // Revisión final: corregir profundidades, elegir daños y confirmar.
 export default function ReviewStep({ inspection, busy, update, back }) {
   const { t } = useT();
   const [confirming, setConfirming] = useState(false);
+  const ready = inspection.status === 'ready_for_review';
   return (
     <>
     {/* Fuera del panel para que no le afecte la animación de entrada del paso */}
@@ -15,6 +17,7 @@ export default function ReviewStep({ inspection, busy, update, back }) {
     <section className="panel">
       <h2>{t('review')}</h2>
       <p className="hint">{t('review_hint')}</p>
+      {!ready && <p className="hint">{t('review_manual_tyres')}</p>}
       <div className="wheel-grid">
         {inspection.tyres.map((tyre) => (
           <TyreReview key={tyre.code} tyre={tyre} busy={busy}
@@ -22,17 +25,19 @@ export default function ReviewStep({ inspection, busy, update, back }) {
         ))}
       </div>
       <h3>{t('damages')}</h3>
-      {inspection.damages.length === 0 && <p className="hint">{t('no_damages')}</p>}
+      {inspection.damages.length === 0 && <p className="hint">
+        {t(inspection.video?.analysis_status === 'failed' ? 'video_failed_review' : 'no_damages')}
+      </p>}
       {inspection.damages.map((damage) => (
-        <label key={damage.id} className="check">
-          <input type="checkbox" checked={damage.confirmed} disabled={busy}
-            onChange={(event) => update('/damages/' + damage.id, 'PATCH', { confirmed: event.target.checked })} />
-          <span>{damage.description}<small className="hint"> · {t('include')}</small></span>
-        </label>
+        <DamageReview key={damage.id} damage={damage} busy={busy}
+          save={(body) => update('/damages/' + damage.id, 'PATCH', body)}
+          askGemini={inspection.video?.gemini_available
+            ? (viewId) => update('/damages/' + damage.id + '/gemini', 'POST', { view_id: viewId })
+            : undefined} />
       ))}
       <BottomBar>
         <button type="button" className="secondary" onClick={back}>{t('back')}</button>
-        <button disabled={busy} onClick={() => { navigator.vibrate?.(80); setConfirming(true); update('/confirm', 'POST', { send: false }); }}>{t('confirm')}</button>
+        <button disabled={busy || !ready} onClick={() => { navigator.vibrate?.(80); setConfirming(true); update('/confirm', 'POST', { send: false }); }}>{t('confirm')}</button>
       </BottomBar>
     </section>
     </>

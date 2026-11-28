@@ -15,3 +15,16 @@ N8N_WEBHOOK_URL = os.getenv("N8N_WEBHOOK_URL", "")   # p. ej. https://<n8n>/webh
 N8N_SECRET = os.getenv("N8N_SECRET", "")             # valor de la cabecera X-Rodi-Secret en los dos sentidos
 # URL pública del front (sirve /r/{token} y hace de proxy de /api). n8n la usa para el enlace y el callback.
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:5173").rstrip("/")
+
+# Desplegament del 360 i autenticació.
+WALKAROUND_BUCKET = os.getenv("WALKAROUND_BUCKET", "walkaround-media")
+WALKAROUND_JOB = os.getenv("WALKAROUND_JOB", "")
+WALKAROUND_MODELS = os.getenv("WALKAROUND_MODELS", "data/raw/vehicle360/models")
+WALKAROUND_LOCAL = os.getenv("WALKAROUND_LOCAL", "") == "1"
+REQUIRE_AUTH0 = os.getenv("REQUIRE_AUTH0", "") == "1"
+AUTH0_DOMAIN = os.getenv("AUTH0_DOMAIN") or os.getenv("VITE_AUTH0_DOMAIN", "")
+AUTH0_AUDIENCE = os.getenv("AUTH0_AUDIENCE") or os.getenv("VITE_AUTH0_AUDIENCE", "")
+AUTH0_OPERATOR_SUBJECTS = {item.strip() for item in os.getenv("AUTH0_OPERATOR_SUBJECTS", "").split(",") if item.strip()}
+CORS_ORIGINS = [item.strip() for item in os.getenv("CORS_ORIGINS", "").split(",") if item.strip()]
+
+GEMINI_AVAILABLE = bool(os.getenv("GEMINI_API_KEY"))

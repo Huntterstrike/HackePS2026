@@ -3,8 +3,7 @@ import BottomBar from '../common/BottomBar';
 import TyreLoader from '../common/TyreLoader';
 import Capture from './Capture';
 
-// Paso del vídeo 360°. Solo deja avanzar cuando el backend marca la inspección como lista.
-export default function VideoStep({ slot, ready, upload, back, next }) {
+export default function VideoStep({ slot, failed, canReview, ready, upload, back, next }) {
   const { t } = useT();
   return (
     <section className="panel">
@@ -13,11 +12,12 @@ export default function VideoStep({ slot, ready, upload, back, next }) {
       <div className="captures">
         <Capture label={t('video')} type="video" slot={slot} onFile={(file) => upload('video', '/video', file)} />
       </div>
-      {slot && !ready && slot.state !== 'error' && <TyreLoader label={t('analysing_video')} />}
-      {ready && <p className="ready-note" role="status">✓ {t('all_ready')}</p>}
+      {failed && <p role="alert" className="feedback error">{t('video_failed')}</p>}
+      {slot && !canReview && slot.state !== 'error' && <TyreLoader label={t('analysing_video')} />}
+      {ready && !failed && <p className="ready-note" role="status">✓ {t('all_ready')}</p>}
       <BottomBar>
         <button type="button" className="secondary" onClick={back}>{t('back')}</button>
-        <button disabled={!ready} onClick={next}>{t('review_cta')}</button>
+        <button disabled={!canReview} onClick={next}>{t('review_cta')}</button>
       </BottomBar>
     </section>
   );

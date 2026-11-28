@@ -29,7 +29,9 @@ export default function Report({ token }) {
         !report ? <p role="status">{t('loading')}</p> : (
           <section className="panel">
             <TyreList tyres={report.tyres} />
-            <DamageList damages={report.damages} />
+            {report.video_analysis_status === 'failed'
+              ? <p className="hint">{t('video_failed_review')}</p>
+              : <DamageList damages={report.damages} />}
           </section>
         )}
     </>
