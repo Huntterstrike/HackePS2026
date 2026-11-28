@@ -212,6 +212,8 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
     if not plate:
         fail(422, "invalid_plate", "Matrícula no válida.")
     vehicle = find_vehicle(plate)
+    if not vehicle:  # matrícula nueva: se da de alta (sin marca ni modelo) para guardar su histórico desde esta visita
+        vehicle = db().table("vehicles").upsert({"plate": plate}, on_conflict="plate").execute().data[0]
     # Empezar de nuevo descarta la inspección abierta anterior de esa matrícula.
     db().table("inspections").update({"status": "abandoned"}).eq("plate", plate).eq("status", "draft").execute()
     technician = technician_by_id(x_technician_id)
