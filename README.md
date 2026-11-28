@@ -38,6 +38,12 @@ npm --prefix frontend run dev:mock
 
 Abre [localhost:5173](http://localhost:5173). Desde un móvil en la misma red, usa la dirección **Network** que muestra Vite. Entra con el PIN `1234` y usa la matrícula `1234ABC` (coche conocido con histórico) o una inventada. Las inspecciones, las fotos y los resultados se guardan en Supabase. El backend local analiza el vídeo con los modelos reales si se activa `WALKAROUND_LOCAL=1` y se preparan los modelos. El modo `dev:mock` simula la inspección. El informe es web. El envío del informe por correo con n8n está listo en el backend ([`infra/n8n/`](infra/n8n/README.md)) a falta de probarlo en n8n Cloud. El despliegue del 360° y la compilación para Android se documentan en [infra/cloud](infra/cloud/README.md). El visor 3D y el PDF están pendientes.
 
+**App de iPhone (sin probar).** El proyecto está en `frontend/ios/` con el mismo lector de la tarjeta NFC que la APK (`ios/App/App/NfcReaderPlugin.swift`, CoreNFC). Para compilarlo hace falta un Mac con Xcode 16 o posterior y una cuenta de Apple Developer de pago, porque Apple no deja leer NFC sin ella:
+
+1. En el Mac: `VITE_API_URL=http://<IP-del-PC>:8000 npm --prefix frontend run ios` (compila la web, la copia al proyecto y abre Xcode).
+2. En Xcode, target **App** → *Signing & Capabilities*: elige tu equipo y añade la capacidad **Near Field Communication Tag Reading** (ya está en `App.entitlements`).
+3. Conecta un iPhone 7 o posterior y pulsa ▶. En Auth0, añade `capacitor://localhost` a *Allowed Web Origins* y *Allowed Origins (CORS)*.
+
 ## Ramas de trabajo
 
 Ejecuta `git fetch origin` y abre tu rama con `git switch --track origin/<rama>`. Si ya la tienes en local, usa `git switch <rama>`.

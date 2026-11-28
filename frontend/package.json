@@ -8,7 +8,8 @@
     "dev:mock": "vite --mode mock",
     "build": "vite build",
     "apk": "vite build && cap sync android && cd android && ./gradlew assembleDebug",
-    "apk:mock": "vite build --mode mock && cap sync android && cd android && ./gradlew assembleDebug"
+    "apk:mock": "vite build --mode mock && cap sync android && cd android && ./gradlew assembleDebug",
+    "ios": "vite build && cap sync ios && cap open ios"
   },
   "engines": {
     "node": ">=22.12.0"
@@ -20,6 +21,7 @@
     "@capacitor/browser": "8.0.5",
     "@capacitor/camera": "8.2.6",
     "@capacitor/core": "8.6.2",
+    "@capacitor/ios": "8.6.2",
     "qrcode": "1.5.4",
     "react": "19.3.1",
     "react-dom": "19.3.1"

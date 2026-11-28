@@ -15,3 +15,5 @@
 | `backend/app/delivery.py` | El webhook a n8n va en un BackgroundTask del proceso de la API, sin reintentos | Cola de salida (outbox) con reintentos |
 | `vehicles.owner_*` | El cliente es una columna del vehículo | Tabla `customers` (un cliente puede tener varios coches) |
 | Migraciones | Aplicadas en HackEPS26 por MCP: el historial de Supabase no coincide con los nombres `01_`…`07_` del repo | Supabase CLI (`supabase migration new` + `db push`) desde el principio |
+| `frontend/ios/` | App de iPhone con NFC (CoreNFC) escrita sin compilar ni probar: en el equipo no hay Mac ni cuenta de Apple Developer de pago | Compilarla en un Mac con Xcode, firmar con la cuenta de pago (capacidad NFC Tag Reading) y probar con la tarjeta en un iPhone 7+ |
+| `ios/App/App/Info.plist` | `NSAllowsArbitraryLoads` para hablar con el backend por http (IP del PC) | Backend en HTTPS y quitar la excepción |
