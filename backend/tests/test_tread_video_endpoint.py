@@ -1,15 +1,15 @@
-"""Revisión automática: modo de revisión, vídeo de la banda → mm y profundidad `video_auto`. Sin Supabase
-ni Gemini (todo simulado); el vídeo es la banda sintética de ai/tyres/tests/test_tread_video.py."""
+"""Revisión automática: modo de revisión, vídeo de la banda → profundidad por paralaje y `video_auto`. Sin
+Supabase (todo simulado); el vídeo es la banda 3D sintética de ai/tyres/tests/tread_synthetic.py."""
 
 from copy import deepcopy
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 
 pytest.importorskip("cv2")
 
-from ai.tyres import tread_video  # noqa: E402
-from ai.tyres.tests.test_tread_video import gemini_reply, write_video  # noqa: E402
+from ai.tyres.tests.tread_synthetic import TYRE_WIDTH_MM, write_video  # noqa: E402
 from backend import main  # noqa: E402
 from backend.app import config, inspections  # noqa: E402
 
@@ -25,13 +25,27 @@ def test_modo_de_revision_va_en_conditions_sin_migracion():
 
 def test_profundidad_del_video_lleva_su_estimacion_y_mapa():
     manual = {"inner_mm": 2.4, "center_mm": 4.1, "outer_mm": 4.3, "source": "video_auto",
-              "estimate": {"method": "gemini+flash_profile", "confidence": 0.62, "confidence_label": "medium"}}
+              "estimate": {"method": "parallax", "confidence": 0.62, "confidence_label": "medium"}}
     depth = inspections.tyre_view("di", None, manual, PHOTOS)["depth"]
     assert depth["source"] == "video_auto" and depth["status"] == "replace"
     assert depth["estimate"]["confidence_label"] == "medium"
     assert depth["wear_map"]["values"] and depth["wear_pattern"] == "inner_edge"
     public = inspections.report_tyre({"code": "di", "depth": depth})["depth"]["estimate"]
-    assert public == {"method": "gemini+flash_profile", "confidence_label": "medium"}
+    assert public == {"method": "parallax", "confidence_label": "medium"}
+
+
+def test_medida_del_neumatico_para_la_escala():
+    row = {"id": "insp", "vehicle_id": "veh"}
+    with patch.object(inspections, "db") as database, patch.object(inspections, "last_code") as last:
+        query = database.return_value.table.return_value.select.return_value.eq.return_value.eq.return_value
+        jobs = query.order.return_value.limit.return_value.execute.return_value
+        jobs.data = [{"status": "done", "new_code": None, "result": {"spec": {"width_mm": 225}}}]
+        assert inspections.tyre_width(row, "di") == (225.0, "sidewall")
+        jobs.data = [{"status": "processing", "new_code": None, "result": None}]  # el flanco aún no está
+        last.return_value = "195/65 R15 91H"
+        assert inspections.tyre_width(row, "di") == (195.0, "previous_visit")
+        last.return_value = None
+        assert inspections.tyre_width(row, "di") == (None, None)
 
 
 @pytest.fixture
@@ -49,6 +63,7 @@ def api(monkeypatch):
     monkeypatch.setattr(config, "REQUIRE_AUTH0", False)
     monkeypatch.setattr(inspections, "editable_inspection", lambda plate: state["row"])
     monkeypatch.setattr(inspections, "save", save)
+    monkeypatch.setattr(inspections, "tyre_width", lambda row, code: (TYRE_WIDTH_MM, "sidewall"))
     monkeypatch.setattr(inspections, "upload_bytes", lambda folder, name, content, kind: f"{folder}/{name}.jpg")
     monkeypatch.setattr(inspections, "store_photo",
                         lambda row, code, view, path: state["photos"].append((code, view, path)) or "photo-1")
@@ -57,30 +72,38 @@ def api(monkeypatch):
     return TestClient(main.app), state
 
 
-def upload(client, path, mime="video/x-msvideo"):
+def upload(client, path, mime):
     with open(path, "rb") as handle:
-        return client.post("/api/v1/vehicles/1234ABC/tyres/di/tread-video", files={"file": ("banda.avi", handle, mime)})
+        return client.post("/api/v1/vehicles/1234ABC/tyres/di/tread-video", files={"file": ("banda", handle, mime)})
 
 
-def test_video_de_la_banda_devuelve_y_guarda_los_mm(api, tmp_path, monkeypatch):
+def test_video_de_la_banda_devuelve_y_guarda_la_profundidad(api, tmp_path):
     client, state = api
-    monkeypatch.setattr(tread_video, "ask_gemini", gemini_reply(left=0.0, center=5.8, right=7.0))  # interior ≈ 1,4 mm
     # MediaRecorder sube WebM o MP4; el sintético es AVI y se envía como mp4 (OpenCV lo lee por el contenido).
-    response = upload(client, write_video(tmp_path / "banda.avi"), "video/mp4")
+    response = upload(client, write_video(tmp_path / "banda.avi", depths=(1.2, 2.0, 2.5)), "video/mp4")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["inner_mm"] < body["center_mm"] < body["outer_mm"] and body["photo_id"] == "photo-1"
-    assert body["method"] == "gemini+flash_profile" and body["confidence_label"] in ("low", "medium", "high")
+    assert body["method"] == "parallax" and body["photo_id"] == "photo-1"
+    assert body["inner_mm"] < body["center_mm"] <= body["outer_mm"] and body["status"] == "illegal"
     saved = state["row"]["depth_manual"]["di"]
-    assert saved["source"] == "video_auto" and saved["estimate"]["photo_id"] == "photo-1"
+    assert saved["source"] == "video_auto" and saved["estimate"]["scale"]["tyre_width_source"] == "sidewall"
     assert state["photos"][0][:2] == ("di", "tread")  # el mejor fotograma hace de foto de banda
     # Interior por debajo de 1,6 mm (umbral legal sin ficha): el fotograma queda como evidencia.
     assert [item["zone"] for item in state["row"]["tyre_evidence"]["di"]] == ["inner"]
 
     # «Siguiente» sin tocar los mm: el PATCH conserva la estimación.
-    response = client.patch("/api/v1/vehicles/1234ABC/tyres/di", json={
+    client.patch("/api/v1/vehicles/1234ABC/tyres/di", json={
         "depth": {key: body[key] for key in ("inner_mm", "center_mm", "outer_mm")}, "source": "video_auto"})
-    assert state["row"]["depth_manual"]["di"]["estimate"]["method"] == "gemini+flash_profile"
+    assert state["row"]["depth_manual"]["di"]["estimate"]["method"] == "parallax"
+
+
+def test_solo_girar_el_movil_es_422(api, tmp_path):
+    client, state = api
+    response = upload(client, write_video(tmp_path / "giro.avi", slide_mm=0.0, pan_rad=0.12), "video/mp4")
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "tread_not_measured" and "no_parallax" in error["warnings"]
+    assert error["photo_id"] == "photo-1" and "di" not in state["row"]["depth_manual"]
 
 
 def test_video_ilegible_es_422_con_avisos(api, tmp_path):
@@ -88,9 +111,7 @@ def test_video_ilegible_es_422_con_avisos(api, tmp_path):
     bad = tmp_path / "roto.webm"
     bad.write_bytes(b"no es un video")
     response = upload(client, bad, "video/webm")
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "tread_not_measured"
-    assert response.json()["error"]["warnings"] == ["video_unreadable"]
+    assert response.status_code == 422 and response.json()["error"]["warnings"] == ["video_unreadable"]
 
 
 def test_solo_video(api, tmp_path):

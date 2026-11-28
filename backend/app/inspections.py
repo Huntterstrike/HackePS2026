@@ -33,7 +33,7 @@ from backend.app.report_content import bodywork_text, local_date, report_damages
 from backend.app.signing import sign_many
 from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url, save_thumbnail
 from backend.app.rules import below_threshold, report_summary, tread_result, with_wear_map
-from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_bytes, upload_image
+from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, last_code, upload_bytes, upload_image
 from backend.app.walkaround import (
     MAX_VIDEO_BYTES, VIDEO_EXTENSIONS, bucket, job_update, launch_cloud_job, publish_evidence, timestamp,
 )
@@ -468,11 +468,13 @@ def store_photo(row: dict, code: str, view: str, path: str) -> str:
 
 @router.post("/vehicles/{plate}/tyres/{code}/tread-video")
 def measure_tread_from_video(plate: str, code: TyreCode, file: UploadFile = File()):
-    """Revisión automática: vídeo de la banda con el flash → mm de interior, centro y exterior.
+    """Revisión automática: vídeo de la banda con la linterna → profundidad (mm) de interior, centro y
+    exterior por paralaje, solo con OpenCV (ai/tyres/tread_video.py, sin Gemini).
 
-    Síncrono (unos segundos, como el dictado). El mejor fotograma se guarda como foto de la banda, así
-    el worker y el mapa de calor siguen igual; el vídeo se descarta. Los mm quedan guardados con
-    `source: "video_auto"` y el operario puede corregirlos con el `PATCH` de siempre. Las zonas bajo el
+    Síncrono (unos segundos, como el dictado). La escala sale de la medida del neumático (la del flanco ya
+    leída o la de la visita anterior; si no, 205 mm con aviso). El mejor fotograma se guarda como foto de
+    la banda, así el worker y el mapa de calor siguen igual; el vídeo se descarta. Los mm quedan guardados
+    con `source: "video_auto"` y el operario puede corregirlos con el `PATCH` de siempre. Las zonas bajo el
     umbral del cliente llevan como evidencia ese fotograma (no hace falta la foto del pie de rey)."""
     row = editable_inspection(plate)
     mime = (file.content_type or "").split(";")[0]
@@ -487,7 +489,8 @@ def measure_tread_from_video(plate: str, code: TyreCode, file: UploadFile = File
         from ai.tyres.tread_video import measure_tread_video_bytes
     except ImportError:  # imagen sin OpenCV
         fail(503, "tread_video_unavailable", "La medición por vídeo no está disponible. Mide con el pie de rey.")
-    result = measure_tread_video_bytes(video, mime, code)
+    width_mm, width_source = tyre_width(row, code)
+    result = measure_tread_video_bytes(video, mime, code, tyre_width_mm=width_mm)
 
     frame = result.best_frame_jpeg()
     photo_id, frame_path = None, None
@@ -497,12 +500,14 @@ def measure_tread_from_video(plate: str, code: TyreCode, file: UploadFile = File
         photo_id = store_photo(row, code, "tread", frame_path)
     if result.depth is None:
         fail(422, "tread_not_measured", "No se ha podido medir la banda en el vídeo. Repítelo con la linterna "
-             "encendida, moviendo el móvil despacio, o mide con el pie de rey.", retryable=True,
-             warnings=result.warnings, photo_id=photo_id)
+             "encendida y la banda entera en la imagen, deslizando el móvil 5–10 cm a lo largo de la banda sin "
+             "girarlo, o mide con el pie de rey.", retryable=True, warnings=result.warnings, photo_id=photo_id)
 
     measured = {zone: result.depth[zone] for zone in ZONE_NAMES}
     estimate = {key: result.estimate.get(key) for key in
-                ("method", "confidence", "confidence_label", "frames_used", "flash", "gemini", "gemini_status")}
+                ("method", "confidence", "confidence_label", "frames_used", "pairs_used", "raw_mm", "spread_mm",
+                 "scale", "calibration")}
+    estimate["scale"] = {**(estimate["scale"] or {}), "tyre_width_source": width_source or "assumed"}
     estimate.update(warnings=result.warnings, photo_id=photo_id)
     row = save(row, depth_manual={**row["depth_manual"], code: {**measured, "source": "video_auto", "estimate": estimate}})
     if frame_path:
@@ -510,6 +515,29 @@ def measure_tread_from_video(plate: str, code: TyreCode, file: UploadFile = File
     return {**measured, "min_mm": result.depth["min_mm"], "status": result.depth["status"],
             "confidence": estimate["confidence"], "confidence_label": estimate["confidence_label"],
             "method": estimate["method"], "warnings": result.warnings, "photo_id": photo_id}
+
+
+def tyre_width(row: dict, code: str) -> tuple[float | None, str | None]:
+    """Medida del neumático (205 en 205/55 R16) para la escala del vídeo: la que ya ha leído el worker en el
+    flanco de esta inspección o, si aún no ha terminado, la de la visita anterior. (None, None) si no hay."""
+    from ai.tyres.code_parser import parse_code
+
+    position = POSITION_CODES[code]
+    job = first(db().table("tyre_jobs").select("status,new_code,result").eq("inspection_id", row["id"])
+                .eq("position", position).order("created_at", desc=True).limit(1).execute().data)
+    texts = []
+    if job and job.get("status") == "done":
+        spec = (job.get("result") or {}).get("spec") or {}
+        if spec.get("width_mm"):
+            return float(spec["width_mm"]), "sidewall"
+        texts.append((job.get("new_code"), "sidewall"))
+    if row.get("vehicle_id"):
+        texts.append((last_code(row["vehicle_id"], position), "previous_visit"))
+    for text, source in texts:
+        width = parse_code(text).width_mm if text else None
+        if width:
+            return float(width), source
+    return None, None
 
 
 def attach_video_evidence(row: dict, code: str, measured: dict, frame_path: str) -> None:
