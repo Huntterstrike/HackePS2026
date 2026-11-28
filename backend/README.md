@@ -43,7 +43,9 @@ supabase/
 │   ├── 07_hardening_and_indexes.sql   # Sin permisos para anon/authenticated e índices
 │   ├── 08_caliper_country_registration.sql  # País, umbral del cliente, evidencias del pie de rey y alta de técnicos
 │   ├── 09_telegram_delivery.sql       # vehicles.owner_telegram_chat_id
-│   └── 10_tyre_code_ignores_dot.sql   # matches compara la medida sin el DOT
+│   ├── 10_tyre_code_ignores_dot.sql   # matches compara la medida sin el DOT
+│   ├── 11_vehicle_owner_dni.sql       # DNI/NIE del cliente al dar de alta una matrícula nueva
+│   └── 12_vehicle_color_year.sql      # Color y año del coche
 └── seed.sql             # Coches, códigos, cliente, técnico tec_1 e histórico (idempotente)
 infra/n8n/
 ├── rodi-report.workflow.json  # Workflow importable: webhook → correo → callback
@@ -161,7 +163,7 @@ Datos de prueba (`seed.sql`, se puede ejecutar varias veces):
 
 Cualquier otra matrícula sirve para probar un coche nuevo (sin marca, modelo ni histórico).
 
-Las migraciones se aplicaron en HackEPS26 por MCP, así que su historial tiene otros números de versión: no uses `supabase db push` contra ese proyecto. Para recrear el esquema en otro proyecto, pega en el SQL Editor las migraciones de `01_` a `10_` en orden y después `seed.sql`.
+Las migraciones se aplicaron en HackEPS26 por MCP, así que su historial tiene otros números de versión: no uses `supabase db push` contra ese proyecto. Para recrear el esquema en otro proyecto, pega en el SQL Editor las migraciones de `01_` a `12_` en orden y después `seed.sql`.
 
 ## Cómo os conectáis
 

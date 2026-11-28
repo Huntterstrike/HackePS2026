@@ -40,6 +40,8 @@ PhotoView = Literal["sidewall", "tread"]
 VIEWS = ("sidewall", "tread")
 CAPTURE_ORDER = ("di", "dd", "ti", "td")
 LEGAL_MIN_MM = 1.6  # umbral si la ficha del cliente no tiene otro
+# Colores del alta de una matrícula nueva (el frontend los traduce).
+COLORS = ("white", "black", "grey", "silver", "blue", "red", "green", "yellow", "orange", "brown", "beige", "other")
 JOB_FIELDS = "id,position,status,previous_code,new_code,matches,confidence,result,error,created_at"
 
 
@@ -51,11 +53,13 @@ class CreateInspection(BaseModel):
     plate: str = Field(min_length=1, max_length=20)
     country: str = Field(default="ES", pattern="^[A-Z]{2}$")  # ISO del país de la matrícula
     # Solo para una matrícula que no está en la base de datos: se da de alta con estos datos.
-    make: str | None = Field(default=None, max_length=40)
     owner_dni: str | None = Field(default=None, max_length=20)
+    owner_email: str | None = Field(default=None, max_length=120, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    make: str | None = Field(default=None, max_length=40)
+    color: Literal[*COLORS] | None = None
+    year: int | None = Field(default=None, ge=1950, le=datetime.now().year + 1)
     # Datos de la entrada para el informe PDF (docs/INFORME-PDF.md); opcionales.
     model: str | None = Field(default=None, max_length=40)
-    color: str | None = Field(default=None, max_length=30)
     odometer_km: int | None = Field(default=None, ge=0, le=2_000_000)
     conditions: Conditions | None = None
 
@@ -63,7 +67,8 @@ class CreateInspection(BaseModel):
 class VehicleDetails(BaseModel):
     make: str | None = Field(default=None, max_length=40)
     model: str | None = Field(default=None, max_length=40)
-    color: str | None = Field(default=None, max_length=30)
+    color: Literal[*COLORS] | None = None
+    year: int | None = Field(default=None, ge=1950, le=datetime.now().year + 1)
 
 
 class EntryDetails(BaseModel):
@@ -181,7 +186,7 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
 
     vehicle, history = None, []
     if row["vehicle_id"]:
-        vehicle = first(db().table("vehicles").select("make,model,color,threshold_mm").eq("id", row["vehicle_id"]).execute().data)
+        vehicle = first(db().table("vehicles").select("make,model,color,year,threshold_mm").eq("id", row["vehicle_id"]).execute().data)
         history = (
             db().table("vehicle_history").select("date,summary").eq("vehicle_id", row["vehicle_id"])
             .order("date").execute().data
@@ -213,8 +218,9 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
             "plate": row["plate"],
             "make": vehicle["make"] if vehicle else None,
             "model": vehicle["model"] if vehicle else None,
+            "color": vehicle["color"] if vehicle else None,
+            "year": vehicle["year"] if vehicle else None,
             "country": row.get("country", "ES"),
-            "color": vehicle.get("color") if vehicle else None,
         },
         "order_number": row.get("order_number"),
         "odometer_km": row.get("odometer_km"),
@@ -228,7 +234,7 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
         "customer_threshold_mm": customer_threshold,
         "tyres": tyres,
         "video": {"id": video["id"], "analysis_status": video["analysis_status"],
-                  "gemini_available": config.GEMINI_AVAILABLE} if video else None,
+                  "gemini_available": config.GEMINI_AVAILABLE, "gemini_status": video.get("gemini_status")} if video else None,
         "damages": publish_evidence(row["damages"]) if with_evidence else row["damages"],
         "report": {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row)} if row["report_token"] else None,
         "delivery": row.get("delivery"),
@@ -264,12 +270,11 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
         if dni and not (valid_dni(dni) if payload.country == "ES" else 5 <= len(dni) <= 20):
             fail(422, "invalid_dni", "DNI o NIE no válido: revisa los números y la letra.")
         make = payload.make.strip() if payload.make else None
-        new_vehicle = {"plate": plate, "make": make or None, "owner_dni": dni}
-        for key in ("model", "color"):
-            value = (getattr(payload, key) or "").strip()
-            if value:
-                new_vehicle[key] = value
-        vehicle = db().table("vehicles").upsert(new_vehicle, on_conflict="plate").execute().data[0]
+        vehicle = db().table("vehicles").upsert({
+            "plate": plate, "make": make or None, "owner_dni": dni, "color": payload.color, "year": payload.year,
+            "model": payload.model.strip() or None if payload.model else None,
+            "owner_email": payload.owner_email.strip().lower() if payload.owner_email else None,
+        }, on_conflict="plate").execute().data[0]
     # Empezar de nuevo descarta la inspección abierta anterior de esa matrícula.
     db().table("inspections").update({"status": "abandoned"}).eq("plate", plate).eq("status", "draft").execute()
     technician = technician_by_id(x_technician_id)
@@ -292,7 +297,7 @@ def read_vehicle(plate: str):
     vehicle = find_vehicle(normalize_plate(plate))
     if not vehicle:
         fail(404, "vehicle_not_found", "Matrícula no encontrada.")
-    return {key: vehicle[key] for key in ("plate", "make", "model")}
+    return {key: vehicle[key] for key in ("plate", "make", "model")}  # sin DNI ni contacto del cliente
 
 
 @router.patch("/vehicles/{plate}/inspection")
@@ -570,7 +575,7 @@ def confirm(plate: str, payload: ConfirmInspection, background_tasks: Background
             "odometer_km": view["odometer_km"],
             "centre": view["centre"],
             "conditions": view["conditions"],
-            "vehicle": {key: view["vehicle"][key] for key in ("make", "model", "color")},
+            "vehicle": {key: view["vehicle"][key] for key in ("make", "model", "color", "year")},
             "summary": summary,
             "threshold_mm": view["customer_threshold_mm"],
             "tyres": tyres,

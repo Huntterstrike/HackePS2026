@@ -69,6 +69,11 @@ GROUPS = [
     ("paragolpes", {"front_bumper", "rear_bumper"}),
     ("portón trasero", {"trunk"}),
 ]
+# Códigos de color de la ficha (inspections.COLORS) en castellano, como los traduce el front.
+COLOR_ES = {
+    "white": "Blanco", "black": "Negro", "grey": "Gris", "silver": "Plata", "blue": "Azul", "red": "Rojo",
+    "green": "Verde", "yellow": "Amarillo", "orange": "Naranja", "brown": "Marrón", "beige": "Beige", "other": "Otro",
+}
 STATUS_ES = {"confirmed": "Confirmado", "pending": "Pendiente de verificar"}
 TYRE_NAMES = {"dd": "Delantera derecha", "di": "Delantera izquierda", "td": "Trasera derecha", "ti": "Trasera izquierda"}
 DEPTH_ES = {
@@ -103,6 +108,8 @@ def damage_status(damage: dict) -> str | None:
     if damage.get("confirmed") or review == "confirmed":
         return "confirmed"
     if review == "discarded" or damage.get("review_only"):
+        return None
+    if (damage.get("gemini_review") or {}).get("decision") == "discarded":  # Gemini lo descartó (360)
         return None
     return "pending"
 

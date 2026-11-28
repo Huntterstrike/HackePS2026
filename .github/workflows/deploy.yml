@@ -148,7 +148,7 @@ jobs:
       - name: Update Cloud Run
         if: steps.main.outputs.current == 'true'
         run: |
-          gcloud run jobs update rodi-360-worker --image="$REGISTRY/worker:$GITHUB_SHA" --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
+          gcloud run jobs update rodi-360-worker --image="$REGISTRY/worker:$GITHUB_SHA" --update-secrets=GEMINI_API_KEY=rodi-gemini-api-key:1 --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
           gcloud run services update rodi-api --image="$REGISTRY/api:$GITHUB_SHA" --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
           url=$(gcloud run services describe rodi-api --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(status.url)')
           curl --fail --silent --show-error --retry 3 "$url/health"

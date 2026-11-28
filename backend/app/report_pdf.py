@@ -32,7 +32,7 @@ from reportlab.platypus import (
 from backend.app import config
 from backend.app.common import db, first
 from backend.app.report_content import (
-    DEPTH_ES, FINDING_ES, SIDEWALL_ES, STATUS_ES, TYRE_NAMES, bodywork_text, join_es, local_date, report_damages,
+    COLOR_ES, DEPTH_ES, FINDING_ES, SIDEWALL_ES, STATUS_ES, TYRE_NAMES, bodywork_text, join_es, local_date, report_damages,
     undamaged_groups,
 )
 
@@ -270,7 +270,7 @@ def pdf_context(row: dict) -> dict:
     vehicle = {}
     if row.get("vehicle_id"):
         vehicle = first(
-            db().table("vehicles").select("make,model,color,owner_name").eq("id", row["vehicle_id"]).execute().data
+            db().table("vehicles").select("make,model,color,year,owner_name").eq("id", row["vehicle_id"]).execute().data
         ) or {}
     frozen = report.get("undamaged_groups") is not None
     damages = report.get("damages") if frozen else report_damages(row.get("damages") or [])
@@ -289,6 +289,7 @@ def pdf_context(row: dict) -> dict:
         "make": report_vehicle.get("make") or vehicle.get("make"),
         "model": report_vehicle.get("model") or vehicle.get("model"),
         "color": report_vehicle.get("color") or vehicle.get("color"),
+        "year": report_vehicle.get("year") or vehicle.get("year"),
         "odometer_km": report.get("odometer_km", row.get("odometer_km")),
         "customer": vehicle.get("owner_name"),
         "centre": centre,
@@ -352,10 +353,13 @@ def value_or_blank(value, st) -> Paragraph:
 
 def data_table(ctx: dict, st: dict) -> Table:
     vehicle = " ".join(part for part in (ctx["make"], ctx["model"]) if part)
+    if vehicle and ctx.get("year"):
+        vehicle += f" ({ctx['year']})"
+    color = COLOR_ES.get(ctx["color"] or "", ctx["color"])
     rows = [
         ("Matrícula", nice_plate(ctx["plate"]), "Fecha del informe", nice_date(ctx["date"])),
         ("Vehículo", vehicle, "Nº de orden", ctx["order_number"]),
-        ("Color", ctx["color"], "Kilómetros", km_es(ctx["odometer_km"])),
+        ("Color", color, "Kilómetros", km_es(ctx["odometer_km"])),
         ("Cliente", ctx["customer"], "Centro", ctx["centre"]),
     ]
     data = [[Paragraph(a, st["label"]), value_or_blank(b, st), Paragraph(c, st["label"]), value_or_blank(d, st)]

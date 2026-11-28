@@ -203,6 +203,57 @@ class VideoDetectionTests(TestCase):
             self.assertEqual([view["timestamp_s"] for view in damage["evidence_views"]], [0.0, 0.5])
             self.assertEqual(len(list((output / "frames").glob("*.jpg"))), 2)
 
+    def test_auto_review_uses_crops_and_preserves_candidates_on_partial_failure(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from PIL import Image
+
+        from backend.app.gemini import review_walkaround
+
+        view = {"frame_url": "frames/source.jpg", "bbox": [0.3, 0.3, 0.2, 0.2]}
+        damages = [
+            {"id": str(i), "evidence_views": [view], "confirmed": False, "review_status": "pending"}
+            for i in range(5)
+        ]
+        with TemporaryDirectory() as temp, patch("backend.app.gemini.settings", return_value=("key", "model")):
+            frames = Path(temp)
+            Image.new("RGB", (1000, 1000)).save(frames / "source.jpg")
+
+            def request(payload, references, key, model, **kwargs):
+                from base64 import b64decode
+                from io import BytesIO
+                crops = [part["inlineData"] for item in payload["contents"] for part in item["parts"] if "inlineData" in part]
+                with Image.open(BytesIO(b64decode(crops[0]["data"]))) as sent:
+                    self.assertLess(sent.width, 500)
+                if "4" in references:
+                    raise ValueError("Unavailable")
+                return {"reviews": [{"candidate_id": key, "part": "rear_bumper", "decision": "visible"} for key in references]}
+
+            with patch("backend.app.gemini.ask_gemini", side_effect=request) as api:
+                reviews, status = review_walkaround(damages, frames)
+            self.assertEqual(api.call_count, 2)
+            self.assertEqual(status, "partial")
+            self.assertEqual(reviews["0"]["part"], "rear_bumper")
+            self.assertEqual(reviews["0"]["source"], "automatic")
+            self.assertNotIn("4", reviews)
+            self.assertTrue(all(item["review_status"] == "pending" for item in damages))
+
+    def test_refinement_can_follow_a_mark_across_a_changed_part_label(self):
+        from unittest.mock import patch
+
+        from ai.vehicle360.refine import group_candidates
+
+        first = {"type": "crack", "part": "trunk", "evidence": {"timestamp_s": 7.5, "bbox": [0.35, 0.55, 0.17, 0.05]}}
+        second = {"type": "crack", "part": "rear_window", "evidence": {"timestamp_s": 8, "bbox": [0.13, 0.59, 0.19, 0.05]}}
+        with patch("ai.vehicle360.refine.motion_overlap", return_value=0.65):
+            self.assertEqual(group_candidates([first, second], None), [[first, second]])
+        with patch("ai.vehicle360.refine.motion_overlap", return_value=0.30):
+            self.assertEqual(group_candidates([first, second], None), [[first], [second]])
+        with patch("ai.vehicle360.refine.motion_overlap", side_effect=[None, 0.65]):
+            self.assertEqual(group_candidates([first, second], None), [[first, second]])
+
     def test_gemini_response_requires_each_candidate_and_its_own_views(self):
         from ai.vehicle360.gemini_review import validate_reply
 

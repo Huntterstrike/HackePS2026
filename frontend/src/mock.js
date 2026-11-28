@@ -118,15 +118,15 @@ function fail(message, status) {
 }
 
 const routes = [
-  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', make, owner_dni }) => {
-    // Matrícula nueva: se da de alta con la marca y el DNI del formulario (el DNI no se devuelve nunca).
-    if (!customers[plate] && make) customers[plate] = { make, model: null, owner_dni };
+  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, make, color, year }) => {
+    // Matrícula nueva: se da de alta con los datos del formulario (el DNI y el correo no se devuelven nunca).
+    if (!customers[plate] && make) customers[plate] = { make, model: null, color, year, owner_dni, owner_email };
     const customer = customers[plate] ?? {};
     inspections[plate] = {
       id: crypto.randomUUID(),
       status: 'draft',
       created_at: new Date().toISOString(),
-      vehicle: { plate, country, make: customer.make ?? null, model: customer.model ?? null },
+      vehicle: { plate, country, make: customer.make ?? null, model: customer.model ?? null, color: customer.color ?? null, year: customer.year ?? null },
       history: customer.history ?? [],
       threshold_mm: customer.threshold_mm ?? 1.6,
       tyres: codes.map((code) => ({
