@@ -1,3 +1,4 @@
+import { localizedError } from '../localizedCopy';
 import { useState } from 'react';
 import { request } from '../api';
 import { login, logout, signup } from '../auth0';
@@ -21,7 +22,7 @@ export default function Login({ auth, onLogin }) {
       const { technician } = await request(path, { method: 'POST', body });
       onLogin({ ...technician, nfc_uid: body.uid ?? body.nfc_uid }); // nfc_uid vacío si entró con PIN
     } catch (failure) {
-      setError(failure.message);
+      setError(failure);
     } finally {
       setBusy(false);
     }
@@ -34,7 +35,7 @@ export default function Login({ auth, onLogin }) {
           <h1>{t('login_title')}</h1>
           <p>{t('auth0_subtitle')}</p>
         </div>
-        {auth.error && <p className="feedback error" role="alert">{auth.error.message}</p>}
+        {auth.error && <p className="feedback error" role="alert">{localizedError(auth.error, t, 'error_login')}</p>}
         <section className="panel">
           <p className="step-label">{t('login_step', { n: 1 })}</p>
           <button className="wide" onClick={() => login(auth)}>{t('auth0_button')}</button>
@@ -50,7 +51,7 @@ export default function Login({ auth, onLogin }) {
         <h1>{auth ? t('hello', { name: auth.user.name }) : t('login_title')}</h1>
         <p>{t('login_subtitle')}</p>
       </div>
-      {error && <p className="feedback error" role="alert">{error}</p>}
+      {error && <p className="feedback error" role="alert">{localizedError(error, t)}</p>}
       <section className="panel">
         {auth && <p className="step-label">{t('login_step', { n: 2 })}</p>}
         {registering ? (

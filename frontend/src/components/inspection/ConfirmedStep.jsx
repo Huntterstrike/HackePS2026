@@ -1,3 +1,4 @@
+import { localizedError } from '../../localizedCopy';
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { request } from '../../api';
@@ -27,7 +28,7 @@ export default function ConfirmedStep({ inspectionId, reportUrl, initialDelivery
     try {
       setDelivery((await request(endpoint, { method: 'POST' })).delivery);
     } catch (failure) {
-      setError(failure.message);
+      setError(failure);
     } finally {
       setBusy(false);
     }
@@ -78,7 +79,7 @@ export default function ConfirmedStep({ inspectionId, reportUrl, initialDelivery
         {t(sending || busy ? 'report_email_sending' : sent ? 'report_email_sent' : failed ? 'report_email_retry' : 'report_email_send')}
       </button>
       {(error || failed) && !busy && !sending && <p className="feedback error" role="alert">
-        {error || t(delivery?.error === 'no_customer_contact' ? 'report_email_missing' : 'report_email_failed')}
+        {error ? localizedError(error, t) : t(delivery?.error === 'no_customer_contact' ? 'report_email_missing' : 'report_email_failed')}
       </p>}
       <BottomBar>
         <a className="button secondary" href="/">{t('back_home')}</a>

@@ -75,7 +75,7 @@ export default function VehicleForm({ lookup, create, busy }) {
             <div className="field">
               <label htmlFor="owner_email">{t('owner_email')}</label>
               <input id="owner_email" name="owner_email" type="email" inputMode="email" autoComplete="off"
-                maxLength={120} required placeholder="cliente@correo.es" aria-describedby="email-hint" />
+                maxLength={120} required placeholder="nom@example.com" aria-describedby="email-hint" />
               <p id="email-hint" className="hint">{t('email_hint')}</p>
             </div>
             <div className="field">

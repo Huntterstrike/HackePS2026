@@ -1,3 +1,4 @@
+import { localizedError } from '../localizedCopy';
 import { useEffect, useState } from 'react';
 import { request, uploadWalkaround } from '../api';
 import { useT } from '../i18n';
@@ -148,7 +149,7 @@ export default function Inspection() {
     try {
       await action();
     } catch (failure) {
-      setError(failure.message);
+      setError(failure);
     } finally {
       setBusy(false);
     }
@@ -163,7 +164,7 @@ export default function Inspection() {
       return true;
     } catch (failure) {
       if (failure.status === 404) return false;
-      setError(failure.message);
+      setError(failure);
       return null;
     } finally {
       setBusy(false);
@@ -203,7 +204,7 @@ export default function Inspection() {
       if (key === 'video') await reload();
     } catch (failure) {
       setSlot('error');
-      setError(failure.message);
+      setError(failure);
     }
   }
 
@@ -259,7 +260,7 @@ export default function Inspection() {
         {inspection ? <VehicleSummary vehicle={inspection.vehicle} history={inspection.history} country={country} /> : <p>{t('subtitle')}</p>}
       </div>
       {inspection?.status !== 'confirmed' && <Progress step={step} total={TOTAL_STEPS} />}
-      {error && <p className="feedback error" role="alert">{error}</p>}
+      {error && <p className="feedback error" role="alert">{localizedError(error, t)}</p>}
       <div key={step + (briefed ? '' : '-aviso')} className={'step ' + direction}>{content}</div>
     </>
   );
