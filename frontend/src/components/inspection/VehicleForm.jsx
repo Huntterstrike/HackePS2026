@@ -25,7 +25,7 @@ export default function VehicleForm({ create, busy }) {
         <div className="field">
           <label htmlFor="plate">{t('plate')}</label>
           {/* Con forma de matrícula europea: la franja azul (estrellas + distintivo) es el selector de país */}
-          <span className="plate-field">
+          <span className="plate-field" data-country={country}>
             <span className="plate-eu">
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 {Array.from({ length: 12 }, (_, index) => (

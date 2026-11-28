@@ -85,7 +85,7 @@
 
 /* Matrícula: campo grande y placa con la franja azul de la UE. */
 /* Campo de matrícula con forma de placa española (blanca también en modo oscuro, como la real). */
-.plate-field { display: flex; border: 3px solid #111; border-radius: .55rem; background: #fff; overflow: hidden; box-shadow: 0 3px 0 #0000001f; }
+.plate-field { display: flex; border: 3px solid var(--plate-border, #111); border-radius: .55rem; background: var(--plate-bg, #fff); overflow: hidden; box-shadow: 0 3px 0 #0000001f; }
 .plate-field:focus-within { outline: 3px solid var(--accent); outline-offset: 3px; }
 .plate-eu { position: relative; flex: 0 0 2.9rem; display: grid; place-items: center; align-content: center; gap: .15rem; background: #003399; color: #fff; font-size: 1.05rem; font-weight: 700; }
 .plate-eu svg { width: 1.5rem; height: 1.5rem; fill: #ffcc00; }
@@ -93,8 +93,8 @@ input.plate {
   min-height: 4.25rem;
   border: 0;
   border-radius: 0;
-  background: #fff;
-  color: #111;
+  background: var(--plate-bg, #fff);
+  color: var(--plate-ink, #111);
   font-size: 2.1rem;
   font-weight: 800;
   text-transform: uppercase;
@@ -109,16 +109,26 @@ input.plate:focus-visible { outline: none; }
   flex: 0 0 auto;
   display: inline-flex;
   align-items: stretch;
-  border: 2px solid #000;
+  border: 2px solid var(--plate-border, #000);
   border-radius: var(--radius);
-  background: #fff;
-  color: #000;
+  background: var(--plate-bg, #fff);
+  color: var(--plate-ink, #000);
   font-weight: 800;
   letter-spacing: .08em;
   overflow: hidden;
 }
 .plate-badge-eu { display: grid; align-items: end; padding: 0 .3rem .15rem; background: #003399; color: #fff; font-size: .62rem; letter-spacing: 0; }
 .plate-badge-number { padding: .3rem .6rem; }
+/* Aspecto de la placa de cada país: fondo, letras, borde y franja derecha (FR/IT región o provincia, PT año). */
+[data-country="NL"], [data-country="LU"] { --plate-bg: #f6c900; }
+[data-country="BE"] { --plate-ink: #8a1c2b; --plate-border: #8a1c2b; }
+[data-country="DK"] { --plate-border: #c8102e; }
+[data-country="FR"], [data-country="IT"] { --plate-side: #003399; }
+[data-country="PT"] { --plate-side: #f6c900; }
+:is(.plate-field, .plate-badge)[data-country]::after { content: ''; flex: 0 0 auto; background: var(--plate-side, transparent); }
+.plate-field[data-country]::after { width: var(--plate-side-width, 0); }
+.plate-badge[data-country]::after { width: var(--plate-side-width-sm, 0); }
+[data-country="FR"], [data-country="IT"], [data-country="PT"] { --plate-side-width: 1.4rem; --plate-side-width-sm: .4rem; }
 /* Código de rueda del contrato (DD, DI, TD, TI) como etiqueta amarilla. */
 .wheel-code { display: inline-block; margin-right: .35rem; padding: 0 .35rem; border-radius: var(--radius); background: var(--accent); color: var(--on-accent); font-size: .85em; text-transform: uppercase; vertical-align: .08em; }
 
