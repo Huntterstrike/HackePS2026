@@ -173,7 +173,7 @@ const routes = [
     tyre.photos.tread = photo;
     if (tyre.photos.sidewall) analyse(tyre);
     const [inner_mm, center_mm, outer_mm] = depths[code].map((value, index) => Math.round((value + [0.3, -0.2, 0.1][index]) * 10) / 10);
-    const estimate = { method: 'gemini+flash_profile', confidence: 0.62, confidence_label: 'medium', frames_used: 8, warnings: [], photo_id: photo.id };
+    const estimate = { method: 'parallax', confidence: 0.62, confidence_label: 'medium', frames_used: 8, warnings: [], photo_id: photo.id };
     tyre.depth = { ...tread([inner_mm, center_mm, outer_mm]), source: 'video_auto', estimate };
     return { inner_mm, center_mm, outer_mm, min_mm: tyre.depth.min_mm, status: tyre.depth.status, ...estimate };
   }],

@@ -89,7 +89,8 @@ export default function VideoRecorder({ label, onVideo, onClose, onFallback, max
           {!ready && <div className="camera-loading"><TyreLoader label={t('camera_opening')} /></div>}
           <video ref={video} autoPlay muted playsInline poster={NO_POSTER} className={ready ? '' : 'hidden'}
             onPlaying={() => setReady(true)} />
-          {ready && guide && <div className={'camera-guide ' + guide} aria-hidden="true" />}
+          {/* Vídeo de la banda: la banda entera, de borde a borde (de su ancho sale la escala en mm). */}
+          {ready && guide && <div className={'camera-guide ' + (guide === 'tread' ? 'tread-video' : guide)} aria-hidden="true" />}
           <div className="record-hint">
             {recording
               ? <span className="rec" role="timer"><span className="rec-dot" aria-hidden="true" />{clock}</span>
