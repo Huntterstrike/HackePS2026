@@ -73,6 +73,14 @@ class FrameTransform:
     left: int
     top: int
 
+    def pixel_box(self, box):
+        return Box(
+            self.left + box.x1 * self.width,
+            self.top + box.y1 * self.height,
+            self.left + box.x2 * self.width,
+            self.top + box.y2 * self.height,
+        )
+
     def normalized(self, box):
         x1, x2 = np.clip((np.array([box.x1, box.x2]) - self.left) / self.width, 0, 1)
         y1, y2 = np.clip((np.array([box.y1, box.y2]) - self.top) / self.height, 0, 1)

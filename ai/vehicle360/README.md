@@ -14,6 +14,45 @@ python -m ai.vehicle360.scan ../info/videos-360/angel.mp4 --output data/raw/vehi
 
 Fes servir un directori de sortida nou per a cada prova. `--fps`, `--size`, `--confidence` i `--part-confidence` permeten ajustar el mostreig, la resolució i els llindars. La mida per defecte és 640 píxels pel costat més llarg. Els pesos ocupen uns 260 MB i només es descarreguen un cop. Els vídeos, pesos i resultats es queden al PC durant l'execució.
 
+## Mode amb retalls i comparativa
+
+Afegeix `--crops` a la comanda de detecció per analitzar dos retalls solapats al llarg de
+l'eix més llarg de cada fotograma. Les caixes es traslladen al fotograma original, i
+l'assignació de peces continua utilitzant tot el fotograma. El mode predeterminat
+analitza el fotograma complet.
+
+```powershell
+python -m ai.vehicle360.scan ../info/videos-360/angel.mp4 --crops --output data/raw/vehicle360/retalls-01
+python -m ai.vehicle360.benchmark data/raw/vehicle360/annotations.json --full data/raw/vehicle360/full --crops data/raw/vehicle360/crops --output data/raw/vehicle360/comparison.json
+```
+
+Per a la comparativa, organitza les dues carpetes de sortida per vídeo, amb un
+`result.json` per subcarpeta. El JSON d'anotacions usa el nom de la subcarpeta com a
+clau i una llista d'elements com ara:
+
+```json
+{
+  "nom_del_video": [
+    {"id": "1", "type": ["scratch"], "windows": [[9, 12]], "parts": ["front_bumper"]},
+    {"id": "2", "type": ["dent"], "windows": [[23, 26]], "uncertain": true},
+    {"id": "3", "type": []}
+  ]
+}
+```
+
+Una detecció només pot correspondre a una anotació. Primer es compten les
+coincidències de tipus i temps en anotacions clares, i després quantes també
+encerten la peça. Les anotacions dubtoses es compten a part i una llista buida
+de tipus exclou del càlcul les marques que el model no contempla o que ja
+estan representades per una altra anotació. Els candidats sense coincidència
+queden pendents de revisió.
+
+En una prova local amb cinc vídeos anotats a 2 fps i 640 píxels, el fotograma
+complet va obtenir 1 coincidència de tipus i temps de 7 anotacions clares i
+19 candidats. Els retalls van obtenir 0 de 7 i 49 candidats. Cap mode va
+encertar la peça en aquest grup d'anotacions. La mostra és petita i les
+coincidències temporals encara requereixen comprovació visual.
+
 ## Resultats
 
 `result.json` conté el nombre de fotogrames analitzats i els candidats amb tipus, confiança, segon del vídeo i rectangle normalitzat `[x, y, amplada, alçada]`. Els JPG d'evidència són a `frames/`, al costat del JSON. Si el model no permet identificar una peça concreta, `part` queda a `null`. La gravetat queda pendent de revisió. La branca conté el detector executable i el MVP encara crida el mock.

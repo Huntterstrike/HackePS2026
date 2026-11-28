@@ -1,11 +1,12 @@
 import argparse
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
 
-from ai.vehicle360.detector import DAMAGE_TYPES, Observation, Segmenter, assign_part, merge
+from ai.vehicle360.detector import DAMAGE_TYPES, Box, Observation, Segmenter, assign_part, merge
 from ai.vehicle360.fetch_models import DEFAULT_MODELS
 
 
@@ -34,7 +35,45 @@ def iter_frames(video_path, sample_fps):
         capture.release()
 
 
-def infer_video(video_path, output, damage_model, part_model, fps, confidence, part_confidence, size):
+def crop_windows(width, height):
+    if height >= width:
+        length = math.ceil(height * 0.6)
+        return ((0, 0, width, length), (0, height - length, width, height))
+    length = math.ceil(width * 0.6)
+    return ((0, 0, length, height), (width - length, 0, width, height))
+
+
+def detect_in_crops(frame, model, size, confidence):
+    height, width = frame.shape[:2]
+    candidates = []
+    for x1, y1, x2, y2 in crop_windows(width, height):
+        tile = frame[y1:y2, x1:x2]
+        inputs, transform = Segmenter.prepare(tile, size)
+        detections, _ = model.detect(inputs, confidence)
+        tile_h, tile_w = tile.shape[:2]
+        for damage in detections:
+            nx, ny, nw, nh = transform.normalized(damage.box)
+            if nw <= 0 or nh <= 0:
+                continue
+            box = Box(
+                (x1 + nx * tile_w) / width,
+                (y1 + ny * tile_h) / height,
+                (x1 + (nx + nw) * tile_w) / width,
+                (y1 + (ny + nh) * tile_h) / height,
+            )
+            candidates.append(replace(damage, box=box, coefficients=None))
+
+    unique = []
+    for candidate in sorted(candidates, key=lambda item: item.score, reverse=True):
+        if not any(candidate.label == existing.label and candidate.box.iou(existing.box) >= 0.35
+                   for existing in unique):
+            unique.append(candidate)
+    return unique
+
+
+def infer_video(
+    video_path, output, damage_model, part_model, fps, confidence, part_confidence, size, crops=False
+):
     output.mkdir(parents=True, exist_ok=False)
     frames = output / "frames"
     frames.mkdir()
@@ -42,19 +81,26 @@ def infer_video(video_path, output, damage_model, part_model, fps, confidence, p
     frames_analyzed = 0
     for index, seconds, frame in iter_frames(video_path, fps):
         frames_analyzed += 1
-        inputs, transform = Segmenter.prepare(frame, size)
-        candidates, _ = damage_model.detect(inputs, confidence)
-        if not candidates:
-            continue
+        if crops:
+            candidates = detect_in_crops(frame, damage_model, size, confidence)
+            if not candidates:
+                continue
+            inputs, transform = Segmenter.prepare(frame, size)
+        else:
+            inputs, transform = Segmenter.prepare(frame, size)
+            candidates, _ = damage_model.detect(inputs, confidence)
+            if not candidates:
+                continue
 
         panels, prototypes = part_model.detect(inputs, part_confidence)
         frame_name = f"{index:06d}.jpg"
         observations = []
         for damage in candidates:
-            bbox = transform.normalized(damage.box)
+            bbox = damage.box.xywh() if crops else transform.normalized(damage.box)
             if bbox[2] <= 0 or bbox[3] <= 0:
                 continue
-            part = assign_part(damage.box, panels, prototypes, inputs.shape[2:])
+            part_box = transform.pixel_box(damage.box) if crops else damage.box
+            part = assign_part(part_box, panels, prototypes, inputs.shape[2:])
             observations.append(Observation(seconds, damage, part, frame_name, bbox))
         for observation in observations:
             merge(tracks, observation)
@@ -101,6 +147,7 @@ def main():
     parser.add_argument("--models", type=Path, default=DEFAULT_MODELS)
     parser.add_argument("--fps", type=float, default=2)
     parser.add_argument("--size", type=int, default=640, help="Mida del costat més llarg en píxels.")
+    parser.add_argument("--crops", action="store_true", help="Analitza dos retalls solapats.")
     parser.add_argument("--confidence", type=float, default=0.35)
     parser.add_argument("--part-confidence", type=float, default=0.3)
     args = parser.parse_args()
@@ -122,10 +169,10 @@ def main():
         damage = Segmenter(args.models / "car_damage_seg.onnx")
         parts = Segmenter(args.models / "car_parts_seg.onnx")
         result = infer_video(args.video, args.output, damage, parts, args.fps,
-                             args.confidence, args.part_confidence, args.size)
+                             args.confidence, args.part_confidence, args.size, args.crops)
         result["settings"] = {
             "fps": args.fps, "size": args.size, "confidence": args.confidence,
-            "part_confidence": args.part_confidence,
+            "part_confidence": args.part_confidence, "crops": args.crops,
         }
         (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     except (OSError, RuntimeError, ValueError) as error:

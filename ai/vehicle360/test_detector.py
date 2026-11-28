@@ -34,3 +34,40 @@ class VideoDetectionTests(TestCase):
         self.assertAlmostEqual(ny, 0.1)
         self.assertAlmostEqual(nw, 0.25)
         self.assertAlmostEqual(nh, 0.9)
+
+    def test_overlapping_crops_map_detection_to_the_original_frame(self):
+        from ai.vehicle360.scan import detect_in_crops
+
+        class MockSegmenter:
+            def detect(self, inputs, confidence):
+                self.calls = getattr(self, "calls", 0) + 1
+                # The same box at y=288 in the original 640px frame.
+                top = 288 if self.calls == 1 else 32
+                return [Detection("scratch", 0.8, Box(120, top, 200, top + 70))], None
+
+        frame = np.zeros((640, 384, 3), dtype=np.uint8)
+        detections = detect_in_crops(frame, MockSegmenter(), 384, 0.35)
+        self.assertEqual(len(detections), 1)
+        self.assertAlmostEqual(detections[0].box.y1, 0.45)
+        self.assertAlmostEqual(detections[0].box.y2, 358 / 640)
+        self.assertAlmostEqual(detections[0].box.x1, 120 / 384)
+
+    def test_benchmark_counts_one_match_per_mark_and_checks_part_separately(self):
+        from ai.vehicle360.benchmark import evaluate
+
+        references = [
+            {"id": "mark-1", "type": ["scratch"], "windows": [[1, 3]], "parts": ["hood"]},
+            {"id": "mark-2", "type": ["scratch"], "windows": [[2, 5]], "parts": ["front_bumper"]},
+            {"id": "maybe", "type": ["scratch"], "windows": [[3, 4]], "uncertain": True},
+        ]
+        candidates = [
+            {"id": "a", "type": "scratch", "part": None, "confidence": 0.9, "evidence": {"timestamp_s": 2.5}},
+            {"id": "b", "type": "scratch", "part": "hood", "confidence": 0.7, "evidence": {"timestamp_s": 1.5}},
+            {"id": "c", "type": "crack", "part": "hood", "confidence": 0.8, "evidence": {"timestamp_s": 1.5}},
+        ]
+        report = evaluate(references, candidates)
+        self.assertEqual(report["matched_type_time"], 2)
+        self.assertEqual(report["matched_part"], 1)
+        self.assertEqual(report["matched_uncertain"], 0)
+        self.assertEqual(report["unmatched_candidates"], 1)
+        self.assertEqual(report["matches"], {"mark-1": "b", "mark-2": "a"})
