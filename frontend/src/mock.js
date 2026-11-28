@@ -2,6 +2,8 @@
 // Se activa con `npm run dev:mock`. Las inspecciones viven en memoria y se pierden al recargar.
 // shortcut: imita el análisis asíncrono con setTimeout; se borra cuando el backend tenga v2.
 
+import { wearMap } from './wear';
+
 const codes = ['di', 'dd', 'ti', 'td'];
 const depths = { di: [4.5, 4.8, 4.7], dd: [4.2, 4.5, 4.4], ti: [2.7, 3.3, 3.1], td: [2.9, 3.3, 3.2] };
 const customers = {
@@ -44,26 +46,6 @@ const ANALYSIS_MS = 1500;
 
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// Mapa de calor como anchor_wear_map de ai/tyres/tread_ai.py: 4 × 6, columnas de interior a exterior.
-const wear = (mm) => Math.min(Math.max((8 - mm) / (8 - 1.6), 0), 1);
-function wearPattern(inner, center, outer) {
-  const d = 0.8;
-  if (Math.max(inner, center, outer) - Math.min(inner, center, outer) < d) return 'uniform';
-  if (center <= Math.min(inner, outer) - d) return 'center';
-  if (Math.max(inner, outer) <= center - d) return 'both_edges';
-  if (inner <= outer - d) return 'inner_edge';
-  if (outer <= inner - d) return 'outer_edge';
-  return 'patchy';
-}
-function wearMap(inner, center, outer) {
-  const row = Array.from({ length: 6 }, (_, col) => {
-    const t = col / 5;
-    return Math.round(wear(t <= 0.5 ? inner + (center - inner) * t * 2 : center + (outer - center) * (t - 0.5) * 2) * 100) / 100;
-  });
-  return { rows: 4, cols: 6, values: Array.from({ length: 4 }, () => [...row]), source: 'caliper', tyre_bbox: [0, 0, 1, 1],
-    wear_pattern: wearPattern(inner, center, outer), warnings: [] };
-}
 
 function tread([inner_mm, center_mm, outer_mm]) {
   const min_mm = Math.min(inner_mm, center_mm, outer_mm);
