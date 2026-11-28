@@ -6,8 +6,8 @@ son envoltorios finos sobre ellas.
 | Nivel | Función | Estado |
 | --- | --- | --- |
 | 1 · Descifrar el código | `code_parser.parse_code(text) -> TyreSpec` | Hecho, con tests |
-| 2 · Leer el flanco | `sidewall.read_sidewall(path) -> TyreSpec` | v1 con PaddleOCR (sin VLM) |
-| 3 · Profundidad | `tread.measure_tread(paths) -> TreadDepth` | Con moneda (`coin.py`); sin moneda, pendiente |
+| 2 · Leer el flanco | `sidewall_ai.analyze_sidewall(path)` → `.spec: TyreSpec` | Gemini 4 Hydrogen, validado a mano |
+| 3 · Profundidad | mm dictados con pie de rey (backend `caliper`) + `tread_ai` para la foto | Hecho |
 
 ## Uso
 
@@ -33,24 +33,26 @@ Entrada del nivel 1: `.txt` (una línea por código, opcionalmente `id<TAB>códi
 - DOT: grupo de 4 cifras tras `DOT` (semana + año) o, sin `DOT`, el último número suelto de 4 cifras
   que sea una fecha válida. 3 cifras = anterior al 2000. Edad en años a fecha de hoy.
 - Flags: `XL`, `M+S`, `3PMSF`, `RUN_FLAT`, `C`, `ZR`…
-- `confidence` (0–1) baja con cada pieza que falta o no cuadra; `warnings` dice cuál. El nivel 2
-  usará la misma puntuación (`validity`) para elegir entre lecturas del OCR.
+- `confidence` (0–1) baja con cada pieza que falta o no cuadra; `warnings` dice cuál.
 
-## Nivel 2: cómo lee el flanco (v1)
+## Nivel 2: cómo lee el flanco
 
-1. PaddleOCR (PP-OCRv5 mobile, inglés, con clasificador de orientación para el texto boca abajo)
-   sobre la foto completa. Si no sale una lectura buena (confianza ≥ 0,9 y DOT), se repite con la
-   foto girada 90° a cada lado: la medida puede caer en un lateral de la rueda, en vertical.
-   Entre 40 s y 2 min por foto de 24 MP en CPU; la primera vez descarga los modelos.
-2. Fragmentos con confianza ≥ 0,5. Se generan candidatos de medida: cada fragmento, su versión con
-   las confusiones típicas corregidas (`O→0`, `I→1`, `S→5`…) y pares de cajas vecinas ("185/60" + "R15").
-3. Índice y velocidad: en el propio fragmento o en el fragmento cercano que sea solo eso ("88H").
-4. DOT: tras la palabra `DOT` o, sin ella, un número suelto de 4 cifras con fecha válida (menos fiable).
-5. Cada candidato pasa por el parser del nivel 1; gana el de mayor `validity × confianza del OCR`.
-   Entre orientaciones gana la lectura con más confianza, y si le falta el DOT se toma de otra.
+Una llamada a Gemini (`sidewall_ai.py`, modelo `gemini.tyre_model()`, por defecto
+`gemini-4-hydrogen`) devuelve medida, descripción de servicio, DOT, marca, modelo, dónde están
+(`size_box_2d`, `dot_box_2d`) y el estado del flanco. La medida y el DOT pasan por el parser del
+nivel 1, así que un código imposible se descarta igual que en el nivel 1. Sin clave de Gemini o
+si falla, sale todo a `null` con `size_not_read`: nunca se inventa una lectura.
 
-Detalle con fragmentos y caja del texto: `sidewall.read_sidewall_detailed(path)`.
-Importante: las fotos a resolución completa. A 768 px (WhatsApp) el texto ya no se lee.
+- El DOT de la IA va marcado con `dot_from_ai` para que el mecánico lo confirme.
+- Solo cuentan las 4 cifras de la fecha (semana + año). Los códigos de fábrica (`U3AE 1DW`) no son
+  fecha: si en esa cara no hay 4 cifras, la fecha está en el otro flanco y sale `dot_not_found`.
+- El estado del flanco (grietas, cortes, bultos) es orientativo: lo confirma el mecánico.
+- Fotos a resolución completa: a 768 px (WhatsApp) el texto ya no se lee.
+
+Comparativa del 28/11 con las 15 fotos de rueda entera validadas a mano (2 intentos, 30 lecturas;
+DOT bien / mal / no visto): 3.5-flash-lite 12/11/7 · 3.8-flash 10/12/8 · pro-latest 16/4/10 ·
+4-argon 21/8/1 · 4-carbon 26/3/0 · 4-neon 24/0/2 (4 timeouts) · **4-hydrogen 27/0/3 y 30/30
+medidas**. Para cambiarlo: `GEMINI_TYRE_MODEL` en el entorno.
 
 ## Nivel 3: profundidad
 
@@ -79,8 +81,10 @@ Evaluación (error medio por zona, lo que decide el desempate):
 - Fotos del parking (iPhone, HEIC 24 MP): convertir con
   `python -m ai.tyres.tools.heic_to_jpg <carpeta> data/raw/tyres/parking`. `data/raw/` está en
   `.gitignore`: las fotos no se suben (coches ajenos, condición de RODI con sus datos).
-- Etiquetas: `ai/tyres/data/labels_parking.csv` (`file, car, kind, raw_text, dot, notes`).
-  `kind`: `wheel` (rueda entera), `sidewall` (primer plano del flanco), `tread` (banda).
+- Etiquetas: `ai/tyres/data/labels_parking.csv` (`file, kind, raw_text, dot, condition, notes`),
+  validadas a mano foto a foto el 28/11. `kind`: `wheel` (rueda entera), `sidewall` (primer plano
+  del flanco), `tread` (banda; para el mapa de calor y el desgaste, no para la profundidad).
+  `condition`: estado real del flanco (`ok`/`warning`/`damaged`/`unknown` si no se ve).
 
 ## Worker de la cola (integración con el backend)
 
@@ -95,14 +99,13 @@ analiza el flanco y completa el trabajo. No devuelve `depth`: los mm los dicta e
 ```
 
 Necesita en el `.env` local (no se sube): `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `TYRE_BUCKET`
-y `GEMINI_API_KEY` (opcional `GEMINI_MODEL`, por defecto `gemini-3.1-flash-lite`).
-PaddleOCR es opcional: sin él, el DOT sale como `dot_unverified`.
+y `GEMINI_API_KEY` (opcional `GEMINI_TYRE_MODEL`, por defecto `gemini-4-hydrogen`).
 
 `p_result` por rueda:
 
 | Campo | Contenido |
 | --- | --- |
-| `spec` | TyreSpec + `brand` y `model`; `warnings` incluye `size_not_read`, `dot_unverified`… |
+| `spec` | TyreSpec + `brand` y `model`; `warnings` incluye `size_not_read`, `dot_from_ai`, `dot_not_found`… |
 | `sidewall_condition` | `status` (`ok`/`warning`/`damaged`/`unknown`) y `findings` (tipo, gravedad, descripción, `bbox`) |
 | `text_bbox`, `dot_bbox` | Dónde están la medida y el DOT en la foto, `[x, y, w, h]` en 0–1 |
 | `wear_map` | Mapa de la foto de banda (orientativo, ver abajo) o `null` si no hay foto de banda válida |
@@ -132,6 +135,6 @@ mapa = anchor_wear_map(result["wear_map"], inner_mm, center_mm, outer_mm)
 Orientación: se supone la foto de banda hecha desde delante de la rueda (izquierdas: el
 interior queda a la izquierda de la foto; derechas, a la derecha).
 
-Lectura del flanco (`sidewall_ai.py`): Gemini lee el código y revisa el flanco en una llamada (~4 s).
-El DOT de Gemini no es fiable (se inventa o cambia cifras), así que Gemini solo lo localiza y
-PaddleOCR lee las cifras en el recorte. PaddleOCR completo solo si Gemini no responde.
+Patrón de desgaste y presión: sale de los tres mm del pie de rey (`wear_pattern`). Probado el 28/11
+con 4 modelos, ninguno distingue desde la foto 1 mm de diferencia entre zonas (la rueda R1, 2|3|2 mm,
+sale «uniforme»), así que `photo_wear_pattern` no se usa para avisar de presión ni alineación.

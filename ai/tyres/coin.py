@@ -249,7 +249,7 @@ def draw_debug(image: np.ndarray, m: CoinMeasure) -> np.ndarray:
 
 
 def main() -> None:
-    from .sidewall import load_image
+    from .images import load_image
 
     parser = argparse.ArgumentParser(description="Profundidad con moneda de 1 € en la foto")
     parser.add_argument("images", nargs="+", type=Path)
