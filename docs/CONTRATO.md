@@ -106,9 +106,26 @@ Backend → n8n: `POST {N8N_WEBHOOK_URL}` con cabecera `X-Rodi-Secret: {N8N_SECR
 }
 ```
 
-n8n → backend: `POST {callback_url}` con la misma cabecera y `{status: "sent" | "failed", channel: "email", message_id?, error?}` → `200 delivery`, o `401` si el secreto no coincide. Si el cliente no tiene email, n8n no está configurado, el webhook falla o el backend tiene un error, el envío queda en `send_failed` con `error` (`no_customer_email`, `n8n_not_configured`, `webhook: …`, `backend: …`).
+`customer` lleva también `telegram_chat_id` (`vehicles.owner_telegram_chat_id`, o `TELEGRAM_DEFAULT_CHAT_ID` del `.env` si el cliente no tiene; `null` si no hay ninguno). n8n envía por cada canal que tenga dato: correo si hay `email`, Telegram si hay `telegram_chat_id`.
 
-Los datos de contacto salen de `vehicles.owner_name`, `owner_email` y `owner_phone`.
+n8n → backend: `POST {callback_url}` con la misma cabecera, una sola vez tras probar los dos canales:
+
+```json
+{
+  "status": "sent",
+  "channel": "email,telegram",
+  "message_id": "<id del correo o del primer canal enviado>",
+  "error": "telegram: chat not found",
+  "channels": {
+    "email":    { "status": "sent",    "message_id": "<…>", "error": null },
+    "telegram": { "status": "failed" , "message_id": null,  "error": "chat not found" }
+  }
+}
+```
+
+`status` es `sent` si **algún** canal ha llegado; `channel` lista los que han llegado; `channels[x].status` es `sent`, `failed` o `skipped` (sin dato de contacto). Respuesta `200 delivery` (con `channels`), o `401` si el secreto no coincide. Si el cliente no tiene ni email ni Telegram, n8n no está configurado, el webhook falla o el backend tiene un error, el envío queda en `send_failed` con `error` (`no_customer_contact`, `n8n_not_configured`, `webhook: …`, `backend: …`).
+
+Los datos de contacto salen de `vehicles.owner_name`, `owner_email`, `owner_phone` y `owner_telegram_chat_id`.
 
 ## Cola de neumáticos (Supabase)
 
