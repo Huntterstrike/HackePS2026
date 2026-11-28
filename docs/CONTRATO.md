@@ -349,3 +349,7 @@ Los técnicos tienen `role`: `recepcion` o `tecnico` (mecánico). Recepción reg
 | `POST /api/v1/inspections` | lo de siempre + `assigned_to` (id del mecánico) | `201 Inspection` con `technician` = el mecánico; se guarda `received_by` = quien la registró |
 
 `GET /inspections`: recepción ve todas las del taller; el mecánico, las suyas. Cada fila lleva `technician: {id, name}` y `received` (la registró recepción). El frontend muestra «Asignada» al mecánico y, al tocarla, empieza por las ruedas. Usuario de demo: «Marta (recepción)», PIN `5678` (migración `16_reception_assignment.sql`).
+
+### Auth0 = la cuenta del taller
+
+La cuenta de Auth0 identifica al **taller**, no a la persona: el jefe de taller o recepción la activa una vez en cada dispositivo (p. ej. con un alias del correo del responsable, `nombre+rodilleida@gmail.com`) y la sesión se queda. Cada persona se identifica con su tarjeta NFC o su PIN; «Salir» solo quita a la persona. En producción, el `sub` de esa cuenta tiene que estar en `AUTH0_OPERATOR_SUBJECTS` (Cloud Run). El alta de técnicos ya no ata el técnico a la cuenta de Auth0, y cualquier cuenta autorizada del taller puede ver y enviar por correo los informes confirmados.

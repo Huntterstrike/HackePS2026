@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Auth0Provider, useAuth0 } from '@auth0/auth0-react';
 import { setSession } from './api';
 import { App as NativeApp } from '@capacitor/app';
-import { NATIVE, listenForCallback, logout as auth0Logout, redirectUri } from './auth0';
+import { NATIVE, listenForCallback, redirectUri } from './auth0';
 import { LangContext, initialLang } from './i18n';
 import Shell from './components/common/Shell';
 import Home from './pages/Home';
@@ -85,11 +85,11 @@ function App() {
     if (window.location.pathname !== '/') window.location.assign('/');
   }
 
+  // «Salir»: solo quita a la persona; la sesión de Auth0 es la del taller (la cierra el jefe desde el login).
   function logout() {
     setTech(null);
     setInspecting(false);
     forgetInspection();
-    if (auth) auth0Logout(auth);
   }
 
   // El informe es público: el cliente lo abre sin iniciar sesión.

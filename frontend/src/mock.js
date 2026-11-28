@@ -18,7 +18,7 @@ const technicians = [
   { id: 'rec_1', name: 'Marta (recepción)', username: 'marta', employee_id: 'RV-0100', role: 'recepcion', workshop: 'RODI Lleida', nfc_uid: null, pin: '5678' },
   ...registered,
 ];
-function register({ name, pin, nfc_uid }, token) {
+function register({ name, pin, nfc_uid }) {
   if (!name?.trim() || !/^[0-9]{4,8}$/.test(pin ?? '')) fail('Nombre y PIN (de 4 a 8 cifras) obligatorios.');
   if (technicians.some((item) => item.pin === pin)) fail('Ese PIN ya lo usa otro técnico. Elige otro.');
   const uid = nfc_uid?.toLowerCase();
@@ -27,7 +27,6 @@ function register({ name, pin, nfc_uid }, token) {
   const created = {
     id: 'tec_' + number, name: name.trim(), username: name.trim().toLowerCase().split(/\s+/)[0],
     employee_id: 'RV-' + number.padStart(4, '0'), role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: uid ?? null, pin,
-    auth0_sub: token ? claims(token).sub : null, // con Auth0, la tarjeta queda ligada a ese usuario
   };
   technicians.push(created);
   registered.push(created);
@@ -216,41 +215,7 @@ function identify(match) {
   return { technician: { id, name, username, employee_id, role, workshop } };
 }
 
-// Claims que la Action de Auth0 añade al access token (docs/CONTRATO.md). Solo se lee, no se verifica la firma.
-const CLAIM = 'https://rodi-vision/';
-function claims(token) {
-  const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-  return JSON.parse(decodeURIComponent(escape(atob(payload))));
-}
-
-// Nº de empleado con formato interno (RV-1234) estable por usuario, si Auth0 no trae app_metadata.employee_id.
-function internalId(sub) {
-  const hash = [...sub].reduce((total, char) => (total * 31 + char.charCodeAt(0)) % 9000, 7);
-  return 'RV-' + (1000 + hash);
-}
-
-// Con Auth0, la tarjeta tiene que ser la del usuario que ha iniciado sesión.
-function identifyWithAuth0(token, uid) {
-  const user = claims(token);
-  // Dado de alta desde la app: su tarjeta está en la lista del mock, no en app_metadata de Auth0.
-  const own = technicians.find((item) => item.auth0_sub === user.sub);
-  if (own && !user[CLAIM + 'nfc_uid']) {
-    if (own.nfc_uid !== uid.toLowerCase()) fail('Esta tarjeta no es la de tu usuario.');
-    return identify((item) => item === own);
-  }
-  if (!user[CLAIM + 'nfc_uid']) fail('Tu usuario de Auth0 no tiene tarjeta asociada (falta app_metadata.nfc_uid o la Action).');
-  if (user[CLAIM + 'nfc_uid'] !== uid.toLowerCase()) fail('Esta tarjeta no es la de tu usuario.');
-  return { technician: {
-    id: user.sub,
-    name: user[CLAIM + 'name'],
-    username: user[CLAIM + 'username'],
-    employee_id: user[CLAIM + 'employee_id'] ?? internalId(user.sub),
-    role: user[CLAIM + 'role'],
-    workshop: 'RODI Lleida',
-  } };
-}
-
-export async function mockRequest(path, { method = 'GET', body, technician: current, token } = {}) {
+export async function mockRequest(path, { method = 'GET', body, technician: current } = {}) {
   await wait(300);
   technician = current;
   const emailRoute = path.match(/^\/inspections\/([^/]+)\/email$/);
@@ -261,7 +226,8 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
     return { ...inspection.report, delivery: inspection.delivery };
   }
   if (path === '/auth/nfc') {
-    return token ? identifyWithAuth0(token, body.uid) : identify((item) => item.nfc_uid === body.uid.toLowerCase());
+    // La cuenta de Auth0 es la del taller: la tarjeta se busca entre los técnicos, como en el backend.
+    return identify((item) => item.nfc_uid === body.uid.toLowerCase());
   }
   if (path === '/auth/pin') return identify((item) => item.pin === body.pin);
   const vehicle = method === 'GET' && path.match(/^\/vehicles\/([^/]+)$/);
@@ -272,7 +238,7 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
     return { plate, make: customer.make, model: customer.model ?? null, color: customer.color ?? null, year: customer.year ?? null,
       owner_email: customer.owner_email ?? null, owner_dni_hint: dni ? '•'.repeat(Math.max(dni.length - 4, 0)) + dni.slice(-4) : null };
   }
-  if (method === 'POST' && path === '/technicians') return register(body, token);
+  if (method === 'POST' && path === '/technicians') return register(body);
   if (method === 'GET' && path === '/technicians') {
     // Carga de hoy de cada mecánico, como el backend: en curso / hechos, y el más libre recomendado.
     const list = technicians.filter((item) => item.role === 'tecnico').map(({ id, name }) => {

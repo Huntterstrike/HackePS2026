@@ -677,7 +677,9 @@ def confirmed_for_operator(inspection_id, request):
         matched = first(db().table("technicians").select("id").eq("auth0_sub", subject).limit(1).execute().data)
         if matched and matched["id"] == technician["id"]:
             owner = subject
-    if not row or row["status"] != "confirmed" or (config.REQUIRE_AUTH0 and (not subject or subject != owner)):
+    # Con la cuenta del taller compartida, cualquier cuenta autorizada del taller vale (p. ej. las asignadas por recepción).
+    allowed = subject and (subject == owner or subject in config.AUTH0_OPERATOR_SUBJECTS)
+    if not row or row["status"] != "confirmed" or (config.REQUIRE_AUTH0 and not allowed):
         fail(404, "inspection_not_found", "No se encontró el informe de esta inspección.")
     return row
 

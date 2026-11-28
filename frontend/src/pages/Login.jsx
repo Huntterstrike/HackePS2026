@@ -32,7 +32,7 @@ export default function Login({ auth, onLogin }) {
     return (
       <>
         <div className="intro">
-          <h1>{t('login_title')}</h1>
+          <h1>{t('workshop_title')}</h1>
           <p>{t('auth0_subtitle')}</p>
         </div>
         {auth.error && <p className="feedback error" role="alert">{localizedError(auth.error, t, 'error_login')}</p>}
@@ -48,14 +48,15 @@ export default function Login({ auth, onLogin }) {
   return (
     <>
       <div className="intro">
-        <h1>{auth ? t('hello', { name: auth.user.name }) : t('login_title')}</h1>
+        <h1>{t('login_title')}</h1>
         <p>{t('login_subtitle')}</p>
+        {auth && <p className="hint workshop-device">{t('workshop_device', { name: auth.user.name })}</p>}
       </div>
       {error && <p className="feedback error" role="alert">{localizedError(error, t)}</p>}
       <section className="panel">
         {auth && <p className="step-label">{t('login_step', { n: 2 })}</p>}
         {registering ? (
-          <RegisterForm defaultName={auth?.user.name} busy={busy} onCancel={() => { setRegistering(false); setError(''); }}
+          <RegisterForm busy={busy} onCancel={() => { setRegistering(false); setError(''); }}
             onRegister={(body) => identify('/technicians', body)} />
         ) : (
           <>
