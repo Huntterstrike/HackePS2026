@@ -34,8 +34,9 @@ jobs:
           cache-dependency-path: |
             backend/requirements.txt
             ai/vehicle360/requirements.txt
-      - run: python -m pip install -r backend/requirements.txt -r ai/vehicle360/requirements.txt
+      - run: python -m pip install -r backend/requirements.txt -r ai/vehicle360/requirements.txt pytest
       - run: python -m unittest ai.vehicle360.test_detector
+      - run: python -m pytest -q backend/tests
       - run: python -m compileall -q backend ai/vehicle360
       - name: Check API startup
         run: |
@@ -155,22 +156,30 @@ jobs:
           else
             echo "::notice::Skipped production deploy because main has moved to $head_sha."
           fi
-      - name: Update Cloud Run
-        if: steps.main.outputs.current == 'true'
-        run: |
-          gcloud run jobs update rodi-360-worker --image="$REGISTRY/worker:$GITHUB_SHA" --update-secrets=GEMINI_API_KEY=rodi-gemini-api-key:1 --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
-          gcloud run services update rodi-api --image="$REGISTRY/api:$GITHUB_SHA" --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
-          url=$(gcloud run services describe rodi-api --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(status.url)')
-          curl --fail --silent --show-error --retry 3 "$url/health"
       - name: Update tyre worker job
+        id: tyre_deploy
         if: steps.main.outputs.current == 'true' && steps.tyre_push.outcome == 'success'
         continue-on-error: true
         run: |
           if gcloud run jobs describe rodi-tyre-worker --project="$GCP_PROJECT" --region="$GCP_REGION" >/dev/null 2>&1; then
             gcloud run jobs update rodi-tyre-worker --image="$REGISTRY/tyre-worker:$GITHUB_SHA" --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
+            echo "updated=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::El job rodi-tyre-worker todavía no existe: créalo una vez (infra/cloud/README.md)."
           fi
+      - name: Update Cloud Run
+        if: steps.main.outputs.current == 'true'
+        env:
+          TYRE_UPDATED: "${{ steps.tyre_deploy.outputs.updated }}"
+        run: |
+          gcloud run jobs update rodi-360-worker --image="$REGISTRY/worker:$GITHUB_SHA" --update-secrets=GEMINI_API_KEY=rodi-gemini-api-key:1 --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
+          tyre_flags=()
+          if [[ "$TYRE_UPDATED" == true ]]; then
+            tyre_flags+=(--update-env-vars=TYRE_TARGETED_JOBS=1)
+          fi
+          gcloud run services update rodi-api --image="$REGISTRY/api:$GITHUB_SHA" --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet "${tyre_flags[@]}"
+          url=$(gcloud run services describe rodi-api --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(status.url)')
+          curl --fail --silent --show-error --retry 3 "$url/health"
       - name: Publish both Firebase Hosting sites
         if: steps.main.outputs.current == 'true'
         run: npx --yes firebase-tools@13.27.0 deploy --only hosting --project "$GCP_PROJECT" --non-interactive

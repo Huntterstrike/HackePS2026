@@ -86,3 +86,7 @@ Con el túnel abierto, **toda la API queda en internet sin autenticación** (la 
 - Workflow ejecutado en n8n Cloud con datos simulados en el webhook y los envíos: el resumen genera el callback esperado (`status: sent`, `channel: "email,telegram"`).
 - Callback del backend probado con la BD simulada (200 con secreto, 401 sin él) y payload con `telegram_chat_id`.
 - **Sin probar todavía:** envío real por SMTP y Telegram (faltan las credenciales) y el callback real a través del túnel.
+
+## Envío desde la aplicación
+
+En la pantalla de confirmación, «Enviar informe por correo» encola el PDF para el email de la ficha. El técnico puede volver a esta pantalla desde sus inspecciones confirmadas. La pantalla consulta el estado hasta que n8n devuelve el resultado. Para activar la entrega en Cloud Run, configura la URL de producción del webhook y monta el valor de la credencial Header Auth como `N8N_SECRET` desde Secret Manager.

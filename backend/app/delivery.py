@@ -9,6 +9,7 @@
 
 import base64
 import hmac
+import json
 import logging
 from datetime import datetime, timezone
 from typing import Literal
@@ -40,7 +41,7 @@ def telegram_chat_id(vehicle: dict) -> str | None:
     return vehicle.get("owner_telegram_chat_id") or config.TELEGRAM_DEFAULT_CHAT_ID or None
 
 
-def build_payload(inspection: dict, vehicle: dict, pdf: tuple[str, bytes] | None = None) -> dict:
+def build_payload(inspection: dict, vehicle: dict, pdf: tuple[str, bytes] | None = None, *, email_only=False) -> dict:
     """Contrato D + informe PDF: `pdf_base64` para adjuntarlo sin que n8n tenga que descargarlo."""
     report = inspection["report"]
     base = config.PUBLIC_BASE_URL
@@ -51,7 +52,7 @@ def build_payload(inspection: dict, vehicle: dict, pdf: tuple[str, bytes] | None
             "name": vehicle["owner_name"],
             "email": vehicle["owner_email"],
             "phone": vehicle["owner_phone"],
-            "telegram_chat_id": telegram_chat_id(vehicle),
+            "telegram_chat_id": None if email_only else telegram_chat_id(vehicle),
         },
         "vehicle": {"plate": inspection["plate"], **report["vehicle"]},
         "technician": report.get("technician"),
@@ -67,13 +68,13 @@ def build_payload(inspection: dict, vehicle: dict, pdf: tuple[str, bytes] | None
     }
 
 
-def send_report(inspection_id: str) -> None:
+def send_report(inspection_id: str, *, email_only=False) -> None:
     """Tarea en segundo plano: llama al webhook de n8n. El resultado final llega por el callback.
 
     Cualquier error deja el envío en `send_failed` (nunca se queda en `sending` por un fallo del backend).
     """
     try:
-        _send_report(inspection_id)
+        _send_report(inspection_id, email_only=email_only)
     except Exception as exc:  # noqa: BLE001
         log.exception("Fallo al enviar el informe %s", inspection_id)
         try:
@@ -82,7 +83,7 @@ def send_report(inspection_id: str) -> None:
             log.exception("No se pudo guardar el fallo del envío %s", inspection_id)
 
 
-def _send_report(inspection_id: str) -> None:
+def _send_report(inspection_id: str, *, email_only=False) -> None:
     inspection = first(db().table("inspections").select("*").eq("id", inspection_id).execute().data)
     if not inspection or inspection["status"] != "confirmed":
         return
@@ -92,7 +93,7 @@ def _send_report(inspection_id: str) -> None:
             db().table("vehicles").select("owner_name,owner_email,owner_phone,owner_telegram_chat_id")
             .eq("id", inspection["vehicle_id"]).execute().data
         )
-    if not vehicle or not (vehicle["owner_email"] or telegram_chat_id(vehicle)):
+    if not vehicle or not (vehicle["owner_email"] or (not email_only and telegram_chat_id(vehicle))):
         set_delivery(inspection_id, "send_failed", error="no_customer_contact")
         return
     if not config.N8N_WEBHOOK_URL or not config.N8N_SECRET:
@@ -106,7 +107,7 @@ def _send_report(inspection_id: str) -> None:
     try:
         response = httpx.post(
             config.N8N_WEBHOOK_URL,
-            json=build_payload(inspection, vehicle, pdf),
+            json=build_payload(inspection, vehicle, pdf, email_only=email_only),
             headers={"X-Rodi-Secret": config.N8N_SECRET},
             timeout=60,  # el PDF va en el cuerpo (1–3 MB)
         )
@@ -115,14 +116,27 @@ def _send_report(inspection_id: str) -> None:
         set_delivery(inspection_id, "send_failed", error=f"webhook: {exc}")
 
 
-def request_delivery(inspection: dict, background_tasks, force: bool = False) -> dict:
-    """Marca el envío como pendiente y lo lanza, salvo que ya esté en curso o enviado (y no se fuerce)."""
-    current = inspection.get("delivery") or {}
-    if not force and current.get("status") in ("sending", "sent"):
+def request_delivery(inspection: dict, background_tasks, force: bool = False, *, email_only=False) -> dict:
+    """Solo la petición que cambia el estado programa el envío."""
+    previous = inspection.get("delivery")
+    current = previous or {}
+    email = (current.get("channels") or {}).get("email") or {}
+    sent = current.get("status") == "sent"
+    if email_only:
+        sent = email.get("status") == "sent" if email else sent and "email" in (current.get("channel") or "").split(",")
+    if current.get("status") == "sending" or (sent and not force):
         return current
-    delivery = set_delivery(inspection["id"], "sending")
-    background_tasks.add_task(send_report, inspection["id"])
-    return delivery
+
+    inspection_id = inspection["id"]
+    pending = {"status": "sending", "channel": "email", "message_id": None, "error": None, "updated_at": now()}
+    table = db().table("inspections")
+    update = table.update({"delivery": pending}).eq("id", inspection_id)
+    update = update.is_("delivery", "null") if previous is None else update.eq("delivery", json.dumps(previous))
+    if not update.execute().data:
+        latest = first(table.select("delivery").eq("id", inspection_id).execute().data)
+        return (latest or {}).get("delivery") or {}
+    background_tasks.add_task(send_report, inspection_id, email_only=email_only)
+    return pending
 
 
 class DeliveryResult(BaseModel):
