@@ -33,7 +33,7 @@ from backend.app.report_content import bodywork_text, local_date, report_damages
 from backend.app.signing import sign_many
 from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url, save_thumbnail
 from backend.app.rules import below_threshold, report_summary, tread_result, with_wear_map
-from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_image
+from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_bytes, upload_image
 from backend.app.walkaround import (
     MAX_VIDEO_BYTES, VIDEO_EXTENSIONS, bucket, job_update, launch_cloud_job, publish_evidence, timestamp,
 )
@@ -47,6 +47,11 @@ CAPTURE_ORDER = ("di", "dd", "ti", "td")
 LEGAL_MIN_MM = 1.6  # umbral si la ficha del cliente no tiene otro
 # Colores del alta de una matrícula nueva (el frontend los traduce).
 COLORS = ("white", "black", "grey", "silver", "blue", "red", "green", "yellow", "orange", "brown", "beige", "other")
+REVIEW_MODES = ("semi_manual", "automatic")
+# Revisión automática: vídeo de la banda con el flash (ai/tyres/tread_video.py).
+TREAD_VIDEO_TYPES = {"video/webm", "video/mp4", "video/quicktime"}
+MAX_TREAD_VIDEO_BYTES = 60 * 1024 * 1024  # ~15 s a 4 Mbit/s, con margen
+ZONE_NAMES = {"inner_mm": "inner", "center_mm": "center", "outer_mm": "outer"}
 
 
 class Conditions(BaseModel):
@@ -66,6 +71,8 @@ class CreateInspection(BaseModel):
     model: str | None = Field(default=None, max_length=40)
     odometer_km: int | None = Field(default=None, ge=0, le=2_000_000)
     conditions: Conditions | None = None
+    # Semi-manual: foto de la banda y pie de rey. Automática: vídeo de la banda con el flash → mm.
+    review_mode: Literal[*REVIEW_MODES] = "semi_manual"
 
 
 class VehicleDetails(BaseModel):
@@ -90,7 +97,8 @@ class Measurements(BaseModel):
 
 class ReviseTyre(BaseModel):
     depth: Measurements
-    source: Literal["manual", "caliper_audio"] = "manual"  # escrita o dictada con el pie de rey
+    # escrita, dictada con el pie de rey o estimada con el vídeo de la banda (revisión automática)
+    source: Literal["manual", "caliper_audio", "video_auto"] = "manual"
 
 
 class VideoUpload(BaseModel):
@@ -188,6 +196,8 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
                 tyre["depth"] = None
     if manual:
         tyre["depth"] = tread_result(manual, manual.get("source", "manual"))
+        if manual.get("estimate"):  # revisión automática: método, confianza y avisos del vídeo
+            tyre["depth"]["estimate"] = manual["estimate"]
         if all((photos or {}).get(view) for view in VIEWS):
             tyre["analysis_status"] = "done"
     tyre["depth"] = with_wear_map(tyre["depth"], photo_map)
@@ -237,7 +247,8 @@ def inspection_view(row: dict, *, with_evidence=False, bundle: dict | None = Non
         },
         "order_number": row.get("order_number"),
         "odometer_km": row.get("odometer_km"),
-        "conditions": row.get("conditions") or {},
+        "conditions": entry_conditions(row),
+        "review_mode": review_mode(row),
         "centre": centre_of(row.get("technician"), bundle.get("workshop")),
         # Sugerencias del 360 (Gemini sobre la foto de portada) para prerrellenar; null si no hay.
         "suggestions": (video or {}).get("suggestions"),
@@ -252,6 +263,16 @@ def inspection_view(row: dict, *, with_evidence=False, bundle: dict | None = Non
         "report": {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row)} if row["report_token"] else None,
         "delivery": effective_delivery(row.get("delivery")),
     }
+
+
+def review_mode(row: dict) -> str:
+    """El modo viaja en `conditions` (jsonb) para no necesitar migración: ver docs/DEUDA.md."""
+    return (row.get("conditions") or {}).get("review_mode", "semi_manual")
+
+
+def entry_conditions(row: dict) -> dict:
+    """Condiciones de la entrada para el informe, sin el modo de revisión."""
+    return {key: value for key, value in (row.get("conditions") or {}).items() if key != "review_mode"}
 
 
 def centre_of(technician: dict | None, workshop: str | None = None) -> str | None:
@@ -298,7 +319,8 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
         "vehicle_id": vehicle["id"] if vehicle else None,
         "technician": technician,
         "odometer_km": payload.odometer_km,
-        "conditions": payload.conditions.model_dump(exclude_none=True) if payload.conditions else {},
+        "conditions": {**(payload.conditions.model_dump(exclude_none=True) if payload.conditions else {}),
+                       "review_mode": payload.review_mode},
     }).execute().data[0]
     return inspection_view(row)
 
@@ -423,6 +445,11 @@ def upload_tyre_photo(plate: str, code: TyreCode, background_tasks: BackgroundTa
     if view == "sidewall":  # miniatura para el PDF, en segundo plano
         file.file.seek(0)
         background_tasks.add_task(save_thumbnail, path, file.file.read())
+    return {"photo_id": store_photo(row, code, view, path)}
+
+
+def store_photo(row: dict, code: str, view: str, path: str) -> str:
+    """Guarda la foto de la rueda (repetir una vista la sustituye) y, con las dos vistas, encola el análisis."""
     photo = db().table("inspection_photos").upsert(
         {"inspection_id": row["id"], "code": code, "view": view, "image_path": path},
         on_conflict="inspection_id,code,view",
@@ -436,7 +463,69 @@ def upload_tyre_photo(plate: str, code: TyreCode, background_tasks: BackgroundTa
     if all(view_name in paths for view_name in VIEWS):
         vehicle = {"id": row["vehicle_id"]} if row["vehicle_id"] else None
         create_job(row["plate"], POSITION_CODES[code], paths["sidewall"], paths["tread"], vehicle, row["id"])
-    return {"photo_id": photo["id"]}
+    return photo["id"]
+
+
+@router.post("/vehicles/{plate}/tyres/{code}/tread-video")
+def measure_tread_from_video(plate: str, code: TyreCode, file: UploadFile = File()):
+    """Revisión automática: vídeo de la banda con el flash → mm de interior, centro y exterior.
+
+    Síncrono (unos segundos, como el dictado). El mejor fotograma se guarda como foto de la banda, así
+    el worker y el mapa de calor siguen igual; el vídeo se descarta. Los mm quedan guardados con
+    `source: "video_auto"` y el operario puede corregirlos con el `PATCH` de siempre. Las zonas bajo el
+    umbral del cliente llevan como evidencia ese fotograma (no hace falta la foto del pie de rey)."""
+    row = editable_inspection(plate)
+    mime = (file.content_type or "").split(";")[0]
+    if mime not in TREAD_VIDEO_TYPES:
+        fail(415, "invalid_media_type", "El vídeo de la banda debe ser WebM, MP4 o MOV.")
+    video = file.file.read(MAX_TREAD_VIDEO_BYTES + 1)
+    if not video:
+        fail(422, "empty_upload", "El vídeo está vacío.")
+    if len(video) > MAX_TREAD_VIDEO_BYTES:
+        fail(413, "video_too_large", "El vídeo de la banda es demasiado largo: graba unos 10 segundos.")
+    try:
+        from ai.tyres.tread_video import measure_tread_video_bytes
+    except ImportError:  # imagen sin OpenCV
+        fail(503, "tread_video_unavailable", "La medición por vídeo no está disponible. Mide con el pie de rey.")
+    result = measure_tread_video_bytes(video, mime, code)
+
+    frame = result.best_frame_jpeg()
+    photo_id, frame_path = None, None
+    if frame:
+        frame_path = upload_bytes(f"{row['plate']}/{row['id']}/{code}", f"tread-video-{token_urlsafe(4)}",
+                                  frame, "image/jpeg")
+        photo_id = store_photo(row, code, "tread", frame_path)
+    if result.depth is None:
+        fail(422, "tread_not_measured", "No se ha podido medir la banda en el vídeo. Repítelo con la linterna "
+             "encendida, moviendo el móvil despacio, o mide con el pie de rey.", retryable=True,
+             warnings=result.warnings, photo_id=photo_id)
+
+    measured = {zone: result.depth[zone] for zone in ZONE_NAMES}
+    estimate = {key: result.estimate.get(key) for key in
+                ("method", "confidence", "confidence_label", "frames_used", "flash", "gemini", "gemini_status")}
+    estimate.update(warnings=result.warnings, photo_id=photo_id)
+    row = save(row, depth_manual={**row["depth_manual"], code: {**measured, "source": "video_auto", "estimate": estimate}})
+    if frame_path:
+        attach_video_evidence(row, code, measured, frame_path)
+    return {**measured, "min_mm": result.depth["min_mm"], "status": result.depth["status"],
+            "confidence": estimate["confidence"], "confidence_label": estimate["confidence_label"],
+            "method": estimate["method"], "warnings": result.warnings, "photo_id": photo_id}
+
+
+def attach_video_evidence(row: dict, code: str, measured: dict, frame_path: str) -> None:
+    """Zonas por debajo del umbral del cliente: el fotograma del vídeo hace de evidencia."""
+    threshold = LEGAL_MIN_MM
+    if row["vehicle_id"]:
+        vehicle = first(db().table("vehicles").select("threshold_mm").eq("id", row["vehicle_id"]).limit(1).execute().data)
+        if vehicle and vehicle.get("threshold_mm") is not None:
+            threshold = float(vehicle["threshold_mm"])
+    zones = [ZONE_NAMES[key] for key, value in measured.items() if value < threshold]
+    evidence = deepcopy(row.get("tyre_evidence") or {})
+    kept = [item for item in evidence.get(code, []) if item["zone"] not in zones and item.get("source") != "video"]
+    evidence[code] = kept + [{"zone": zone, "photo_id": token_urlsafe(8), "image_path": frame_path, "source": "video"}
+                             for zone in zones]
+    if evidence != (row.get("tyre_evidence") or {}):
+        save(row, tyre_evidence=evidence)
 
 
 @router.post("/vehicles/{plate}/video/upload", status_code=201)
@@ -494,7 +583,11 @@ def complete_video_upload(plate: str, video_id: str, background_tasks: Backgroun
 @router.patch("/vehicles/{plate}/tyres/{code}")
 def revise_tyre(plate: str, code: TyreCode, payload: ReviseTyre):
     row = editable_inspection(plate)
-    row = save(row, depth_manual={**row["depth_manual"], code: {**payload.depth.model_dump(), "source": payload.source}})
+    entry = {**payload.depth.model_dump(), "source": payload.source}
+    previous = row["depth_manual"].get(code) or {}
+    if payload.source == "video_auto" and previous.get("estimate"):  # «Siguiente» sin tocar los mm del vídeo
+        entry["estimate"] = previous["estimate"]
+    row = save(row, depth_manual={**row["depth_manual"], code: entry})
     return next(tyre for tyre in inspection_view(row)["tyres"] if tyre["code"] == code)
 
 
@@ -584,9 +677,12 @@ def report_tyre(tyre: dict) -> dict:
     """Rueda tal como sale en el informe del cliente: profundidad, medida/marca y estado del flanco."""
     spec = tyre.get("spec") or {}
     sidewall = tyre.get("sidewall_condition") or None
+    depth = tyre["depth"]
+    if depth and depth.get("estimate"):  # al cliente solo le llega que se estimó por vídeo y con qué confianza
+        depth = {**depth, "estimate": {key: depth["estimate"].get(key) for key in ("method", "confidence_label")}}
     return {
         "code": tyre["code"],
-        "depth": tyre["depth"],
+        "depth": depth,
         "spec": {key: spec.get(key) for key in ("raw_text", "brand", "model", "dot")} if spec else None,
         "sidewall_condition": {
             "status": sidewall.get("status", "unknown"),

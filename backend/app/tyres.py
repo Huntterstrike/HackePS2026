@@ -46,14 +46,18 @@ def signed_url(path: str):
 
 def upload_image(folder: str, name: str, file: UploadFile) -> str:
     """Sube una foto al bucket en `{folder}/{name}.{ext}` y devuelve la ruta."""
-    extension = EXTENSIONS.get(file.content_type or "")
-    if not extension:
+    if not EXTENSIONS.get(file.content_type or ""):
         fail(415, "invalid_media_type", "La foto debe ser JPEG, PNG o WebP.")
     content = file.file.read()
     if not content:
         fail(422, "empty_upload", "El archivo está vacío.")
-    path = f"{folder}/{name}.{extension}"
-    db().storage.from_(config.TYRE_BUCKET).upload(path, content, {"content-type": file.content_type, "upsert": "true"})
+    return upload_bytes(folder, name, content, file.content_type)
+
+
+def upload_bytes(folder: str, name: str, content: bytes, content_type: str) -> str:
+    """Sube una imagen ya en memoria (p. ej. el mejor fotograma del vídeo de la banda)."""
+    path = f"{folder}/{name}.{EXTENSIONS[content_type]}"
+    db().storage.from_(config.TYRE_BUCKET).upload(path, content, {"content-type": content_type, "upsert": "true"})
     return path
 
 
