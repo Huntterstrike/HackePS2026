@@ -10,7 +10,7 @@ Webhook informe ─▶ Preparar ────┤                └no─▶ Corre
                                                   └no─▶ Telegram omitido ───────────────────┘
 ```
 
-Un canal que falla no tumba el otro: los nodos de envío siguen con el error y el resumen marca ese canal como `failed`. Contrato del payload y del callback: [`docs/CONTRATO.md`](../../docs/CONTRATO.md), sección "Envío del informe por n8n".
+Si el backend manda el informe PDF (`pdf_base64`), "Preparar mensajes" lo convierte en el fichero `pdf`: va **adjunto en el correo** y por Telegram se envía **como documento** ("Enviar PDF por Telegram", con un pie corto); sin PDF, Telegram recibe el resumen en texto como antes. Un canal que falla no tumba el otro: los nodos de envío siguen con el error y el resumen marca ese canal como `failed`. Contrato del payload y del callback: [`docs/CONTRATO.md`](../../docs/CONTRATO.md), sección "Envío del informe por n8n".
 
 **Ya está creado** en n8n Cloud (`hackepsrodi.app.n8n.cloud`) como *Rodi Vision · Enviar informe al cliente*, todavía **sin credenciales y sin activar**. Este JSON es la copia en el repo: si cambias el workflow en n8n, vuelve a exportarlo aquí (Workflow → Download).
 

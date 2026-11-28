@@ -1,7 +1,5 @@
--- Informe PDF (docs/INFORME-PDF.md): datos de la entrada, nº de orden y bucket de informes.
-
--- Color de la ficha del coche (junto a make/model).
-alter table public.vehicles add column if not exists color text check (char_length(color) <= 30);
+-- Informe PDF (docs/INFORME-PDF.md): kilómetros, condiciones, nº de orden y bucket de informes.
+-- El color y el año de la ficha están en 12_vehicle_color_year.sql (si ya existe la columna, no se toca).
 
 -- Nº de orden RV-AAAAMMDD-NNNN (contador global), kilómetros y condiciones de la inspección.
 create sequence if not exists public.inspection_order_seq;
@@ -23,3 +21,6 @@ update public.inspections
 insert into storage.buckets (id, name, public)
 values ('reports', 'reports', false)
 on conflict (id) do nothing;
+
+-- El backend (service_role) inserta inspecciones: necesita la secuencia del nº de orden.
+grant usage, select on sequence public.inspection_order_seq to service_role;

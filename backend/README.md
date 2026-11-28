@@ -101,6 +101,8 @@ PUBLIC_BASE_URL=https://xxxx.trycloudflare.com
 | `N8N_SECRET` | Cabecera `X-Rodi-Secret` en los dos sentidos | — |
 | `PUBLIC_BASE_URL` | URL pública del front: enlace del correo y `callback_url` (con n8n Cloud, la del túnel) | `http://localhost:5173` |
 | `TELEGRAM_DEFAULT_CHAT_ID` | Chat de Telegram si el cliente no tiene `owner_telegram_chat_id` (demo) | — |
+| `REPORTS_BUCKET` | Bucket privado de los informes PDF | `reports` |
+| `PDF_URL_TTL` | Validez en segundos de la URL firmada del PDF | `604800` (7 días) |
 
 El front también lee el `.env` de la raíz (solo las variables `VITE_*`, para Auth0).
 
@@ -124,6 +126,8 @@ Base `/api/v1`. Errores siempre en JSON: `{"error": {"code", "message", "retryab
 | `POST /vehicles/{plate}/confirm` | `{send: true\|false}` | `200 {public_url, pdf_url, delivery}` (idempotente; `send: true` envía por n8n) |
 | `POST /vehicles/{plate}/send` | — | `202 {public_url, pdf_url, delivery}` (reenvía) |
 | `GET /reports/{token}` | — | `200 {vehicle: {make, model}, summary, tyres: [{code, depth}], damages, technician: {name}}` |
+| `GET /reports/{token}/pdf` | — | `302` a la URL firmada del informe PDF ([`docs/INFORME-PDF.md`](../docs/INFORME-PDF.md)) |
+| `PATCH /vehicles/{plate}/inspection` | `{odometer_km?, conditions?, vehicle?}` | `200 Inspection`: datos de la entrada para el PDF |
 | `POST /inspections/{id}/delivery` | Callback de n8n con `X-Rodi-Secret` | `200 delivery` |
 
 Estado de la inspección: `draft` → `ready_for_review` (las 4 ruedas y el vídeo en `done`) → `confirmed`. Semáforo de la profundidad mínima: `< 1.6 mm` ilegal, `< 3` cambiar, `< 4` planificar, resto ok.
