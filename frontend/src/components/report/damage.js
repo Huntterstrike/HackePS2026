@@ -21,7 +21,7 @@ export const ANCHORS = {
 export const hasAnchor = (damage) => Boolean(ANCHORS[damage.part]);
 
 // Las posiciones están medidas sobre la berlina; el compacto es más corto y el SUV, más alto y ancho.
-const BODY_SCALE = { hatchback: [0.92, 1.0, 0.98], sedan: [1, 1, 1], suv: [1.02, 1.18, 1.06] };
+const BODY_SCALE = { hatchback: [0.86, 1.0, 0.98], sedan: [1, 1, 1], suv: [1.02, 1.18, 1.06] };
 export function anchorFor(part, body) {
   const [sx, sy, sz] = BODY_SCALE[body] ?? BODY_SCALE.hatchback;
   const [x, y, z] = ANCHORS[part];
