@@ -354,3 +354,14 @@ Los técnicos tienen `role`: `recepcion` o `tecnico` (mecánico). Recepción reg
 ### Auth0 = la cuenta del taller
 
 La cuenta de Auth0 identifica al **taller**, no a la persona: el jefe de taller o recepción la activa una vez en cada dispositivo (p. ej. con un alias del correo del responsable, `nombre+rodilleida@gmail.com`) y la sesión se queda. Cada persona se identifica con su tarjeta NFC o su PIN; «Salir» solo quita a la persona. En producción, el `sub` de esa cuenta tiene que estar en `AUTH0_OPERATOR_SUBJECTS` (Cloud Run). El alta de técnicos ya no ata el técnico a la cuenta de Auth0, y cualquier cuenta autorizada del taller puede ver y enviar por correo los informes confirmados.
+
+### Varios centros
+
+Tabla `workshops` (`lleida` = RODI Lleida, `tarragona` = RODI Tarragona) con `auth0_sub` = la cuenta de Auth0 de cada centro. Técnicos e inspecciones llevan `workshop_id`; clientes, vehículos e historial se comparten en toda la red. El centro de cada petición (`backend/app/workshops.py`): el de la cuenta de Auth0 si está vinculada; si no, la cabecera `X-Workshop-Id` (el que se elige en el dispositivo, en la pantalla de la tarjeta); si no, Lleida.
+
+| Método y ruta | Salida |
+| --- | --- |
+| `GET /api/v1/workshops` | `200 [{id, name}]` |
+| `GET /api/v1/workshops/current` | `200 {id, name, source}`; `source` = `account`, `device` o `default` |
+
+Una tarjeta o PIN de otro centro da `403 other_workshop`. `GET /technicians`, `GET /inspections` y la asignación solo ven el propio centro; asignar a un mecánico de otro centro da `422 other_workshop`. Personal de demo de Tarragona: Laura (recepción, PIN `6789`) y Jordi (mecánico, PIN `4321`). Para vincular la cuenta de un centro: `update workshops set auth0_sub = 'auth0|…' where id = 'lleida';` (y añadir ese `sub` a `AUTH0_OPERATOR_SUBJECTS` en producción).

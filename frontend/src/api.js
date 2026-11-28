@@ -12,9 +12,18 @@ export function setSession(value, tokenGetter) {
   getToken = tokenGetter;
 }
 
+// Centro elegido en este dispositivo; manda la cuenta de Auth0 si está vinculada a un centro (backend/app/workshops.py).
+const WORKSHOP_KEY = 'workshop';
+export function deviceWorkshop() {
+  try { return localStorage.getItem(WORKSHOP_KEY); } catch { return null; }
+}
+export function setDeviceWorkshop(id) {
+  try { localStorage.setItem(WORKSHOP_KEY, id); } catch {}
+}
+
 export async function request(path, options = {}) {
   const token = getToken ? await getToken() : null;
-  if (import.meta.env.MODE === 'mock') return mockRequest(path, { ...options, technician, token });
+  if (import.meta.env.MODE === 'mock') return mockRequest(path, { ...options, technician, token, workshop: deviceWorkshop() });
   const { method = 'GET', body } = options;
   const multipart = body instanceof FormData;
   const headers = {};
@@ -22,6 +31,7 @@ export async function request(path, options = {}) {
   if (token) headers.Authorization = 'Bearer ' + token;
   // El identificador del técnico conserva la selección por NFC o PIN dentro de la sesión.
   if (technician) headers['X-Technician-Id'] = technician.id;
+  if (deviceWorkshop()) headers['X-Workshop-Id'] = deviceWorkshop();
   const response = await fetch(API + path, {
     method,
     headers,

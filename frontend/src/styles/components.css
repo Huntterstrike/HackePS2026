@@ -635,3 +635,9 @@ fieldset.assign-field { margin: .5rem 0 0; border: 0; padding: 0; }
 .mechanic-load { display: block; height: .35rem; border-radius: 999px; background: var(--line); overflow: hidden; }
 .mechanic-load i { display: block; height: 100%; background: var(--accent); }
 .mechanic-card small { color: var(--muted); font-size: .78rem; }
+/* Centro del dispositivo en la pantalla de la tarjeta. */
+.workshop-picker { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem;
+  padding: .55rem .75rem; border-radius: var(--radius); background: var(--bg); font-weight: 650; }
+.workshop-picker span { color: var(--muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .05em; }
+.workshop-picker select { min-height: 2.5rem; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--paper); color: var(--ink); font: inherit; font-weight: 700; }

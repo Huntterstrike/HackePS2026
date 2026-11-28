@@ -7,10 +7,11 @@ En producción el acceso a estas rutas exige también el JWT de un operador de A
 import re
 from secrets import randbelow, token_hex
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from backend.app.common import db, fail, first
+from backend.app.workshops import current_workshop
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 technicians_router = APIRouter(prefix="/api/v1", tags=["auth"])
@@ -31,36 +32,39 @@ class Register(BaseModel):
 
 
 CARD_FIELDS = "id,name,username,employee_id,role,workshop"
-WORKSHOP = "RODI Lleida"  # shortcut: un solo taller en la demo; con varios, el taller del responsable que da el alta
 
 
-def identify(column: str, value: str) -> dict:
-    row = first(db().table("technicians").select(CARD_FIELDS).eq(column, value).limit(1).execute().data)
+def identify(column: str, value: str, request: Request) -> dict:
+    """Técnico de la tarjeta o el PIN, solo si es del centro de este dispositivo."""
+    row = first(db().table("technicians").select(CARD_FIELDS + ",workshop_id").eq(column, value).limit(1).execute().data)
     if not row:
         fail(401, "unknown_technician", "Tarjeta o PIN no reconocidos.")
+    workshop = current_workshop(request)
+    if row.pop("workshop_id") != workshop["id"]:
+        fail(403, "other_workshop", f"Este técnico es de {row['workshop']}, no de {workshop['name']}.")
     return {"technician": row}
 
 
 def technician_by_id(technician_id: str | None):
-    """{id, name, workshop} del técnico de la cabecera X-Technician-Id, o None si no viene o no existe."""
+    """{id, name, workshop, workshop_id} del técnico de la cabecera X-Technician-Id, o None si no viene o no existe."""
     if not technician_id:
         return None
-    return first(db().table("technicians").select("id,name,workshop").eq("id", technician_id).limit(1).execute().data)
+    return first(db().table("technicians").select("id,name,workshop,workshop_id").eq("id", technician_id).limit(1).execute().data)
 
 
 @router.post("/nfc")
-def login_nfc(payload: NfcLogin):
-    return identify("nfc_uid", payload.uid.strip().lower())
+def login_nfc(payload: NfcLogin, request: Request):
+    return identify("nfc_uid", payload.uid.strip().lower(), request)
 
 
 @router.post("/pin")
-def login_pin(payload: PinLogin):
-    return identify("pin", payload.pin.strip())
+def login_pin(payload: PinLogin, request: Request):
+    return identify("pin", payload.pin.strip(), request)
 
 
 @technicians_router.post("/technicians", status_code=201)
-def register(payload: Register):
-    """Alta de un técnico desde la app: nombre, PIN y, si tiene, su tarjeta NFC."""
+def register(payload: Register, request: Request):
+    """Alta de un técnico desde la app, en el centro del dispositivo: nombre, PIN y, si tiene, su tarjeta NFC."""
     name = payload.name.strip()
     if not name:
         fail(422, "invalid_name", "Escribe tu nombre.")
@@ -70,22 +74,26 @@ def register(payload: Register):
     if uid and first(db().table("technicians").select("id").eq("nfc_uid", uid).limit(1).execute().data):
         fail(409, "card_taken", "Esa tarjeta ya está vinculada a otro técnico.")
     # La cuenta de Auth0 es la del taller (compartida por todos sus dispositivos): no se ata al técnico.
+    workshop = current_workshop(request)
     slug = re.sub(r"[^a-z0-9]", "", name.lower().split()[0]) or "tecnico"
     suffix = token_hex(2)
     row = db().table("technicians").insert({
         "id": "tec_" + token_hex(4), "name": name, "role": "tecnico", "pin": payload.pin, "nfc_uid": uid,
-        "username": f"{slug}-{suffix}", "employee_id": f"RV-{randbelow(10000):04d}{suffix}", "workshop": WORKSHOP,
+        "username": f"{slug}-{suffix}", "employee_id": f"RV-{randbelow(10000):04d}{suffix}",
+        "workshop": workshop["name"], "workshop_id": workshop["id"],
     }).execute().data[0]
     return {"technician": {key: row[key] for key in CARD_FIELDS.split(",")}}
 
 
 @technicians_router.get("/technicians")
-def list_mechanics():
-    """Mecánicos del taller con su carga de hoy, para que recepción asigne la entrada. `busy`: coches en curso o por
+def list_mechanics(request: Request):
+    """Mecánicos del centro con su carga de hoy, para que recepción asigne la entrada. `busy`: coches en curso o por
     revisar; `done`: confirmados hoy. El recomendado es el más libre (y, si empatan, el que menos ha hecho hoy)."""
-    mechanics = db().table("technicians").select("id,name").eq("role", "tecnico").order("name").execute().data
+    workshop = current_workshop(request)["id"]
+    mechanics = (db().table("technicians").select("id,name").eq("role", "tecnico").eq("workshop_id", workshop)
+                 .order("name").execute().data)
     load = {mechanic["id"]: {"busy": 0, "done": 0} for mechanic in mechanics}
-    for row in db().rpc("today_inspections", {"p_technician_id": None}).execute().data or []:
+    for row in db().rpc("today_inspections", {"p_technician_id": None, "p_workshop_id": workshop}).execute().data or []:
         counts = load.get((row.get("technician") or {}).get("id"))
         if counts is not None:
             counts["done" if row["status"] == "confirmed" else "busy"] += 1

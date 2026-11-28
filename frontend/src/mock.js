@@ -14,8 +14,10 @@ const customers = {
 // Los que se dan de alta (POST /technicians) se guardan en localStorage para poder volver a entrar.
 const registered = (() => { try { return JSON.parse(localStorage.getItem('mock-technicians')) ?? []; } catch { return []; } })();
 const technicians = [
-  { id: 'tec_1', name: 'Gaizka', username: 'gaizka', employee_id: 'RV-0427', role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
-  { id: 'rec_1', name: 'Marta (recepción)', username: 'marta', employee_id: 'RV-0100', role: 'recepcion', workshop: 'RODI Lleida', nfc_uid: null, pin: '5678' },
+  { id: 'tec_1', name: 'Gaizka', username: 'gaizka', employee_id: 'RV-0427', role: 'tecnico', workshop: 'RODI Lleida', workshop_id: 'lleida', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
+  { id: 'rec_1', name: 'Marta (recepción)', username: 'marta', employee_id: 'RV-0100', role: 'recepcion', workshop: 'RODI Lleida', workshop_id: 'lleida', nfc_uid: null, pin: '5678' },
+  { id: 'rec_tgn', name: 'Laura (recepción)', username: 'laura', employee_id: 'RV-0200', role: 'recepcion', workshop: 'RODI Tarragona', workshop_id: 'tarragona', nfc_uid: null, pin: '6789' },
+  { id: 'tec_tgn', name: 'Jordi', username: 'jordi', employee_id: 'RV-0201', role: 'tecnico', workshop: 'RODI Tarragona', workshop_id: 'tarragona', nfc_uid: null, pin: '4321' },
   ...registered,
 ];
 function register({ name, pin, nfc_uid }) {
@@ -26,7 +28,7 @@ function register({ name, pin, nfc_uid }) {
   const number = String(technicians.length + 1);
   const created = {
     id: 'tec_' + number, name: name.trim(), username: name.trim().toLowerCase().split(/\s+/)[0],
-    employee_id: 'RV-' + number.padStart(4, '0'), role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: uid ?? null, pin,
+    employee_id: 'RV-' + number.padStart(4, '0'), role: 'tecnico', workshop: workshop.name, workshop_id: workshop.id, nfc_uid: uid ?? null, pin,
   };
   technicians.push(created);
   registered.push(created);
@@ -37,6 +39,9 @@ function register({ name, pin, nfc_uid }) {
 const inspections = (() => { try { return JSON.parse(sessionStorage.getItem('mock-inspections')) ?? {}; } catch { return {}; } })();
 const persist = () => { try { sessionStorage.setItem('mock-inspections', JSON.stringify(inspections)); } catch {} };
 let technician = null; // el que envía api.js en cada petición
+// Centros: el del dispositivo llega en cada petición (como X-Workshop-Id); por defecto, Lleida.
+const workshops = [{ id: 'lleida', name: 'RODI Lleida' }, { id: 'tarragona', name: 'RODI Tarragona' }];
+let workshop = workshops[0];
 // Los informes se guardan en localStorage porque abrir /r/{token} recarga la página.
 const reports = {
   get: (token) => { try { return JSON.parse(localStorage.getItem('mock-report:' + token)); } catch { return null; } },
@@ -121,8 +126,8 @@ function settle(inspection) {
   refreshStatus(inspection);
 }
 
-function fail(message, status) {
-  throw Object.assign(new Error(message), { status });
+function fail(message, status, code) {
+  throw Object.assign(new Error(message), { status, code });
 }
 
 const routes = [
@@ -147,7 +152,9 @@ const routes = [
       report: null,
       // Recepción la asigna a un mecánico: la inspección es suya y se apunta quién la registró.
       technician: (() => { const who = assigned_to ? technicians.find((item) => item.id === assigned_to) : technician;
+        if (assigned_to && (who?.workshop_id ?? 'lleida') !== workshop.id) fail('Ese mecánico es de otro centro.');
         return who && { id: who.id, name: who.name }; })(),
+      workshop_id: workshop.id,
       received_by: assigned_to && technician ? { id: technician.id, name: technician.name } : null,
     };
     return inspections[plate];
@@ -211,13 +218,17 @@ const routes = [
 
 function identify(match) {
   const found = technicians.find(match) ?? fail('Tarjeta o PIN no reconocidos.');
+  if ((found.workshop_id ?? 'lleida') !== workshop.id) fail(`Este técnico es de ${found.workshop}, no de ${workshop.name}.`, 403, 'other_workshop');
   const { id, name, username, employee_id, role, workshop } = found;
   return { technician: { id, name, username, employee_id, role, workshop } };
 }
 
-export async function mockRequest(path, { method = 'GET', body, technician: current } = {}) {
+export async function mockRequest(path, { method = 'GET', body, technician: current, workshop: chosen } = {}) {
   await wait(300);
   technician = current;
+  workshop = workshops.find((item) => item.id === chosen) ?? workshops[0];
+  if (method === 'GET' && path === '/workshops') return workshops;
+  if (method === 'GET' && path === '/workshops/current') return { ...workshop, source: chosen ? 'device' : 'default' };
   const emailRoute = path.match(/^\/inspections\/([^/]+)\/email$/);
   if (emailRoute) {
     const inspection = Object.values(inspections).find((item) => item.id === emailRoute[1] && item.status === 'confirmed');
@@ -241,7 +252,7 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
   if (method === 'POST' && path === '/technicians') return register(body);
   if (method === 'GET' && path === '/technicians') {
     // Carga de hoy de cada mecánico, como el backend: en curso / hechos, y el más libre recomendado.
-    const list = technicians.filter((item) => item.role === 'tecnico').map(({ id, name }) => {
+    const list = technicians.filter((item) => item.role === 'tecnico' && (item.workshop_id ?? 'lleida') === workshop.id).map(({ id, name }) => {
       const mine = Object.values(inspections).filter((item) => item.technician?.id === id);
       return { id, name, busy: mine.filter((item) => item.status !== 'confirmed').length, done: mine.filter((item) => item.status === 'confirmed').length };
     });
@@ -251,12 +262,13 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
   if (method === 'GET' && path === '/inspections') {
     // Solo las del técnico que pregunta (recepción ve todas); las de ejemplo son de Gaizka.
     const everyone = technicians.find((item) => item.id === technician?.id)?.role === 'recepcion';
-    const created = Object.values(inspections).filter((item) => everyone || item.technician?.id === technician?.id).map((item) => ({
+    const created = Object.values(inspections).filter((item) => (item.workshop_id ?? 'lleida') === workshop.id
+      && (everyone || item.technician?.id === technician?.id)).map((item) => ({
       id: item.id, plate: item.vehicle.plate, country: item.vehicle.country, make: item.vehicle.make, model: item.vehicle.model,
       status: item.status, created_at: item.created_at, report_url: item.report?.public_url ?? null,
       technician: item.technician, received: Boolean(item.received_by),
     }));
-    return [...created.reverse(), ...(technician?.id === 'tec_1' || everyone ? examples : [])];
+    return [...created.reverse(), ...(workshop.id === 'lleida' && (technician?.id === 'tec_1' || everyone) ? examples : [])];
   }
   const report = path.match(/^\/reports\/([^/]+)$/);
   if (report) {

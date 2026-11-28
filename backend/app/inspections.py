@@ -34,6 +34,7 @@ from backend.app.signing import sign_many
 from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url, save_thumbnail
 from backend.app.rules import below_threshold, report_summary, tread_result, with_wear_map
 from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_image
+from backend.app.workshops import current_workshop
 from backend.app.walkaround import (
     MAX_VIDEO_BYTES, VIDEO_EXTENSIONS, bucket, job_update, launch_cloud_job, publish_evidence, timestamp,
 )
@@ -291,11 +292,14 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
             db().table("vehicles").update(changes).eq("id", vehicle["id"]).execute()
     # Empezar de nuevo descarta la inspección abierta anterior de esa matrícula.
     db().table("inspections").update({"status": "abandoned"}).eq("plate", plate).eq("status", "draft").execute()
+    workshop = current_workshop(request)
     technician = technician_by_id(x_technician_id)
     received_by = None
-    if payload.assigned_to:  # la registra recepción y la hace el mecánico asignado
+    if payload.assigned_to:  # la registra recepción y la hace el mecánico asignado (de su mismo centro)
         received_by = technician
         technician = technician_by_id(payload.assigned_to) or fail(422, "unknown_technician", "Mecánico no encontrado.")
+        if technician["workshop_id"] != workshop["id"]:
+            fail(422, "other_workshop", "Ese mecánico es de otro centro.")
     elif config.REQUIRE_AUTH0:
         technician = {**(technician or {"name": "Taller"}), "auth_subject": request.state.auth_subject}
     row = db().table("inspections").insert({
@@ -304,6 +308,7 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
         "vehicle_id": vehicle["id"] if vehicle else None,
         "technician": technician,
         "received_by": received_by,
+        "workshop_id": workshop["id"],
         "odometer_km": payload.odometer_km,
         "conditions": payload.conditions.model_dump(exclude_none=True) if payload.conditions else {},
     }).execute().data[0]
@@ -354,14 +359,15 @@ def read_inspection(plate: str, if_none_match: str | None = Header(default=None)
 
 
 @router.get("/inspections")
-def list_today(x_technician_id: str | None = Header(default=None)):
+def list_today(request: Request, x_technician_id: str | None = Header(default=None)):
     """Inspecciones de hoy (Europe/Madrid) del técnico de la cabecera, la más reciente primero.
     Una sola petición (RPC `today_inspections`): los borradores traen su bundle para saber si están listos."""
     # Sin cabecera (p. ej. herramientas internas) o desde recepción, todas las del taller.
     requester = first(db().table("technicians").select("role").eq("id", x_technician_id).limit(1).execute().data) \
         if x_technician_id else None
     everyone = not requester or requester["role"] == "recepcion"
-    rows = db().rpc("today_inspections", {"p_technician_id": None if everyone else x_technician_id}).execute().data or []
+    rows = db().rpc("today_inspections", {"p_technician_id": None if everyone else x_technician_id,
+                                          "p_workshop_id": current_workshop(request)["id"]}).execute().data or []
     items = []
     for row in rows:
         bundle = row.get("bundle")

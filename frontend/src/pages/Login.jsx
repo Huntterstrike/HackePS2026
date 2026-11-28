@@ -6,6 +6,7 @@ import { useT } from '../i18n';
 import NfcTap from '../components/login/NfcTap';
 import PinForm from '../components/login/PinForm';
 import RegisterForm from '../components/login/RegisterForm';
+import WorkshopPicker from '../components/login/WorkshopPicker';
 
 // Inicio de sesión en dos pasos: Auth0 autentica al técnico y su tarjeta NFC (o el PIN)
 // demuestra que está delante del coche. Sin Auth0 configurado, solo el segundo paso.
@@ -55,6 +56,7 @@ export default function Login({ auth, onLogin }) {
       {error && <p className="feedback error" role="alert">{localizedError(error, t)}</p>}
       <section className="panel">
         {auth && <p className="step-label">{t('login_step', { n: 2 })}</p>}
+        <WorkshopPicker />
         {registering ? (
           <RegisterForm busy={busy} onCancel={() => { setRegistering(false); setError(''); }}
             onRegister={(body) => identify('/technicians', body)} />

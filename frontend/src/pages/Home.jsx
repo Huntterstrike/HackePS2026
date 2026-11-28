@@ -26,7 +26,7 @@ export default function Home({ technician, onStart, reception = false, notice })
   return (
     <>
       <div className="intro">
-        <p className="intro-kicker">{today}</p>
+        <p className="intro-kicker">{technician.workshop ? technician.workshop + ' · ' : ''}{today}</p>
         <h1>{t('hello', { name: technician.name })}</h1>
         <p>{t(reception ? 'reception_subtitle' : 'mechanic_subtitle')}</p>
       </div>
