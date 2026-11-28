@@ -211,18 +211,19 @@ button.capture.error { border-color: var(--bad); }
 .steering-car { width: 9.5rem; height: auto; }
 .steering-wheel { width: 6rem; height: auto; }
 .steering-wheel .rim { fill: none; stroke: var(--ink); stroke-width: 7; }
-.steering-wheel .hub { fill: var(--ink); }
+.steering-wheel .hub { fill: var(--accent); stroke: var(--ink); stroke-width: 3; }
 .steering-wheel .spoke { stroke: var(--ink); stroke-width: 6; stroke-linecap: round; }
 
 /* Dibujo del coche (CarMap): colores por tema y rueda resaltada que late. */
-:root { --car-body: #e4e6e9; --car-roof: #d2d5d9; --car-glass: #5d6f80; --car-tyre: #2a2b2d; --car-line: #40414055; }
-:root[data-theme="dark"] { --car-body: #4a4c51; --car-roof: #3b3d41; --car-glass: #8fa6b8; --car-tyre: #0d0d0e; --car-line: #ffffff40; }
+/* Colores de RODI: carrocería carbón como su cabecera; el amarillo solo marca lo importante. */
+:root { --car-body: #36373a; --car-roof: #2b2c2f; --car-glass: #8a8d93; --car-tyre: #141415; --car-line: #00000059; }
+:root[data-theme="dark"] { --car-body: #55575c; --car-roof: #46484c; --car-glass: #a9acb2; --car-tyre: #0b0b0c; --car-line: #00000080; }
 .carmap .body, .steering-car .body { fill: var(--car-body); stroke: var(--car-line); stroke-width: 2; }
 .carmap .roof, .steering-car .roof { fill: var(--car-roof); }
 .carmap .glass, .steering-car .glass { fill: var(--car-glass); }
 .carmap .crease, .steering-car .crease { fill: none; stroke: var(--car-line); stroke-width: 1.5; }
 .carmap .mirror, .steering-car .mirror { fill: var(--car-body); stroke: var(--car-line); stroke-width: 1.5; }
-.carmap .headlight, .steering-car .headlight { fill: #fff6c4; stroke: var(--car-line); }
+.carmap .headlight, .steering-car .headlight { fill: #fff; stroke: var(--car-line); }
 .carmap .taillight, .steering-car .taillight { fill: #d8322b; }
 .carmap .tyre, .steering-car .tyre { fill: var(--car-tyre); }
 .carmap .tread, .steering-car .tread { fill: #ffffff33; }
