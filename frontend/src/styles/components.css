@@ -508,3 +508,25 @@ button.inspection-row:hover .row-main strong { text-decoration: underline; }
 /* Alta de matrícula nueva: color y año en la misma fila. */
 .vehicle-pair { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
 .vehicle-extra { display: block; color: var(--muted); font-size: .85rem; }
+
+/* Informe: coche 3D con los daños. */
+.car3d { display: block; width: 100%; height: 16rem; margin-top: .5rem; border-radius: var(--radius);
+  background: radial-gradient(ellipse at 50% 70%, var(--bg), transparent 70%); touch-action: none; }
+.car3d canvas { display: block; }
+.car3d-hint { margin-top: .25rem; font-size: .85rem; text-align: center; }
+.damage-legend { display: flex; justify-content: center; gap: 1rem; margin: .35rem 0 .75rem; padding: 0; list-style: none; font-size: .8rem; color: var(--muted); }
+.damage-legend li { display: flex; align-items: center; gap: .3rem; }
+.level-dot { flex: 0 0 auto; display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; background: #f6d000; }
+.level-dot.medium { background: #e8892b; }
+.level-dot.high { background: #d64040; }
+.damage-card { margin: 0 0 .75rem; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.damage-photo { position: relative; background: #000; }
+.damage-photo img { display: block; width: 100%; }
+.damage-box { position: absolute; border: 3px solid var(--accent); border-radius: 4px; box-shadow: 0 0 0 9999px #0006; }
+.damage-card figcaption { display: flex; align-items: center; gap: .5rem; padding: .65rem .75rem; font-weight: 600; }
+.damage-items { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; }
+.damage-items button { display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 2.75rem; padding: .5rem .65rem;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); color: var(--ink);
+  font: inherit; font-weight: 500; text-transform: none; letter-spacing: normal; text-align: left; justify-content: flex-start; }
+.damage-items button:not(:disabled):hover { background: var(--bg); color: var(--ink); }
+.damage-items button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }

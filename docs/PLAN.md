@@ -9,5 +9,6 @@ El plan completo (reto, arquitectura, responsabilidades, planning por fases e hi
 | Contrato implementado (lo que manda) | [`docs/CONTRATO.md`](CONTRATO.md) |
 | Estado del backend y cómo conectarse | [`backend/README.md`](../backend/README.md) |
 | Envío por n8n | [`infra/n8n/README.md`](../infra/n8n/README.md) |
+| Informe PDF (maqueta, contrato y tareas) | [`docs/INFORME-PDF.md`](INFORME-PDF.md) |
 | Atajos tomados | [`docs/DEUDA.md`](DEUDA.md) |
 | Riesgos y plan B | `rodi-vision-contexto.md` → Riesgos y planes B |

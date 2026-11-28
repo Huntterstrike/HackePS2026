@@ -78,7 +78,12 @@ reports.set('demo-4821KLM', {
   vehicle: { make: 'Renault', model: 'Clio' },
   tyres: [['di', [5.1, 5.4, 5.2]], ['dd', [4.9, 5.2, 5.0]], ['ti', [2.4, 2.9, 2.6]], ['td', [2.6, 3.0, 2.8]]]
     .map(([code, depth]) => ({ code, depth: tread(depth) })),
-  damages: [],
+  // Daños de ejemplo para el coche 3D del informe (en el backend, las capturas llegan firmadas en evidence.url).
+  damages: [
+    { id: 'd1', part: 'front_bumper', type: 'scratch', severity: null, location: 'lower_area', description: 'Rayada en el parachoques delantero, en la parte baja.', evidence: null },
+    { id: 'd2', part: 'rear_left_door', type: 'dent', severity: null, location: 'center', description: 'Abolladura en la puerta trasera izquierda.', evidence: null },
+    { id: 'd3', part: 'taillight_right', type: 'broken_part', severity: null, location: 'center', description: 'Piloto trasero derecho roto.', evidence: null },
+  ],
   technician: { name: 'Gaizka' },
 });
 const demo = reports.get('demo-4821KLM');

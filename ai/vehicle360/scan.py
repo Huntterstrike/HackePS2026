@@ -75,50 +75,72 @@ def detect_in_crops(frame, model, size, confidence):
 def infer_video(
     video_path, output, damage_model, part_model, fps, confidence, part_confidence, size, crops=False
 ):
-    output.mkdir(parents=True, exist_ok=False)
-    frames = output / "frames"
-    frames.mkdir()
-    tracks = []
+    return infer_videos(
+        video_path, {"single": (output, damage_model)}, part_model, fps, confidence, part_confidence, size, crops
+    )["single"]
+
+
+def infer_videos(video_path, detectors, part_model, fps, confidence, part_confidence, size, crops=False):
+    tracks = {name: [] for name in detectors}
+    outputs = {}
+    for name, (output, _) in detectors.items():
+        output.mkdir(parents=True, exist_ok=False)
+        frames = output / "frames"
+        frames.mkdir()
+        outputs[name] = frames
+
     frames_analyzed = 0
     for index, seconds, frame in iter_frames(video_path, fps):
         frames_analyzed += 1
-        if crops:
-            candidates = detect_in_crops(frame, damage_model, size, confidence)
-        else:
-            damage_input, damage_transform = damage_model.prepare_input(frame, size)
-            candidates, _ = damage_model.detect(damage_input, confidence)
-        if not candidates:
-            continue
-
-        same_input = not crops and damage_model.fixed_size == part_model.fixed_size
-        if same_input:
-            part_input, part_transform = damage_input, damage_transform
-        else:
-            part_input, part_transform = part_model.prepare_input(frame, size)
-        panels, prototypes = part_model.detect(part_input, part_confidence)
+        panel_result = None
+        encoded = None
         frame_name = f"{index:06d}.jpg"
         frame_url = f"frames/{frame_name}"
-        observations = []
-        for damage in candidates:
-            bbox = damage.box.xywh() if crops else damage_transform.normalized(damage.box)
-            x, y, w, h = bbox
-            if w <= 0 or h <= 0:
+        for name, (_, damage_model) in detectors.items():
+            if crops:
+                candidates = detect_in_crops(frame, damage_model, size, confidence)
+            else:
+                damage_input, damage_transform = damage_model.prepare_input(frame, size)
+                candidates, _ = damage_model.detect(damage_input, confidence)
+            if not candidates:
                 continue
-            original_box = damage.box if crops else Box(x, y, x + w, y + h)
-            part_box = damage.box if same_input else part_transform.pixel_box(original_box)
-            part = assign_part(part_box, panels, prototypes, part_input.shape[2:])
-            observations.append(Observation(seconds, damage, part, frame_name, bbox, crop_sharpness(frame, bbox)))
-        for observation in observations:
-            merge(tracks, observation)
-        if any(view["frame_url"] == frame_url for track in tracks for view in track.views):
-            ok, jpeg = cv2.imencode(".jpg", frame)
-            if not ok:
-                raise RuntimeError("No s'ha pogut desar el fotograma.")
-            (frames / frame_name).write_bytes(jpeg.tobytes())
+
+            same_input = not crops and damage_model.fixed_size == part_model.fixed_size
+            if panel_result is None:
+                if same_input:
+                    part_input, part_transform = damage_input, damage_transform
+                else:
+                    part_input, part_transform = part_model.prepare_input(frame, size)
+                panels, prototypes = part_model.detect(part_input, part_confidence)
+                panel_result = (panels, prototypes, part_transform, part_input.shape[2:])
+            panels, prototypes, part_transform, part_shape = panel_result
+
+            detector_tracks = tracks[name]
+            for damage in candidates:
+                bbox = damage.box.xywh() if crops else damage_transform.normalized(damage.box)
+                x, y, w, h = bbox
+                if w <= 0 or h <= 0:
+                    continue
+                original_box = damage.box if crops else Box(x, y, x + w, y + h)
+                part_box = damage.box if same_input else part_transform.pixel_box(original_box)
+                part = assign_part(part_box, panels, prototypes, part_shape)
+                observation = Observation(seconds, damage, part, frame_name, bbox, crop_sharpness(frame, bbox))
+                merge(detector_tracks, observation)
+
+            if any(view["frame_url"] == frame_url for track in detector_tracks for view in track.views):
+                if encoded is None:
+                    ok, jpeg = cv2.imencode(".jpg", frame)
+                    if not ok:
+                        raise RuntimeError("No s'ha pogut desar el fotograma.")
+                    encoded = jpeg.tobytes()
+                (outputs[name] / frame_name).write_bytes(encoded)
 
     if not frames_analyzed:
         raise ValueError("El vídeo no conté fotogrames que es puguin llegir.")
+    return {name: scan_result(tracks[name], frames, frames_analyzed) for name, frames in outputs.items()}
 
+
+def scan_result(tracks, frames, frames_analyzed):
     selected_frames = {Path(view["frame_url"]).name for track in tracks for view in track.views}
     for path in frames.glob("*.jpg"):
         if path.name not in selected_frames:
