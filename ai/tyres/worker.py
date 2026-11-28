@@ -19,7 +19,7 @@ import traceback
 from pathlib import Path
 
 from .models import TyreSpec
-from .sidewall_ai import SidewallAnalysis, analyze_sidewall
+from .sidewall_ai import SidewallAnalysis, SidewallCondition, analyze_sidewall
 
 WORKER_NAME = "eric-tyres-v1"
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -52,10 +52,43 @@ def build_result(analysis: SidewallAnalysis, tread_received: bool, seconds: floa
     }
 
 
+MIN_IMAGE_SIDE = 200  # px; por debajo no hay nada que leer
+HEARTBEAT_SECONDS = 300
+RECONNECT_AFTER_ERRORS = 3
+
+
+def image_problem(path: Path) -> str | None:
+    """None si la foto se puede analizar; si no, el motivo. Evita fallar el trabajo entero con
+    fotos rotas o de prueba (p. ej. un JPEG de 4 bytes)."""
+    from .sidewall import open_pil
+
+    try:
+        width, height = open_pil(path).size
+    except Exception:  # noqa: BLE001 — cualquier fallo al abrir = foto no válida
+        return "invalid_image"
+    return "low_quality_image" if min(width, height) < MIN_IMAGE_SIDE else None
+
+
+def invalid_photo_result(problem: str, tread_received: bool) -> dict:
+    """Resultado para una foto de flanco que no se puede analizar: el front pide repetirla."""
+    analysis = SidewallAnalysis(
+        spec=TyreSpec(warnings=[problem, "size_not_read"]),
+        condition=SidewallCondition(status="unknown", warnings=["sidewall_not_analyzed"]),
+        reader="none",
+    )
+    return build_result(analysis, tread_received, 0.0)
+
+
 def process_files(sidewall_path: Path, tread_path: Path | None) -> tuple[str | None, float, dict]:
     start = time.time()
+    tread_ok = tread_path is not None and image_problem(tread_path) is None
+    problem = image_problem(sidewall_path)
+    if problem:
+        return None, 0.0, invalid_photo_result(problem, tread_ok)
     analysis = analyze_sidewall(sidewall_path)
-    result = build_result(analysis, tread_path is not None, time.time() - start)
+    result = build_result(analysis, tread_ok, time.time() - start)
+    if tread_path is not None and not tread_ok:
+        result["tread"]["warnings"] = ["invalid_image"]
     return code_from_spec(analysis.spec), analysis.spec.confidence, result
 
 
@@ -63,13 +96,16 @@ def supabase_client():
     import os
 
     from dotenv import load_dotenv
-    from supabase import create_client
+    from supabase import ClientOptions, create_client
 
     load_dotenv(ENV_FILE)
     url, key = os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_KEY", "")
     if not url or not key:
         sys.exit("Faltan SUPABASE_URL y SUPABASE_SERVICE_KEY en el .env local.")
-    return create_client(url, key), os.getenv("TYRE_BUCKET", "tyre-images")
+    # Límites de tiempo cortos: con la red a medias, el valor por defecto (120 s + reintentos)
+    # dejó el worker parado sin avisar mientras otras ruedas esperaban.
+    options = ClientOptions(postgrest_client_timeout=15, storage_client_timeout=60)
+    return create_client(url, key, options=options), os.getenv("TYRE_BUCKET", "tyre-images")
 
 
 def download(bucket, path: str, folder: Path) -> Path:
@@ -117,18 +153,29 @@ def main(argv: list[str] | None = None) -> int:
 
     client, bucket_name = supabase_client()
     print(f"{WORKER_NAME} escuchando tyre_jobs…", flush=True)
+    errors, processed, last_beat = 0, 0, time.time()
     while True:
         try:
             jobs = client.rpc("claim_tyre_job").execute().data
+            errors = 0
         except Exception as exc:  # noqa: BLE001 — sin red o Supabase caído: reintenta
+            errors += 1
             print(f"  sin conexión con la cola ({type(exc).__name__}); reintento en {args.interval} s", flush=True)
+            if errors >= RECONNECT_AFTER_ERRORS:
+                client, bucket_name = supabase_client()  # conexión nueva: la anterior puede quedar rota
+                print("  conexión con Supabase recreada", flush=True)
+                errors = 0
             jobs = []
         if jobs:
             handle_job(client, bucket_name, jobs[0])
+            processed += 1
         elif args.once:
             print("  no hay trabajos pendientes", flush=True)
         if args.once:
             return 0
+        if time.time() - last_beat >= HEARTBEAT_SECONDS:
+            print(f"  sigo escuchando · {processed} trabajos procesados · {time.strftime('%H:%M')}", flush=True)
+            last_beat = time.time()
         if not jobs:
             time.sleep(args.interval)
 

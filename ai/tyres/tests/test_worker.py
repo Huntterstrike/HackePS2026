@@ -13,6 +13,31 @@ def test_codigo_comparable_sin_dot():
     assert code_from_spec(TyreSpec()) is None
 
 
+def test_foto_rota_no_falla_el_trabajo(tmp_path):
+    # Trabajo real de 1234ABC: flanco y banda eran JPEG de 4 bytes (FF D8 FF D9).
+    from ai.tyres.worker import process_files
+
+    broken = tmp_path / "sidewall.jpg"
+    broken.write_bytes(b"\xff\xd8\xff\xd9")
+    tread = tmp_path / "tread.jpg"
+    tread.write_bytes(b"\xff\xd8\xff\xd9")
+    code, confidence, result = process_files(broken, tread)
+    assert code is None and confidence == 0.0
+    assert "invalid_image" in result["spec"]["warnings"]
+    assert result["sidewall_condition"]["status"] == "unknown"
+    assert result["tread"]["received"] is False
+
+
+def test_foto_diminuta_pide_repetirla(tmp_path):
+    from PIL import Image
+
+    from ai.tyres.worker import image_problem
+
+    small = tmp_path / "small.jpg"
+    Image.new("RGB", (120, 90), "gray").save(small)
+    assert image_problem(small) == "low_quality_image"
+
+
 def test_resultado_con_el_contrato_de_arnau():
     analysis = SidewallAnalysis(
         spec=parse_code("185/60R15 88H"), reader="gemini", brand="LASSA", model="Greenways",
