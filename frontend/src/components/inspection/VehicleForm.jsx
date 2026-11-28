@@ -11,6 +11,7 @@ export default function VehicleForm({ lookup, create, busy }) {
   const [country, setCountry] = useState(DEFAULT_COUNTRY);
   const [record, setRecord] = useState(null); // { plate, vehicle }: vehicle es la ficha guardada o null si es nueva
   const [dni, setDni] = useState('');
+  const [mode, setMode] = useState('semi_manual'); // botón pulsado, para enseñar «Creando…» en ese
   const spanish = country === DEFAULT_COUNTRY;
   const known = record?.vehicle;
   // En una ficha conocida el DNI vacío mantiene el guardado.
@@ -29,6 +30,8 @@ export default function VehicleForm({ lookup, create, busy }) {
         create({
           plate, country, owner_dni: dni.toUpperCase().replace(/[\s-]/g, '') || undefined, owner_email: data.get('owner_email').trim(),
           make: data.get('make') || undefined, color: data.get('color') || undefined, year: Number(data.get('year')) || undefined,
+          // Botón pulsado: semi-manual (foto de la banda + pie de rey) o automática (vídeo de la banda con la linterna).
+          review_mode: (event.nativeEvent.submitter?.value ?? mode) === 'automatic' ? 'automatic' : 'semi_manual',
         });
       }
       return;
@@ -109,8 +112,21 @@ export default function VehicleForm({ lookup, create, busy }) {
         )}
       </div>
       {!record && <p className="hint">{spanish ? t('vehicle_hint') : t('plate_foreign', { country: countryName(country, lang) })}</p>}
+      {record && <p className="hint">{t('review_mode_hint')}</p>}
       <BottomBar>
-        <button disabled={busy || (record && !dniOk)}>{busy ? t('creating') : record ? t('create') : t('continue')}</button>
+        {record ? (
+          <>
+            <button name="review_mode" value="semi_manual" className="secondary" disabled={busy || !dniOk}
+              onClick={() => setMode('semi_manual')}>
+              {busy && mode === 'semi_manual' ? t('creating') : t('start_semi_manual')}
+            </button>
+            <button name="review_mode" value="automatic" disabled={busy || !dniOk} onClick={() => setMode('automatic')}>
+              {busy && mode === 'automatic' ? t('creating') : t('start_automatic')}
+            </button>
+          </>
+        ) : (
+          <button disabled={busy}>{t('continue')}</button>
+        )}
       </BottomBar>
     </form>
   );

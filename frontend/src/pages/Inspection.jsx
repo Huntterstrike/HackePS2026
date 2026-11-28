@@ -186,6 +186,7 @@ export default function Inspection() {
   }
 
   // Cada archivo se sube al momento sin bloquear la pantalla; el análisis llega después por polling.
+  // Devuelve la respuesta del backend (el vídeo de la banda trae los mm) o undefined si falla.
   async function upload(key, suffix, file, fields = {}) {
     const preview = URL.createObjectURL(file);
     const setSlot = (state) => setSlots((current) => ({ ...current, [key]: { preview, state } }));
@@ -197,10 +198,12 @@ export default function Inspection() {
     data.set('file', file);
     for (const [name, value] of Object.entries(fields)) data.set(name, value);
     try {
-      if (key === 'video' && import.meta.env.MODE !== 'mock') await uploadWalkaround(base, file);
-      else await request(base + suffix, { method: 'POST', body: data });
+      const result = key === 'video' && import.meta.env.MODE !== 'mock'
+        ? await uploadWalkaround(base, file)
+        : await request(base + suffix, { method: 'POST', body: data });
       setSlot('done');
       if (key === 'video') await reload();
+      return result;
     } catch (failure) {
       setSlot('error');
       setError(failure);
@@ -239,6 +242,7 @@ export default function Inspection() {
   } else if (step < VIDEO_STEP) {
     const code = codes[step - 1];
     content = <WheelStep key={step} code={code} depth={inspection.tyres.find((tyre) => tyre.code === code)?.depth}
+      auto={inspection.review_mode === 'automatic'}
       threshold={inspection.threshold_mm ?? 1.6} slots={slots} upload={upload} busy={busy} back={back}
       dictate={(file) => dictate(code, file)} save={(depth, source) => saveWheel(code, depth, source)}
       goTo={(code) => { const target = codes.indexOf(code) + 1; setDirection(target < step ? 'back' : 'forward'); setStep(target); }} />;

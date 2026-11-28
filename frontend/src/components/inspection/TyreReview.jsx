@@ -12,6 +12,10 @@ export default function TyreReview({ tyre, busy, save }) {
     <article className="tile">
       <h3><span className="wheel-code">{code}</span> {t(code)}</h3>
       <p className="hint">{tyre.spec?.raw_text}</p>
+      {depth?.source === 'video_auto' && (
+        <p className="hint"><span className="estimate-badge">{t('estimated_video')}</span>{' '}
+          {depth.estimate?.confidence_label && t('confidence_of', { confidence: t('confidence_' + depth.estimate.confidence_label) })}</p>
+      )}
       {depth && <><DepthBadge depth={depth} /><DepthMeter depth={depth} /></>}
       <form onSubmit={(event) => {
         event.preventDefault();
