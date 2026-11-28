@@ -12,6 +12,8 @@ Firebase Hosting sirve React y reenvía `/api/**` al servicio `rodi-api` de Clou
 
 ## Publicación
 
+El proyecto compartido tiene dos destinos de Hosting, `short` para `rodi-vision.web.app` y `original` para la URL inicial. Ambos publican la misma app. Para desplegar solo el sitio breve usa `--only hosting:short`. Si usas otro proyecto, asigna sus sitios con `firebase target:apply hosting`.
+
 Con Artifact Registry y los servicios habilitados, ejecuta desde la raíz:
 
 ```powershell
