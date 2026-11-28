@@ -485,6 +485,17 @@ def report_tyre(tyre: dict) -> dict:
     }
 
 
+def report_damage(damage: dict) -> dict:
+    """Daño del informe: lo que ve el cliente y, para el modelo 3D, la zona de la pieza y la primera captura."""
+    view = next(iter(damage.get("evidence_views") or []), None)
+    return {
+        **{key: damage.get(key) for key in ("id", "part", "type", "severity", "description")},
+        "location": damage.get("location") or (damage.get("gemini_review") or {}).get("location"),
+        "evidence": {"storage_path": view["storage_path"], "bbox": view.get("bbox")}
+        if view and view.get("storage_path") else None,
+    }
+
+
 def confirm_response(row: dict) -> dict:
     return {"public_url": f"/r/{row['report_token']}", "pdf_url": None, "delivery": row.get("delivery")}
 
@@ -497,10 +508,7 @@ def confirm(plate: str, payload: ConfirmInspection, background_tasks: Background
         view = inspection_view(row)
         if view["status"] != "ready_for_review":
             fail(409, "inspection_incomplete", "Completa las cuatro ruedas y el vídeo.")
-        damages = [
-            {key: damage.get(key) for key in ("part", "type", "severity", "description")}
-            for damage in view["damages"] if damage.get("confirmed")
-        ]
+        damages = [report_damage(damage) for damage in view["damages"] if damage.get("confirmed")]
         tyres = [report_tyre(tyre) for tyre in view["tyres"]]
         report = {
             "vehicle": {key: view["vehicle"][key] for key in ("make", "model")},
@@ -533,4 +541,19 @@ def get_report(token: str):
     row = first(db().table("inspections").select("report").eq("report_token", token).limit(1).execute().data)
     if not row:
         fail(404, "report_not_found", "Informe no encontrado.")
-    return row["report"]
+    report = row["report"]
+    # Las capturas de los daños están en un bucket privado: se firman al abrir el informe (caducan).
+    paths = sorted({d["evidence"]["storage_path"] for d in report.get("damages", []) if d.get("evidence")})
+    urls = {}
+    if paths:
+        try:
+            urls = {item["path"]: item.get("signedURL") or item.get("signedUrl")
+                    for item in bucket().create_signed_urls(paths, config.SIGNED_URL_TTL)}
+        except StorageApiError:
+            urls = {}  # sin fotos, el informe se sigue viendo
+    report["damages"] = [
+        {**damage, "evidence": {"url": urls.get(damage["evidence"]["storage_path"]), "bbox": damage["evidence"]["bbox"]}
+         if damage.get("evidence") else None}
+        for damage in report.get("damages", [])
+    ]
+    return report
