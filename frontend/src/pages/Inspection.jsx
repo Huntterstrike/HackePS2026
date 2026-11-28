@@ -32,8 +32,20 @@ function remember(value) {
 }
 // Desde la lista de hoy: retoma la inspección de esa matrícula (la revisión si ya está lista).
 export function resumeInspection(item) {
-  remember({ plate: item.plate, country: item.country, step: item.status === 'ready_for_review' ? REVIEW_STEP : 1,
-    briefed: true, confirmedId: item.report_url ? item.id : undefined });
+  // El paso se calcula al cargar la inspección: donde se dejó, no siempre desde la primera rueda.
+  remember({ plate: item.plate, country: item.country, step: 'auto', briefed: true,
+    confirmedId: item.report_url ? item.id : undefined, reportUrl: item.report_url ?? undefined });
+}
+
+// Primer paso pendiente: la primera rueda sin sus dos fotos o sin profundidad; si están las cuatro, el vídeo;
+// y la revisión si ya está lista.
+function pendingStep(inspection) {
+  if (inspection.status === 'ready_for_review') return REVIEW_STEP;
+  const missing = codes.findIndex((code) => {
+    const tyre = inspection.tyres.find((item) => item.code === code);
+    return !(tyre?.photos?.sidewall && tyre?.photos?.tread && tyre?.depth);
+  });
+  return missing === -1 ? VIDEO_STEP : missing + 1;
 }
 
 // Tras recargar no hay previsualizaciones: se marcan como hechas las fotos y el vídeo que ya tiene el backend.
@@ -83,11 +95,15 @@ export default function Inspection() {
       .then((value) => {
         setInspection(value);
         setSlots(slotsFrom(value));
-        setStep(saved.step);
+        setStep(saved.step === 'auto' ? pendingStep(value) : saved.step);
         setBriefed(saved.briefed);
         setCountry(saved.country);
       })
-      .catch(forgetInspection)
+      .catch(() => {
+        forgetInspection();
+        // Una confirmada que no se puede cargar se abre en su informe, no en el formulario de matrícula.
+        if (saved.reportUrl) window.location.assign(saved.reportUrl);
+      })
       .finally(() => setResuming(false));
   }, []);
 
