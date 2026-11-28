@@ -1,6 +1,7 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { useT } from '../../i18n';
 import { displayedDamage } from '../../localizedCopy';
+import DamagePhoto from './DamagePhoto';
 import { damageLevel, hasAnchor } from './damage';
 
 // three.js solo se descarga al abrir un informe.
@@ -29,11 +30,7 @@ export default function DamageList({ damages: confirmed, vehicle }) {
               <span className={'comic-title ' + damageLevel(current)}>{t('level_' + damageLevel(current))}</span>
               <button type="button" className="comic-close" aria-label={t('close')} onClick={() => setSelected(null)}>✕</button>
               {current.evidence?.url && (
-                <div className="damage-photo">
-                  <img src={current.evidence.url} alt={t('damage_photo', { description: current.description })} />
-                  {box && <span className="damage-box" style={{ left: box[0] * 100 + '%', top: box[1] * 100 + '%',
-                    width: box[2] * 100 + '%', height: box[3] * 100 + '%' }} />}
-                </div>
+                <DamagePhoto url={current.evidence.url} bbox={box} alt={t('damage_photo', { description: current.description })} />
               )}
               <p>{current.description}</p>
             </>
@@ -50,11 +47,7 @@ export default function DamageList({ damages: confirmed, vehicle }) {
           {current && !hasAnchor(current) && (
             <figure className="damage-card" aria-live="polite">
               {current.evidence?.url && (
-                <div className="damage-photo">
-                  <img src={current.evidence.url} alt={t('damage_photo', { description: current.description })} />
-                  {box && <span className="damage-box" style={{ left: box[0] * 100 + '%', top: box[1] * 100 + '%',
-                    width: box[2] * 100 + '%', height: box[3] * 100 + '%' }} />}
-                </div>
+                <DamagePhoto url={current.evidence.url} bbox={box} alt={t('damage_photo', { description: current.description })} />
               )}
               <figcaption><span className={'level-dot ' + damageLevel(current)} />{current.description}</figcaption>
             </figure>
