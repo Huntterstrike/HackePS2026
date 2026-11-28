@@ -92,6 +92,30 @@ def test_sin_paddleocr_instalado_el_dot_queda_sin_verificar():
     assert a.spec.width_mm == 205  # la medida no se pierde
 
 
+def test_modelo_de_confianza_sin_ocr_conserva_el_dot_con_aviso():
+    # Nube sin PaddleOCR + gemini-pro-latest (10/12 DOT sin inventar ninguno en las pruebas).
+    def no_paddle(image):
+        raise ImportError("No module named 'paddleocr'")
+
+    a = analysis({**REPLY, "dot_date": "4617"})
+    verify_dot(a, IMAGE, ocr_texts=no_paddle, today=TODAY, trust_ai_dot=True)
+    assert (a.spec.dot.week, a.spec.dot.year) == (46, 2017)
+    assert "dot_from_ai" in a.spec.warnings and "dot_unverified" not in a.spec.warnings
+
+
+def test_modelo_de_confianza_pero_el_ocr_lee_otra_fecha():
+    a = analysis({**REPLY, "dot_date": "4817"})
+    verify_dot(a, IMAGE, ocr_texts=ocr_returning("(4617)"), today=TODAY, trust_ai_dot=True)
+    assert (a.spec.dot.week, a.spec.dot.year) == (46, 2017) and "dot_read_by_ocr" in a.spec.warnings
+
+
+def test_que_modelos_son_de_confianza():
+    from ai.tyres.gemini import trusted_for_dot
+
+    assert trusted_for_dot("gemini-pro-latest") and trusted_for_dot("gemini-3.1-pro-preview")
+    assert not trusted_for_dot("gemini-3.1-flash-lite") and not trusted_for_dot("gemini-3.8-flash")
+
+
 def test_palabras_no_se_convierten_en_fechas():
     # IMG_5499: "SILICA" pasaba a "5111CA" y salía DOT 51/2011.
     from ai.tyres.sidewall_ai import dot_codes_in_texts
