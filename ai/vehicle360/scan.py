@@ -1,0 +1,137 @@
+import argparse
+import json
+import math
+from pathlib import Path
+
+import cv2
+
+from ai.vehicle360.detector import DAMAGE_TYPES, Observation, Segmenter, assign_part, merge
+from ai.vehicle360.fetch_models import DEFAULT_MODELS
+
+
+def iter_frames(video_path, sample_fps):
+    capture = cv2.VideoCapture(str(video_path))
+    try:
+        if not capture.isOpened():
+            raise ValueError(f"No s'ha pogut obrir el vídeo: {video_path}")
+        native_fps = capture.get(cv2.CAP_PROP_FPS)
+        if not math.isfinite(native_fps) or native_fps <= 0:
+            raise ValueError("La freqüència de fotogrames del vídeo no és vàlida.")
+        interval = 1 / min(sample_fps, native_fps)
+        next_sample = 0
+        index = 0
+        while capture.grab():
+            estimated_seconds = index / native_fps
+            if estimated_seconds + 1e-6 >= next_sample:
+                ok, frame = capture.retrieve()
+                if ok:
+                    timestamp = capture.get(cv2.CAP_PROP_POS_MSEC) / 1000
+                    seconds = timestamp if math.isfinite(timestamp) and timestamp > 0 else estimated_seconds
+                    yield index, seconds, frame
+                next_sample += interval
+            index += 1
+    finally:
+        capture.release()
+
+
+def infer_video(video_path, output, damage_model, part_model, fps, confidence, part_confidence, size):
+    output.mkdir(parents=True, exist_ok=False)
+    frames = output / "frames"
+    frames.mkdir()
+    tracks = []
+    frames_analyzed = 0
+    for index, seconds, frame in iter_frames(video_path, fps):
+        frames_analyzed += 1
+        inputs, transform = Segmenter.prepare(frame, size)
+        candidates, _ = damage_model.detect(inputs, confidence)
+        if not candidates:
+            continue
+
+        panels, prototypes = part_model.detect(inputs, part_confidence)
+        frame_name = f"{index:06d}.jpg"
+        observations = []
+        for damage in candidates:
+            bbox = transform.normalized(damage.box)
+            if bbox[2] <= 0 or bbox[3] <= 0:
+                continue
+            part = assign_part(damage.box, panels, prototypes, inputs.shape[2:])
+            observations.append(Observation(seconds, damage, part, frame_name, bbox))
+        for observation in observations:
+            merge(tracks, observation)
+        if any(track.best.frame == frame_name for track in tracks):
+            ok, jpeg = cv2.imencode(".jpg", frame)
+            if not ok:
+                raise RuntimeError("No s'ha pogut desar el fotograma.")
+            (frames / frame_name).write_bytes(jpeg.tobytes())
+
+    if not frames_analyzed:
+        raise ValueError("El vídeo no conté fotogrames que es puguin llegir.")
+
+    selected_frames = {track.best.frame for track in tracks}
+    for path in frames.glob("*.jpg"):
+        if path.name not in selected_frames:
+            path.unlink()
+
+    damages = []
+    for index, track in enumerate(sorted(tracks, key=lambda track: track.best.seconds), 1):
+        observation = track.best
+        damage = observation.damage
+        damages.append({
+            "id": f"dmg_{index:03d}",
+            "type": DAMAGE_TYPES[damage.label],
+            "model_class": damage.label,
+            "part": observation.part,
+            "severity": None,
+            "confidence": round(damage.score, 4),
+            "source": "auto",
+            "confirmed": False,
+            "evidence": {
+                "timestamp_s": round(observation.seconds, 3),
+                "frame_url": f"frames/{observation.frame}",
+                "bbox": [round(coordinate, 5) for coordinate in observation.bbox],
+            },
+        })
+    return {"frames_analyzed": frames_analyzed, "damages": damages}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Detecció local de danys en un vídeo 360°.")
+    parser.add_argument("video", type=Path)
+    parser.add_argument("--output", type=Path, required=True, help="Directori nou per al JSON i els fotogrames.")
+    parser.add_argument("--models", type=Path, default=DEFAULT_MODELS)
+    parser.add_argument("--fps", type=float, default=2)
+    parser.add_argument("--size", type=int, default=640, help="Mida del costat més llarg en píxels.")
+    parser.add_argument("--confidence", type=float, default=0.35)
+    parser.add_argument("--part-confidence", type=float, default=0.3)
+    args = parser.parse_args()
+    if not args.video.is_file():
+        parser.error("El vídeo no existeix.")
+    if not math.isfinite(args.fps) or args.fps <= 0:
+        parser.error("--fps ha de ser un nombre positiu finit.")
+    if not 0 < args.confidence < 1 or not 0 < args.part_confidence < 1:
+        parser.error("El llindar de confiança ha d'estar entre 0 i 1.")
+
+    if args.size < 320 or args.size > 1280 or args.size % 32:
+        parser.error("--size ha de ser múltiple de 32 entre 320 i 1280.")
+
+    for name in ("car_damage_seg.onnx", "car_parts_seg.onnx"):
+        if not (args.models / name).is_file():
+            parser.error("Falten els models. Executa python -m ai.vehicle360.fetch_models.")
+
+    try:
+        damage = Segmenter(args.models / "car_damage_seg.onnx")
+        parts = Segmenter(args.models / "car_parts_seg.onnx")
+        result = infer_video(args.video, args.output, damage, parts, args.fps,
+                             args.confidence, args.part_confidence, args.size)
+        result["settings"] = {
+            "fps": args.fps, "size": args.size, "confidence": args.confidence,
+            "part_confidence": args.part_confidence,
+        }
+        (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    except (OSError, RuntimeError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+    print(f"{result['frames_analyzed']} fotogrames, {len(result['damages'])} candidats. {args.output}")
+
+
+if __name__ == "__main__":
+    main()

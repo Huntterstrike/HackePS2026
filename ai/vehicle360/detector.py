@@ -1,0 +1,188 @@
+import ast
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+import onnxruntime as ort
+
+
+DAMAGE_TYPES = {
+    "crack": "crack",
+    "dent": "dent",
+    "glass shatter": "broken_part",
+    "lamp broken": "broken_part",
+    "scratch": "scratch",
+    "tire flat": "other",
+}
+VEHICLE_PARTS = {
+    "back_bumper": "rear_bumper",
+    "back_glass": "rear_window",
+    "back_left_door": "rear_left_door",
+    "back_left_light": "taillight_left",
+    "back_right_door": "rear_right_door",
+    "back_right_light": "taillight_right",
+    "front_bumper": "front_bumper",
+    "front_glass": "windshield",
+    "front_left_door": "front_left_door",
+    "front_left_light": "headlight_left",
+    "front_right_door": "front_right_door",
+    "front_right_light": "headlight_right",
+    "hood": "hood",
+    "left_mirror": "left_mirror",
+    "right_mirror": "right_mirror",
+    "tailgate": "trunk",
+    "trunk": "trunk",
+}
+
+
+@dataclass(frozen=True)
+class Box:
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+
+    def xywh(self):
+        return self.x1, self.y1, self.x2 - self.x1, self.y2 - self.y1
+
+    def iou(self, other):
+        width = max(0, min(self.x2, other.x2) - max(self.x1, other.x1))
+        height = max(0, min(self.y2, other.y2) - max(self.y1, other.y1))
+        intersection = width * height
+        if not intersection:
+            return 0.0
+        _, _, width_a, height_a = self.xywh()
+        _, _, width_b, height_b = other.xywh()
+        return intersection / (width_a * height_a + width_b * height_b - intersection)
+
+
+@dataclass(frozen=True)
+class Detection:
+    label: str
+    score: float
+    box: Box
+    coefficients: np.ndarray | None = None
+
+
+@dataclass(frozen=True)
+class FrameTransform:
+    width: int
+    height: int
+    left: int
+    top: int
+
+    def normalized(self, box):
+        x1, x2 = np.clip((np.array([box.x1, box.x2]) - self.left) / self.width, 0, 1)
+        y1, y2 = np.clip((np.array([box.y1, box.y2]) - self.top) / self.height, 0, 1)
+        return tuple(map(float, (x1, y1, x2 - x1, y2 - y1)))
+
+
+class Segmenter:
+    def __init__(self, path: Path):
+        options = ort.SessionOptions()
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+        options.intra_op_num_threads = min(4, os.cpu_count() or 1)
+        self.session = ort.InferenceSession(
+            str(path), sess_options=options, providers=["CPUExecutionProvider"]
+        )
+        self.input_name = self.session.get_inputs()[0].name
+        self.labels = ast.literal_eval(self.session.get_modelmeta().custom_metadata_map["names"])
+
+    @staticmethod
+    def prepare(frame, size):
+        height, width = frame.shape[:2]
+        ratio = size / max(height, width)
+        resized_w = max(1, round(width * ratio))
+        resized_h = max(1, round(height * ratio))
+        pad_w, pad_h = -resized_w % 32, -resized_h % 32
+        left, top = pad_w // 2, pad_h // 2
+        resized = cv2.resize(frame, (resized_w, resized_h), interpolation=cv2.INTER_LINEAR)
+        padded = cv2.copyMakeBorder(
+            resized, top, pad_h - top, left, pad_w - left, cv2.BORDER_CONSTANT, value=(114,) * 3
+        )
+        rgb = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB)
+        inputs = np.ascontiguousarray(rgb.transpose(2, 0, 1)[None], dtype=np.float32)
+        inputs /= 255.0
+        return inputs, FrameTransform(resized_w, resized_h, left, top)
+
+    def detect(self, inputs, confidence):
+        rows, protos = self.session.run(None, {self.input_name: inputs})
+        rows = rows[0].T
+        scores = rows[:, 4:4 + len(self.labels)]
+        classes = scores.argmax(axis=1)
+        best = scores.max(axis=1)
+        detections = []
+        for class_id in np.unique(classes[best > confidence]):
+            selected = np.flatnonzero((classes == class_id) & (best > confidence))
+            xywh = rows[selected, :4].copy()
+            xywh[:, :2] -= xywh[:, 2:] / 2
+            keep = cv2.dnn.NMSBoxes(xywh.tolist(), best[selected].tolist(), confidence, 0.5)
+            for index in np.asarray(keep).reshape(-1):
+                x, y, w, h = map(float, xywh[index])
+                detections.append(Detection(
+                    self.labels[int(class_id)], float(best[selected[index]]),
+                    Box(x, y, x + w, y + h), rows[selected[index], 4 + len(self.labels):],
+                ))
+        return detections, protos[0]
+
+
+def assign_part(box, panels, protos, input_shape):
+    height, width = input_shape
+    proto_h, proto_w = protos.shape[1:]
+    fractions = np.array([0.25, 0.5, 0.75])
+    _, _, box_w, box_h = box.xywh()
+    x, y = np.meshgrid(box.x1 + fractions * box_w, box.y1 + fractions * box_h)
+    x, y = x.ravel(), y.ravel()
+    grid_x = np.clip((x * proto_w / width).astype(int), 0, proto_w - 1)
+    grid_y = np.clip((y * proto_h / height).astype(int), 0, proto_h - 1)
+    samples = protos[:, grid_y, grid_x]
+
+    strongest = 0.0
+    part = None
+    for panel in panels:
+        bounds = panel.box
+        inside_box = (x >= bounds.x1) & (x <= bounds.x2) & (y >= bounds.y1) & (y <= bounds.y2)
+        if panel.coefficients is None or not inside_box.any():
+            continue
+        coverage = np.mean(inside_box & (panel.coefficients @ samples > 0))
+        score = coverage * panel.score
+        if coverage >= 4 / 9 and score > strongest:
+            strongest = score
+            part = VEHICLE_PARTS.get(panel.label)
+    return part
+
+
+@dataclass(frozen=True)
+class Observation:
+    seconds: float
+    damage: Detection
+    part: str | None
+    frame: str
+    bbox: tuple[float, float, float, float] = ()
+
+
+@dataclass
+class Track:
+    last: Observation
+    best: Observation
+
+
+def merge(tracks, observation):
+    compatible = [
+        track for track in tracks
+        if 0 < observation.seconds - track.last.seconds <= 2
+        and track.last.damage.label == observation.damage.label
+        and (track.last.part is None or observation.part is None or track.last.part == observation.part)
+    ]
+    match = max(compatible, key=lambda track: track.last.damage.box.iou(observation.damage.box),
+                default=None)
+    if match is None or match.last.damage.box.iou(observation.damage.box) < 0.25:
+        tracks.append(Track(observation, observation))
+        return
+    match.last = observation
+    if (observation.part is not None, observation.damage.score) > (
+        match.best.part is not None, match.best.damage.score
+    ):
+        match.best = observation
