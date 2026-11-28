@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { request } from '../api';
 import { useT } from '../i18n';
+import BottomBar from '../components/common/BottomBar';
 import CarMap from '../components/inspection/CarMap';
 import DamageList from '../components/report/DamageList';
 import TyreList from '../components/report/TyreList';
 
 const BOOKING_URL = 'https://www.rodi.es/cita-previa/';
 
-// Informe público para el cliente (/r/{token}).
-export default function Report({ token }) {
+// Informe público para el cliente (/r/{token}). home: lo abre un técnico con sesión, que puede volver al inicio.
+export default function Report({ token, home }) {
   const { t } = useT();
   const [state, setState] = useState({});
   useEffect(() => {
@@ -52,6 +53,7 @@ export default function Report({ token }) {
               : <DamageList damages={report.damages} />}
           </section>
         )}
+      {home && <BottomBar><a className="button secondary" href="/">{t('back_home')}</a></BottomBar>}
     </>
   );
 }

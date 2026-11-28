@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Auth0Provider, useAuth0 } from '@auth0/auth0-react';
 import { setSession } from './api';
-import { listenForCallback, logout as auth0Logout, redirectUri } from './auth0';
+import { App as NativeApp } from '@capacitor/app';
+import { NATIVE, listenForCallback, logout as auth0Logout, redirectUri } from './auth0';
 import { LangContext, initialLang } from './i18n';
 import Shell from './components/common/Shell';
 import Home from './pages/Home';
@@ -48,6 +49,12 @@ function App() {
   }, [technician]);
   // En la APK, el login vuelve por un enlace es.rodi.vision://… (ver auth0.js).
   useEffect(() => (auth ? listenForCallback(auth) : undefined), []);
+  // En la APK, el botón atrás de Android vuelve a la página anterior (p. ej. del informe al inicio); sin historial, sale.
+  useEffect(() => {
+    if (!NATIVE) return undefined;
+    const listener = NativeApp.addListener('backButton', ({ canGoBack }) => (canGoBack ? history.back() : NativeApp.exitApp()));
+    return () => listener.then((handle) => handle.remove());
+  }, []);
   // En el render, para que la primera petición ya lleve la sesión.
   setSession(technician, auth?.isAuthenticated ? () => auth.getAccessTokenSilently() : null);
 
@@ -70,7 +77,7 @@ function App() {
   const reportPath = window.location.pathname.match(/^\/r\/([\w-]+)\/?$/);
   const signedIn = technician && (!auth || auth.isAuthenticated);
   let page;
-  if (reportPath) page = <Report token={reportPath[1]} />;
+  if (reportPath) page = <Report token={reportPath[1]} home={Boolean(signedIn)} />;
   else if (auth?.isLoading) page = <p className="intro" role="status">…</p>;
   else if (!signedIn) page = <Login auth={auth} onLogin={login} />;
   else if (!inspecting) page = <Home technician={technician} onStart={() => setInspecting(true)} />;
