@@ -33,7 +33,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 | `PATCH /api/v1/vehicles/{plate}/damages/{damage_id}` | `{confirmed: boolean}` | `200 Damage` |
 | `POST /api/v1/vehicles/{plate}/confirm` | `{send: boolean}` | `200 {public_url, pdf_url, delivery}`; idempotente. Con `send: true` envía el informe por n8n |
 | `POST /api/v1/vehicles/{plate}/send` | — | `202 {public_url, pdf_url, delivery}`: reenvía el informe por n8n |
-| `GET /api/v1/reports/{token}` | — | `200 {vehicle: {make, model}, summary, tyres: [{code, depth}], damages: [{part, type, severity, description}], technician: {name} \| null}` |
+| `GET /api/v1/reports/{token}` | — | `200 {vehicle: {make, model}, summary, tyres: [{code, depth, spec: {raw_text, brand, model, dot} | null, sidewall_condition: {status, findings: [{type, severity, description}]} | null}], damages: [{part, type, severity, description}], technician: {name} \| null}` |
 
 `Inspection` en v2:
 
@@ -57,7 +57,10 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
     "new_code": "205/55 R16 91V DOT 3423",
     "matches": true,
     "error": null,
-    "warnings": []
+    "warnings": [],
+    "sidewall_condition": { "status": "ok | warning | damaged | unknown", "findings": [{ "type": "crack", "severity": "medium", "description": "…", "bbox": [0.1, 0.2, 0.3, 0.1] }], "source": "gemini", "warnings": [] },
+    "text_bbox": [0.3, 0.4, 0.2, 0.05],
+    "dot_bbox": null
   }],
   "video": { "id": "…", "analysis_status": "done" },
   "damages": [{ "id": "…", "part": "front_bumper", "type": "scratch", "severity": "low", "description": "…", "confidence": 0.81, "confirmed": false }],
@@ -81,7 +84,7 @@ Cómo lo resuelve el backend:
 - La inspección vive en la tabla `inspections` de Supabase; `make`, `model` e `history` salen de `vehicles` y `vehicle_history`, y pueden venir a `null` o vacíos si la matrícula no está en la base de datos.
 - Las fotos se guardan en `inspection_photos` (una por rueda y vista; repetir una vista la sustituye y conserva su `id`). Cuando la rueda tiene las dos, se crea un trabajo en `tyre_jobs` con `image_path` = flanco y `tread_image_path` = banda (ver Cola de neumáticos). Si se repite una foto, los trabajos anteriores de esa rueda que el worker aún no había cogido se anulan (`failed`, `error: "superseded"`) y manda el último.
 - La rueda está en `pending` hasta tener las dos fotos, en `analysing` mientras el trabajo está `pending` o `processing`, y en `done` cuando termina. Si el worker falla o no puede medir, la rueda pasa igualmente a `done` con `spec` o `depth` a `null`, y `error` o `warnings` rellenos, para que el mecánico la complete a mano.
-- `previous_code`, `new_code` y `matches` comparan el código leído con el de la última visita (`matches` es `null` si no había). `warnings` reúne los avisos del worker (`spec.warnings` y `depth.warnings`), por ejemplo `low_quality_image`, para pedir repetir la foto.
+- `previous_code`, `new_code` y `matches` comparan el código leído con el de la última visita (`matches` es `null` si no había). Se compara solo la medida: el DOT no cuenta (migración `10_tyre_code_ignores_dot.sql`). `warnings` reúne los avisos del worker (`spec.warnings` y `depth.warnings`), por ejemplo `low_quality_image`, para pedir repetir la foto.
 - Una profundidad corregida con `PATCH` gana a la del worker y lleva `source: "manual"`. Semáforo de la profundidad mínima: `< 1.6 mm` ilegal, `< 3` cambiar, `< 4` planificar, resto ok.
 - El vídeo sigue con el mock de `ai/vehicle360`: se analiza al momento y el archivo se descarta (ver la propuesta del vídeo 360° más abajo).
 - La inspección pasa a `ready_for_review` cuando las 4 ruedas y el vídeo están en `done`.
@@ -101,6 +104,15 @@ El técnico se identifica al abrir la app acercando su tarjeta NFC al móvil, o 
 Los técnicos están en la tabla `technicians` (seed: `tec_1`, Gaizka, PIN `1234`). El frontend envía la cabecera `X-Technician-Id` en cada petición, también con Auth0 mientras el backend no valide el JWT, y el backend la guarda en `Inspection.technician = {id, name}` al crear la inspección. El informe público incluye `technician: {name}`.
 
 **Con Auth0 (premio del patrocinador, pendiente en el backend: todavía no valida el JWT):** el técnico inicia sesión con Auth0 Universal Login y cada petición lleva `Authorization: Bearer <access token>`. El backend validará el JWT (issuer `https://{AUTH0_DOMAIN}/`, audience `AUTH0_AUDIENCE`). Después, `POST /auth/nfc` comprobará que el UID coincide con el `app_metadata.nfc_uid` del usuario autenticado: Auth0 autentica y el NFC demuestra que el técnico está delante del coche. Hoy `/auth/nfc` solo busca el UID en `technicians` e ignora el token.
+
+## Worker real de neumáticos (ai/tyres)
+
+Cada rueda expone, además de `spec` (con `brand` y `model`), lo que devuelve el worker de Eric:
+
+- `sidewall_condition`: `status` `ok | warning | damaged | unknown` (`unknown` = el flanco no se ve bien; nunca `ok` sin verlo) y `findings` con `type` (`crack | cut | bulge | puncture | abrasion | other`), `severity`, `description` y `bbox` `[x, y, w, h]` 0–1 sobre la foto del flanco.
+- `text_bbox` / `dot_bbox`: dónde están la medida y el DOT en la foto del flanco (0–1), para pintarlos.
+- `warnings` que el front debe enseñar: `size_not_read` (repetir la foto del flanco o meter la medida a mano), `dot_unverified` ("DOT sin confirmar, revísalo"), `dot_read_by_ocr` (informativo).
+- El worker no mide `depth`: la profundidad la dicta el operario con el pie de rey.
 
 ## Envío del informe por n8n (implementado en el backend)
 
@@ -152,9 +164,9 @@ Los datos de contacto salen de `vehicles.owner_name`, `owner_email`, `owner_phon
 
 ## Cola de neumáticos (Supabase)
 
-Esquema en [`supabase/migrations/`](../supabase/migrations/) (de `01_` a `07_`). Fotos en el bucket privado `tyre-images`; la cola es la tabla `tyre_jobs`.
+Esquema en [`supabase/migrations/`](../supabase/migrations/) (de `01_` a `10_`). Fotos en el bucket privado `tyre-images`; la cola es la tabla `tyre_jobs`.
 
-**Un solo worker contra HackEPS26 a la vez.** La cola es compartida por todo el equipo: si alguien deja el `fake_worker` encendido, compite con el worker real y le roba trabajos (los resultados falsos se mezclan con los reales).
+**Un solo worker contra HackEPS26 a la vez.** La cola es compartida por todo el equipo: el worker real es `ai/tyres/worker.py`. El `fake_worker` se ha borrado; si alguien tiene una copia antigua encendida, compite con el real y mete resultados simulados (`result.worker = "fake"`).
 
 ### Front → backend (escaneo suelto, para pruebas)
 
@@ -172,7 +184,7 @@ El worker usa el cliente de Supabase con la service key y llama a tres funciones
 
 1. `claim_tyre_job()` → lista con 0 o 1 trabajo, que pasa a `processing`. Es atómico: varios workers no cogen el mismo. Un trabajo en `processing` más de 5 min vuelve a estar disponible.
 2. Descarga `image_path` (flanco) y, si viene, `tread_image_path` (banda) del bucket `tyre-images` y ejecuta el modelo. El trabajo trae `plate`, `position` y `previous_code`. Los trabajos de `/tyres/scans` solo tienen `image_path`; los de una inspección llevan `inspection_id`.
-3. `complete_tyre_job(p_id, p_new_code, p_matches?, p_confidence?, p_result?)` → `done`. Si `p_matches` no se pasa, la BD compara `p_new_code` con `previous_code` ignorando espacios y mayúsculas.
+3. `complete_tyre_job(p_id, p_new_code, p_matches?, p_confidence?, p_result?)` → `done`. Si `p_matches` no se pasa, la BD compara `p_new_code` con `previous_code` ignorando espacios, mayúsculas y el DOT (`… DOT 3423`).
    O bien `fail_tyre_job(p_id, p_error)` → `failed`.
 
 Para la inspección v2, `p_result = {spec, depth}` con los modelos de `ai/tyres` tal cual:
@@ -196,7 +208,7 @@ if jobs:
                                  "p_result": {"spec": spec.model_dump(), "depth": depth.model_dump()}}).execute()
 ```
 
-Referencia ejecutable: `backend/tools/fake_worker.py`.
+Referencia ejecutable: `ai/tyres/worker.py` (`--local flanco.jpg banda.jpg` para probar sin tocar la cola).
 
 ## Propuesta: vídeo 360° (pendiente de acordar con Josep)
 

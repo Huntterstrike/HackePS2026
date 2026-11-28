@@ -16,10 +16,11 @@ python -m venv .venv
 
 En macOS o Linux, usa `.venv/bin/python` en los dos últimos comandos. La API expone OpenAPI en [localhost:8000/docs](http://localhost:8000/docs). Necesita un `.env` en la raíz con las claves de Supabase; detalles en el [README del backend](backend/README.md).
 
-**Terminal 1b, worker de neumáticos** (hasta que esté el de Eric, el falso analiza las fotos):
+**Terminal 1b, worker de neumáticos** (el real de Eric, `ai/tyres/`; necesita `GEMINI_API_KEY` en el `.env`):
 
 ```powershell
-.venv\Scripts\python.exe -m backend.tools.fake_worker
+.venv\Scripts\python.exe -m pip install -r ai/tyres/requirements.txt
+.venv\Scripts\python.exe -m ai.tyres.worker
 ```
 
 La cola de Supabase es compartida por todo el equipo: basta **un worker encendido para todos**. Si ya hay uno, no arranques otro.
