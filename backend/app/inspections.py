@@ -15,6 +15,7 @@ from secrets import token_urlsafe
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, Header, Request, UploadFile
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from storage3.exceptions import StorageApiError
 
@@ -24,6 +25,8 @@ from backend.app.auth import technician_by_id
 from backend.app.caliper import AUDIO_TYPES, MAX_AUDIO_BYTES, transcribe
 from backend.app.common import db, fail, first, normalize_document, normalize_plate, valid_dni
 from backend.app.delivery import request_delivery
+from backend.app.report_content import bodywork_text, local_date, report_damages, undamaged_groups
+from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url
 from backend.app.rules import below_threshold, report_summary, tread_result, with_wear_map
 from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_image
 from backend.app.walkaround import (
@@ -42,6 +45,10 @@ COLORS = ("white", "black", "grey", "silver", "blue", "red", "green", "yellow", 
 JOB_FIELDS = "id,position,status,previous_code,new_code,matches,confidence,result,error,created_at"
 
 
+class Conditions(BaseModel):
+    wet: bool | None = None  # inspección con el vehículo mojado
+
+
 class CreateInspection(BaseModel):
     plate: str = Field(min_length=1, max_length=20)
     country: str = Field(default="ES", pattern="^[A-Z]{2}$")  # ISO del país de la matrícula
@@ -51,6 +58,24 @@ class CreateInspection(BaseModel):
     make: str | None = Field(default=None, max_length=40)
     color: Literal[*COLORS] | None = None
     year: int | None = Field(default=None, ge=1950, le=datetime.now().year + 1)
+    # Datos de la entrada para el informe PDF (docs/INFORME-PDF.md); opcionales.
+    model: str | None = Field(default=None, max_length=40)
+    odometer_km: int | None = Field(default=None, ge=0, le=2_000_000)
+    conditions: Conditions | None = None
+
+
+class VehicleDetails(BaseModel):
+    make: str | None = Field(default=None, max_length=40)
+    model: str | None = Field(default=None, max_length=40)
+    color: Literal[*COLORS] | None = None
+    year: int | None = Field(default=None, ge=1950, le=datetime.now().year + 1)
+
+
+class EntryDetails(BaseModel):
+    """PATCH /vehicles/{plate}/inspection: solo cambia lo que viene."""
+    odometer_km: int | None = Field(default=None, ge=0, le=2_000_000)
+    conditions: Conditions | None = None
+    vehicle: VehicleDetails | None = None
 
 
 class Measurements(BaseModel):
@@ -202,6 +227,12 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
             "year": vehicle["year"] if vehicle else None,
             "country": row.get("country", "ES"),
         },
+        "order_number": row.get("order_number"),
+        "odometer_km": row.get("odometer_km"),
+        "conditions": row.get("conditions") or {},
+        "centre": centre_of(row.get("technician")),
+        # Sugerencias del 360 (Gemini sobre la foto de portada) para prerrellenar; null si no hay.
+        "suggestions": (video or {}).get("suggestions"),
         "history": history,
         "technician": row["technician"],
         "threshold_mm": threshold,
@@ -210,9 +241,21 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
         "video": {"id": video["id"], "analysis_status": video["analysis_status"],
                   "gemini_available": config.GEMINI_AVAILABLE, "gemini_status": video.get("gemini_status")} if video else None,
         "damages": publish_evidence(row["damages"]) if with_evidence else row["damages"],
-        "report": {"public_url": f"/r/{row['report_token']}", "pdf_url": None} if row["report_token"] else None,
+        "report": {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row)} if row["report_token"] else None,
         "delivery": row.get("delivery"),
     }
+
+
+def centre_of(technician: dict | None) -> str | None:
+    """Taller del técnico: lo lleva la inspección desde que se crea; las antiguas lo buscan."""
+    if not technician:
+        return None
+    if technician.get("workshop"):
+        return technician["workshop"]
+    if not technician.get("id"):
+        return None
+    row = first(db().table("technicians").select("workshop").eq("id", technician["id"]).limit(1).execute().data)
+    return (row or {}).get("workshop")
 
 
 def save(row: dict, **changes) -> dict:
@@ -234,6 +277,7 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
         make = payload.make.strip() if payload.make else None
         vehicle = db().table("vehicles").upsert({
             "plate": plate, "make": make or None, "owner_dni": dni, "color": payload.color, "year": payload.year,
+            "model": payload.model.strip() or None if payload.model else None,
             "owner_email": payload.owner_email.strip().lower() if payload.owner_email else None,
         }, on_conflict="plate").execute().data[0]
     # Empezar de nuevo descarta la inspección abierta anterior de esa matrícula.
@@ -246,6 +290,8 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
         "country": payload.country,
         "vehicle_id": vehicle["id"] if vehicle else None,
         "technician": technician,
+        "odometer_km": payload.odometer_km,
+        "conditions": payload.conditions.model_dump(exclude_none=True) if payload.conditions else {},
     }).execute().data[0]
     return inspection_view(row)
 
@@ -257,6 +303,24 @@ def read_vehicle(plate: str):
     if not vehicle:
         fail(404, "vehicle_not_found", "Matrícula no encontrada.")
     return {key: vehicle[key] for key in ("plate", "make", "model")}  # sin DNI ni contacto del cliente
+
+
+@router.patch("/vehicles/{plate}/inspection")
+def update_entry(plate: str, payload: EntryDetails):
+    """Datos de la entrada del informe PDF (km, condiciones, ficha del coche), hasta confirmar."""
+    row = editable_inspection(plate)
+    changes = {}
+    if payload.odometer_km is not None:
+        changes["odometer_km"] = payload.odometer_km
+    if payload.conditions is not None:
+        changes["conditions"] = {**(row.get("conditions") or {}), **payload.conditions.model_dump(exclude_none=True)}
+    if changes:
+        row = save(row, **changes)
+    vehicle = payload.vehicle.model_dump(exclude_none=True) if payload.vehicle else {}
+    vehicle = {key: value.strip() or None for key, value in vehicle.items()}
+    if vehicle and row["vehicle_id"]:
+        db().table("vehicles").update(vehicle).eq("id", row["vehicle_id"]).execute()
+    return inspection_view(row)
 
 
 @router.get("/vehicles/{plate}/inspection")
@@ -490,19 +554,8 @@ def report_tyre(tyre: dict) -> dict:
     }
 
 
-def report_damage(damage: dict) -> dict:
-    """Daño del informe: lo que ve el cliente y, para el modelo 3D, la zona de la pieza y la primera captura."""
-    view = next(iter(damage.get("evidence_views") or []), None)
-    return {
-        **{key: damage.get(key) for key in ("id", "part", "type", "severity", "description")},
-        "location": damage.get("location") or (damage.get("gemini_review") or {}).get("location"),
-        "evidence": {"storage_path": view["storage_path"], "bbox": view.get("bbox")}
-        if view and view.get("storage_path") else None,
-    }
-
-
 def confirm_response(row: dict) -> dict:
-    return {"public_url": f"/r/{row['report_token']}", "pdf_url": None, "delivery": row.get("delivery")}
+    return {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row), "delivery": row.get("delivery")}
 
 
 @router.post("/vehicles/{plate}/confirm")
@@ -513,21 +566,36 @@ def confirm(plate: str, payload: ConfirmInspection, background_tasks: Background
         view = inspection_view(row)
         if view["status"] != "ready_for_review":
             fail(409, "inspection_incomplete", "Completa las cuatro ruedas y el vídeo.")
-        damages = [report_damage(damage) for damage in view["damages"] if damage.get("confirmed")]
+        # Confirmados + pendientes principales (docs/INFORME-PDF.md); nunca los descartados.
+        # Cada daño lleva su primera captura (`evidence`) para el modelo 3D y el PDF.
+        damages = report_damages(row["damages"])
         tyres = [report_tyre(tyre) for tyre in view["tyres"]]
+        video_status = view["video"]["analysis_status"]
+        wet = bool(view["conditions"].get("wet"))
+        summary = report_summary(tyres, damages, view["customer_threshold_mm"])
+        summary["bodywork_text"] = bodywork_text(damages, wet, video_status)
+        confirmed_at = datetime.now(timezone.utc).isoformat()
         report = {
-            "vehicle": {key: view["vehicle"][key] for key in ("make", "model")},
-            "summary": report_summary(tyres, damages, view["customer_threshold_mm"]),
+            "order_number": view["order_number"],
+            "date": local_date(confirmed_at),
+            "odometer_km": view["odometer_km"],
+            "centre": view["centre"],
+            "conditions": view["conditions"],
+            "vehicle": {key: view["vehicle"][key] for key in ("make", "model", "color", "year")},
+            "summary": summary,
             "threshold_mm": view["customer_threshold_mm"],
             "tyres": tyres,
             "damages": damages,
-            "video_analysis_status": view["video"]["analysis_status"],
+            "undamaged_groups": undamaged_groups(damages),
+            "video_analysis_status": video_status,
             "technician": {"name": view["technician"]["name"]} if view["technician"] else None,
         }
-        row = save(row, status="confirmed", report_token=token_urlsafe(24), report=report,
-                   confirmed_at=datetime.now(timezone.utc).isoformat())
+        row = save(row, status="confirmed", report_token=token_urlsafe(24), report=report, confirmed_at=confirmed_at)
     if payload.send:
+        # El envío genera el PDF antes de llamar a n8n (delivery.send_report).
         row["delivery"] = request_delivery(row, background_tasks)
+    elif not (row.get("report") or {}).get("pdf_path"):
+        background_tasks.add_task(generate_pdf_task, row["id"])
     return confirm_response(row)
 
 
@@ -546,7 +614,8 @@ def get_report(token: str):
     row = first(db().table("inspections").select("report").eq("report_token", token).limit(1).execute().data)
     if not row:
         fail(404, "report_not_found", "Informe no encontrado.")
-    report = row["report"]
+    # Sin la ruta interna del PDF (bucket privado).
+    report = {key: value for key, value in row["report"].items() if key != "pdf_path"}
     # Las capturas de los daños están en un bucket privado: se firman al abrir el informe (caducan).
     paths = sorted({d["evidence"]["storage_path"] for d in report.get("damages", []) if d.get("evidence")})
     urls = {}
@@ -562,3 +631,19 @@ def get_report(token: str):
         for damage in report.get("damages", [])
     ]
     return report
+
+
+@router.get("/reports/{token}/pdf")
+def get_report_pdf(token: str):
+    """Redirige a la URL firmada del PDF; si aún no existe, lo genera en el momento."""
+    row = first(db().table("inspections").select("*").eq("report_token", token).limit(1).execute().data)
+    if not row or row["status"] != "confirmed":
+        fail(404, "report_not_found", "Informe no encontrado.")
+    try:
+        ensure_pdf(row)
+    except Exception:  # noqa: BLE001
+        fail(503, "pdf_unavailable", "No se ha podido generar el PDF. Inténtalo de nuevo.", retryable=True)
+    url = pdf_url(row)
+    if not url:
+        fail(503, "pdf_unavailable", "No se ha podido generar el PDF. Inténtalo de nuevo.", retryable=True)
+    return RedirectResponse(url, status_code=302)
