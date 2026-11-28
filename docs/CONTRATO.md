@@ -13,7 +13,7 @@ Flujo acordado por el equipo: el mecánico solo introduce la matrícula, porque 
 **Pendiente en el backend:**
 
 - **Que el worker deje de rellenar `depth` desde la foto.** Hoy la medida del pie de rey (`PATCH …/tyres/{code}`) ya gana a la del worker; falta que Eric quite la estimación por imagen o la deje como segunda opinión.
-- **Validar el JWT de Auth0** (ver «Identificación del técnico»): fuera de producción el técnico se identifica solo con la cabecera `X-Technician-Id`. Con `REQUIRE_AUTH0=1`, un usuario nuevo de Auth0 necesita estar en `AUTH0_OPERATOR_SUBJECTS` antes de poder darse de alta.
+- **Validar el JWT de Auth0** (ver «Identificación del técnico»): fuera de producción el técnico se identifica solo con la cabecera `X-Technician-Id`. Con `REQUIRE_AUTH0=1` entran los usuarios de `AUTH0_OPERATOR_SUBJECTS` y los que se dieron de alta con `POST /technicians` (su `auth0_sub`); cualquier usuario verificado de Auth0 puede darse de alta, así que el registro de Auth0 equivale a acceso al taller.
 - **Dictado:** necesita `GEMINI_API_KEY` en el entorno del backend. Sin ella, `…/caliper` responde `503 dictation_unavailable` y el frontend pide escribir las medidas.
 
 Implementado con la migración `08_caliper_country_registration.sql`: pie de rey (`…/caliper`, `…/evidence`, `threshold_mm`, `source`), rutas separadas `…/sidewall` y `…/tread`, país de la matrícula (`country`) y alta de técnicos (`POST /technicians`).

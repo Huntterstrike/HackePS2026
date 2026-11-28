@@ -26,6 +26,19 @@ def verified_subject(token):
     )["sub"]
 
 
+_registered = set()  # sub de Auth0 de técnicos dados de alta desde la app (solo crece: no se dan de baja)
+
+
+def registered(subject):
+    """¿Se dio de alta como técnico desde la app con este usuario de Auth0?"""
+    if subject not in _registered:
+        from backend.app.common import db
+
+        if db().table("technicians").select("id").eq("auth0_sub", subject).limit(1).execute().data:
+            _registered.add(subject)
+    return subject in _registered
+
+
 def api_error(status, code, message):
     return JSONResponse(
         {"error": {"code": code, "message": message, "retryable": False}},
@@ -49,7 +62,11 @@ async def require_operator(request: Request, call_next):
         subject = await run_in_threadpool(verified_subject, token)
     except (jwt.PyJWTError, ValueError):
         return api_error(401, "invalid_token", "La sesión no es válida o ha caducado.")
-    if subject not in config.AUTH0_OPERATOR_SUBJECTS:
-        return api_error(403, "operator_forbidden", "Este usuario aún no tiene acceso al taller.")
+    # Los de AUTH0_OPERATOR_SUBJECTS y los que se dieron de alta entran; cualquier usuario verificado puede darse de alta.
+    signup = request.method == "POST" and path == "/api/v1/technicians"
+    if subject not in config.AUTH0_OPERATOR_SUBJECTS and not signup \
+            and not await run_in_threadpool(registered, subject):
+        return api_error(403, "operator_forbidden",
+                         "Tu usuario aún no está dado de alta en el taller. Pulsa «¿Eres nuevo? Darme de alta».")
     request.state.auth_subject = subject
     return await call_next(request)
