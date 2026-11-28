@@ -6,7 +6,7 @@ son envoltorios finos sobre ellas.
 | Nivel | Función | Estado |
 | --- | --- | --- |
 | 1 · Descifrar el código | `code_parser.parse_code(text) -> TyreSpec` | Hecho, con tests |
-| 2 · Leer el flanco | `sidewall.read_sidewall(path) -> TyreSpec` | Stub (`not_implemented`) |
+| 2 · Leer el flanco | `sidewall.read_sidewall(path) -> TyreSpec` | v1 con PaddleOCR (sin VLM) |
 | 3 · Profundidad | `tread.measure_tread(paths) -> TreadDepth` | Stub (`not_implemented`) |
 
 ## Uso
@@ -35,6 +35,19 @@ Entrada del nivel 1: `.txt` (una línea por código, opcionalmente `id<TAB>códi
 - Flags: `XL`, `M+S`, `3PMSF`, `RUN_FLAT`, `C`, `ZR`…
 - `confidence` (0–1) baja con cada pieza que falta o no cuadra; `warnings` dice cuál. El nivel 2
   usará la misma puntuación (`validity`) para elegir entre lecturas del OCR.
+
+## Nivel 2: cómo lee el flanco (v1)
+
+1. PaddleOCR (PP-OCRv5 mobile, inglés, con clasificador de orientación para el texto boca abajo)
+   sobre la foto completa. Unos 40 s por foto de 24 MP en CPU; la primera vez descarga los modelos.
+2. Fragmentos con confianza ≥ 0,5. Se generan candidatos de medida: cada fragmento, su versión con
+   las confusiones típicas corregidas (`O→0`, `I→1`, `S→5`…) y pares de cajas vecinas ("185/60" + "R15").
+3. Índice y velocidad: en el propio fragmento o en el fragmento cercano que sea solo eso ("88H").
+4. DOT: tras la palabra `DOT` o, sin ella, un número suelto de 4 cifras con fecha válida (menos fiable).
+5. Cada candidato pasa por el parser del nivel 1; gana el de mayor `validity × confianza del OCR`.
+
+Detalle con fragmentos y caja del texto: `sidewall.read_sidewall_detailed(path)`.
+Importante: las fotos a resolución completa. A 768 px (WhatsApp) el texto ya no se lee.
 
 ## Dataset
 
