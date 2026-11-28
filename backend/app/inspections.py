@@ -28,7 +28,7 @@ from backend.app.auth import technician_by_id
 from backend.app.caliper import AUDIO_TYPES, MAX_AUDIO_BYTES, transcribe
 from backend.app.gemini_json import classify_body
 from backend.app.common import db, fail, first, normalize_document, normalize_plate, valid_dni
-from backend.app.delivery import request_delivery
+from backend.app.delivery import effective_delivery, request_delivery
 from backend.app.report_content import bodywork_text, local_date, report_damages, undamaged_groups
 from backend.app.signing import sign_many
 from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url, save_thumbnail
@@ -247,7 +247,7 @@ def inspection_view(row: dict, *, with_evidence=False, bundle: dict | None = Non
                   "gemini_available": config.GEMINI_AVAILABLE, "gemini_status": video.get("gemini_status")} if video else None,
         "damages": publish_evidence(row["damages"]) if with_evidence else row["damages"],
         "report": {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row)} if row["report_token"] else None,
-        "delivery": row.get("delivery"),
+        "delivery": effective_delivery(row.get("delivery")),
     }
 
 
@@ -583,7 +583,8 @@ def report_tyre(tyre: dict) -> dict:
 
 
 def confirm_response(row: dict) -> dict:
-    return {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row), "delivery": row.get("delivery")}
+    return {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row),
+            "delivery": effective_delivery(row.get("delivery"))}
 
 
 @router.post("/vehicles/{plate}/confirm")

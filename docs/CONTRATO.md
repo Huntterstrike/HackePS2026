@@ -130,7 +130,7 @@ Contrato D de [`rodi-vision-contexto.md`](../rodi-vision-contexto.md). Workflow 
 
 - `POST /vehicles/{plate}/confirm` con `{send: true}` congela el informe y lanza el envío. Con `send: false` solo confirma. Un segundo `confirm` no reenvía si ya está `sending` o `sent`. **El frontend todavía confirma con `send: false`**: hasta que lo cambie, el envío se lanza con `POST /vehicles/{plate}/send`.
 - `POST /vehicles/{plate}/send` reenvía siempre (botón "Reenviar").
-- `Inspection.delivery` = `null` o `{status: "sending" | "sent" | "send_failed", channel, message_id, error, updated_at}`. El `status` de la inspección sigue siendo `confirmed` (no pasa a `sent`, para no romper el front).
+- `Inspection.delivery` = `null` o `{status: "sending" | "sent" | "send_failed", channel, message_id, error, updated_at, attempt, attempts}`. `attempt` es el id del envío en curso y `attempts` los intentos del webhook. El webhook se reintenta ante error de red o 5xx (esperas de 2, 10 y 30 s, 4 intentos); un 4xx no se reintenta. Un `sending` de más de 10 min se devuelve como `send_failed` con `error: "timeout"` (la tarea se perdió) y se puede relanzar. El `status` de la inspección sigue siendo `confirmed` (no pasa a `sent`, para no romper el front).
 - El informe lleva `summary: {worst_tyre_status, damages_count, headline}`. `headline` es la recomendación por eje: `Cambiar el eje trasero`, `Cambiar los cuatro neumáticos`, `Planificar el cambio del eje delantero`, `Neumáticos en buen estado` o `Revisión de neumáticos incompleta` (alguna rueda sin profundidad), con `(por debajo del mínimo legal)` si alguna rueda es ilegal. `worst_tyre_status` es `illegal`, `replace`, `plan`, `unknown` u `ok`.
 
 Backend → n8n: `POST {N8N_WEBHOOK_URL}` con cabecera `X-Rodi-Secret: {N8N_SECRET}`:
@@ -147,7 +147,8 @@ Backend → n8n: `POST {N8N_WEBHOOK_URL}` con cabecera `X-Rodi-Secret: {N8N_SECR
   "damages": [{ "part": "front_bumper", "type": "scratch", "severity": "low", "description": "…" }],
   "pdf_url": null,
   "public_url": "{PUBLIC_BASE_URL}/r/{token}",
-  "callback_url": "{PUBLIC_BASE_URL}/api/v1/inspections/{id}/delivery"
+  "callback_url": "{PUBLIC_BASE_URL}/api/v1/inspections/{id}/delivery",
+  "delivery_attempt": "…uuid…"
 }
 ```
 
@@ -164,11 +165,12 @@ n8n → backend: `POST {callback_url}` con la misma cabecera, una sola vez tras 
   "channels": {
     "email":    { "status": "sent",    "message_id": "<…>", "error": null },
     "telegram": { "status": "failed" , "message_id": null,  "error": "chat not found" }
-  }
+  },
+  "delivery_attempt": "…el del webhook…"
 }
 ```
 
-`status` es `sent` si **algún** canal ha llegado; `channel` lista los que han llegado; `channels[x].status` es `sent`, `failed` o `skipped` (sin dato de contacto). Respuesta `200 delivery` (con `channels`), o `401` si el secreto no coincide. Si el cliente no tiene ni email ni Telegram, n8n no está configurado, el webhook falla o el backend tiene un error, el envío queda en `send_failed` con `error` (`no_customer_contact`, `n8n_not_configured`, `webhook: …`, `backend: …`).
+`delivery_attempt` es el que mandó el backend: si no coincide con el del envío en curso (por un «Reenviar» posterior), el backend responde `200` con el estado actual y `ignored: true` sin cambiarlo; sin el campo se acepta igual. `status` es `sent` si **algún** canal ha llegado; `channel` lista los que han llegado; `channels[x].status` es `sent`, `failed` o `skipped` (sin dato de contacto). Respuesta `200 delivery` (con `channels`), o `401` si el secreto no coincide. Si el cliente no tiene ni email ni Telegram, n8n no está configurado, el webhook falla o el backend tiene un error, el envío queda en `send_failed` con `error` (`no_customer_contact`, `n8n_not_configured`, `webhook: …`, `backend: …`).
 
 Los datos de contacto salen de `vehicles.owner_name`, `owner_email`, `owner_phone` y `owner_telegram_chat_id`.
 
