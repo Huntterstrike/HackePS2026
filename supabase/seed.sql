@@ -37,3 +37,6 @@ insert into vehicle_history (vehicle_id, date, summary)
 select id, date '2026-05-12', 'Cambio de neumáticos delanteros' from vehicles v
 where plate = '1234ABC'
   and not exists (select 1 from vehicle_history h where h.vehicle_id = v.id and h.date = date '2026-05-12');
+
+-- Umbral de cambio de la ficha del cliente: esta flota cambia a 3 mm (igual que el mock).
+update vehicles set threshold_mm = 3 where plate = '1234ABC' and threshold_mm is null;

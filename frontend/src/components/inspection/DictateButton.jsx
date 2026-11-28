@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 
+const SILENCE_RMS = 0.02; // por debajo, no hay voz: Gemini se inventa medidas con un audio en silencio
+
 // Graba el dictado del pie de rey (toca para empezar, toca para parar) y entrega el audio con onAudio(file).
+// Si no se ha oído nada, avisa con onError('silence') en lugar de enviarlo.
 export default function DictateButton({ busy, onAudio, onError }) {
   const { t } = useT();
   const recorder = useRef(null);
@@ -12,6 +15,8 @@ export default function DictateButton({ busy, onAudio, onError }) {
     const rec = recorder.current;
     if (rec?.state === 'recording') { rec.onstop = null; rec.stop(); }
     rec?.stream.getTracks().forEach((track) => track.stop());
+    clearInterval(rec?.timer);
+    if (rec && rec.meter.state !== 'closed') rec.meter.close();
   }, []);
 
   async function start() {
@@ -19,9 +24,24 @@ export default function DictateButton({ busy, onAudio, onError }) {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const chunks = [];
       const rec = new MediaRecorder(stream);
+      // Volumen máximo mientras graba (RMS de la señal).
+      const meter = new AudioContext();
+      const analyser = meter.createAnalyser();
+      meter.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+      let loudest = 0;
+      const timer = setInterval(() => {
+        analyser.getFloatTimeDomainData(samples);
+        loudest = Math.max(loudest, Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length));
+      }, 100);
+      rec.meter = meter;
+      rec.timer = timer;
       rec.ondataavailable = (event) => event.data.size && chunks.push(event.data);
       rec.onstop = () => {
+        clearInterval(timer);
+        meter.close();
         stream.getTracks().forEach((track) => track.stop());
+        if (loudest < SILENCE_RMS) { onError('silence'); return; }
         const type = rec.mimeType.split(';')[0] || 'audio/webm';
         onAudio(new File(chunks, 'pie-de-rey.' + (type.includes('mp4') ? 'm4a' : 'webm'), { type }));
       };
@@ -30,7 +50,7 @@ export default function DictateButton({ busy, onAudio, onError }) {
       setRecording(true);
       navigator.vibrate?.(40);
     } catch {
-      onError(); // sin micrófono o sin permiso: queda la entrada a mano
+      onError('error'); // sin micrófono o sin permiso: queda la entrada a mano
     }
   }
 

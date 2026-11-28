@@ -21,6 +21,7 @@ from storage3.exceptions import StorageApiError
 from ai.vehicle360.gemini_review import PART_TEXT
 from backend.app import config
 from backend.app.auth import technician_by_id
+from backend.app.caliper import AUDIO_TYPES, MAX_AUDIO_BYTES, transcribe
 from backend.app.common import db, fail, first, normalize_plate
 from backend.app.delivery import request_delivery
 from backend.app.rules import report_summary, tread_result
@@ -35,11 +36,13 @@ TyreCode = Literal["dd", "di", "td", "ti"]
 PhotoView = Literal["sidewall", "tread"]
 VIEWS = ("sidewall", "tread")
 CAPTURE_ORDER = ("di", "dd", "ti", "td")
+LEGAL_MIN_MM = 1.6  # umbral si la ficha del cliente no tiene otro
 JOB_FIELDS = "id,position,status,previous_code,new_code,matches,confidence,result,error,created_at"
 
 
 class CreateInspection(BaseModel):
     plate: str = Field(min_length=1, max_length=20)
+    country: str = Field(default="ES", pattern="^[A-Z]{2}$")  # ISO del país de la matrícula
 
 
 class Measurements(BaseModel):
@@ -50,6 +53,7 @@ class Measurements(BaseModel):
 
 class ReviseTyre(BaseModel):
     depth: Measurements
+    source: Literal["manual", "caliper_audio"] = "manual"  # escrita o dictada con el pie de rey
 
 
 class VideoUpload(BaseModel):
@@ -92,11 +96,13 @@ def editable_inspection(plate: str) -> dict:
     return row
 
 
-def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | None = None) -> dict:
+def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | None = None,
+              evidence: list | None = None) -> dict:
     tyre = {
         "code": code,
         "photos": {view: (photos or {}).get(view) for view in VIEWS},
         "analysis_status": "pending", "spec": None, "depth": None,
+        "evidence": [{"zone": item["zone"], "photo_id": item["photo_id"]} for item in evidence or []],
         "previous_code": None, "new_code": None, "matches": None, "error": None, "warnings": [],
     }
     if job:
@@ -122,7 +128,7 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
             except (KeyError, TypeError, ValueError):
                 tyre["depth"] = None
     if manual:
-        tyre["depth"] = tread_result(manual, "manual")
+        tyre["depth"] = tread_result(manual, manual.get("source", "manual"))
         if all((photos or {}).get(view) for view in VIEWS):
             tyre["analysis_status"] = "done"
     return tyre
@@ -142,14 +148,15 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
 
     vehicle, history = None, []
     if row["vehicle_id"]:
-        vehicle = first(db().table("vehicles").select("make,model").eq("id", row["vehicle_id"]).execute().data)
+        vehicle = first(db().table("vehicles").select("make,model,threshold_mm").eq("id", row["vehicle_id"]).execute().data)
         history = (
             db().table("vehicle_history").select("date,summary").eq("vehicle_id", row["vehicle_id"])
             .order("date").execute().data
         )
 
     tyres = [
-        tyre_view(code, latest.get(code), row["depth_manual"].get(code), photos.get(code))
+        tyre_view(code, latest.get(code), row["depth_manual"].get(code), photos.get(code),
+                  (row.get("tyre_evidence") or {}).get(code))
         for code in CAPTURE_ORDER
     ]
     video = row["video"]
@@ -166,9 +173,11 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
             "plate": row["plate"],
             "make": vehicle["make"] if vehicle else None,
             "model": vehicle["model"] if vehicle else None,
+            "country": row.get("country", "ES"),
         },
         "history": history,
         "technician": row["technician"],
+        "threshold_mm": float(vehicle["threshold_mm"]) if vehicle and vehicle.get("threshold_mm") else LEGAL_MIN_MM,
         "tyres": tyres,
         "video": {"id": video["id"], "analysis_status": video["analysis_status"],
                   "gemini_available": config.GEMINI_AVAILABLE} if video else None,
@@ -197,6 +206,7 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
         technician = {**(technician or {"name": "Taller"}), "auth_subject": request.state.auth_subject}
     row = db().table("inspections").insert({
         "plate": plate,
+        "country": payload.country,
         "vehicle_id": vehicle["id"] if vehicle else None,
         "technician": technician,
     }).execute().data[0]
@@ -225,6 +235,7 @@ def list_today():
         items.append({
             "id": row["id"],
             "plate": row["plate"],
+            "country": row.get("country", "ES"),
             "make": vehicle.get("make"),
             "model": vehicle.get("model"),
             "status": status,
@@ -232,6 +243,50 @@ def list_today():
             "report_url": f"/r/{row['report_token']}" if row["report_token"] else None,
         })
     return items
+
+
+@router.post("/vehicles/{plate}/tyres/{code}/sidewall", status_code=202)
+def upload_sidewall(plate: str, code: TyreCode, file: UploadFile = File()):
+    return upload_tyre_photo(plate, code, file, "sidewall")
+
+
+@router.post("/vehicles/{plate}/tyres/{code}/tread", status_code=202)
+def upload_tread(plate: str, code: TyreCode, file: UploadFile = File()):
+    return upload_tyre_photo(plate, code, file, "tread")
+
+
+@router.post("/vehicles/{plate}/tyres/{code}/evidence", status_code=202)
+def upload_evidence(plate: str, code: TyreCode, file: UploadFile = File(),
+                    zone: Literal["inner", "center", "outer"] = Form()):
+    """Foto del pie de rey en una zona bajo el umbral del cliente. Repetir una zona la sustituye."""
+    row = editable_inspection(plate)
+    path = upload_image(f"{row['plate']}/{row['id']}/{code}", f"evidence-{zone}-{token_urlsafe(4)}", file)
+    photo = {"zone": zone, "photo_id": token_urlsafe(8), "image_path": path}
+    evidence = deepcopy(row.get("tyre_evidence") or {})
+    evidence[code] = [item for item in evidence.get(code, []) if item["zone"] != zone] + [photo]
+    save(row, tyre_evidence=evidence)
+    return {"photo_id": photo["photo_id"]}
+
+
+@router.post("/vehicles/{plate}/tyres/{code}/caliper")
+def dictate_caliper(plate: str, code: TyreCode, file: UploadFile = File()):
+    """Dictado del pie de rey: devuelve los mm de cada zona para que el mecánico los revise (no guarda nada)."""
+    editable_inspection(plate)
+    mime = (file.content_type or "").split(";")[0]
+    if mime not in AUDIO_TYPES:
+        fail(415, "invalid_media_type", "El dictado debe ser audio (WebM, MP4, OGG…).")
+    audio = file.file.read(MAX_AUDIO_BYTES + 1)
+    if not audio:
+        fail(422, "empty_upload", "El audio está vacío.")
+    if len(audio) > MAX_AUDIO_BYTES:
+        fail(413, "audio_too_large", "El dictado es demasiado largo.")
+    try:
+        result = transcribe(audio, mime)
+    except ValueError:
+        fail(503, "dictation_unavailable", "El dictado no está disponible. Escribe las medidas a mano.", retryable=True)
+    if all(result[zone] is None for zone in ("inner_mm", "center_mm", "outer_mm")):
+        fail(422, "dictation_not_understood", "No se han entendido las medidas. Repite el dictado o escríbelas.")
+    return result
 
 
 @router.post("/vehicles/{plate}/tyres/{code}", status_code=202)
@@ -310,7 +365,7 @@ def complete_video_upload(plate: str, video_id: str, background_tasks: Backgroun
 @router.patch("/vehicles/{plate}/tyres/{code}")
 def revise_tyre(plate: str, code: TyreCode, payload: ReviseTyre):
     row = editable_inspection(plate)
-    row = save(row, depth_manual={**row["depth_manual"], code: payload.depth.model_dump()})
+    row = save(row, depth_manual={**row["depth_manual"], code: {**payload.depth.model_dump(), "source": payload.source}})
     return next(tyre for tyre in inspection_view(row)["tyres"] if tyre["code"] == code)
 
 

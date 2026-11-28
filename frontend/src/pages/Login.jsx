@@ -21,8 +21,7 @@ export default function Login({ auth, onLogin }) {
       const { technician } = await request(path, { method: 'POST', body });
       onLogin({ ...technician, nfc_uid: body.uid ?? body.nfc_uid }); // nfc_uid vacío si entró con PIN
     } catch (failure) {
-      // shortcut: el backend aún no tiene POST /technicians; se avisa en lugar de mostrar «Not Found». Quitar cuando la tenga.
-      setError(path === '/technicians' && failure.status === 404 ? t('register_unavailable') : failure.message);
+      setError(failure.message);
     } finally {
       setBusy(false);
     }

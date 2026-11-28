@@ -9,7 +9,7 @@ from postgrest.exceptions import APIError
 
 from backend.app import config
 from backend.app.security import require_operator
-from backend.app.auth import router as auth_router
+from backend.app.auth import router as auth_router, technicians_router
 from backend.app.delivery import router as delivery_router
 from backend.app.inspections import router as inspections_router
 from backend.app.tyres import router as tyres_router
@@ -23,6 +23,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-Technician-Id"],
 )
 app.include_router(auth_router)
+app.include_router(technicians_router)
 app.include_router(inspections_router)
 app.include_router(delivery_router)
 app.include_router(tyres_router)

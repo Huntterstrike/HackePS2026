@@ -153,18 +153,8 @@ export default function Inspection() {
     data.set('file', file);
     for (const [name, value] of Object.entries(fields)) data.set(name, value);
     try {
-      try {
-        if (key === 'video' && import.meta.env.MODE !== 'mock') await uploadWalkaround(base, file);
-        else await request(base + suffix, { method: 'POST', body: data });
-      } catch (failure) {
-        // shortcut: el backend aún no tiene …/evidence; la foto cuenta como hecha para no bloquear la rueda. Quitar cuando la tenga.
-        if (failure.status === 404 && suffix.endsWith('/evidence')) { setSlot('done'); return; }
-        // shortcut: el backend aún no tiene …/tyres/{rueda}/sidewall|tread; se reenvía a …/tyres/{rueda} con `view`. Quitar cuando las tenga.
-        const view = suffix.match(/\/tyres\/\w+\/(sidewall|tread)$/)?.[1];
-        if (failure.status !== 404 || !view) throw failure;
-        data.set('view', view);
-        await request(base + suffix.replace('/' + view, ''), { method: 'POST', body: data });
-      }
+      if (key === 'video' && import.meta.env.MODE !== 'mock') await uploadWalkaround(base, file);
+      else await request(base + suffix, { method: 'POST', body: data });
       setSlot('done');
       if (key === 'video') await reload();
     } catch (failure) {

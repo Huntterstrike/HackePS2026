@@ -12,27 +12,20 @@ Flujo acordado por el equipo: el mecánico solo introduce la matrícula, porque 
 
 **Pendiente en el backend:**
 
-- **Alta de técnicos:** `POST /technicians` (ver «Identificación del técnico»). El frontend ya tiene «Crear cuenta» (registro de Auth0) y «¿Eres nuevo? Darme de alta» (nombre, PIN y tarjeta opcional); hoy, con el backend real, avisa de que el alta no está disponible. En Auth0 hay que dejar activas las altas de la conexión `Username-Password-Authentication`.
+- **Que el worker deje de rellenar `depth` desde la foto.** Hoy la medida del pie de rey (`PATCH …/tyres/{code}`) ya gana a la del worker; falta que Eric quite la estimación por imagen o la deje como segunda opinión.
+- **Validar el JWT de Auth0** (ver «Identificación del técnico»): fuera de producción el técnico se identifica solo con la cabecera `X-Technician-Id`. Con `REQUIRE_AUTH0=1`, un usuario nuevo de Auth0 necesita estar en `AUTH0_OPERATOR_SUBJECTS` antes de poder darse de alta.
+- **Dictado:** necesita `GEMINI_API_KEY` en el entorno del backend. Sin ella, `…/caliper` responde `503 dictation_unavailable` y el frontend pide escribir las medidas.
 
-- **Pie de rey (flujo nuevo, ver «Profundidad con pie de rey» más abajo):** la profundidad ya no sale de la foto. El frontend y el mock ya lo hacen así; faltan en el backend:
-  - `POST /vehicles/{plate}/tyres/{code}/caliper` (audio → mm, síncrono).
-  - `POST /vehicles/{plate}/tyres/{code}/evidence` (foto del pie de rey en una zona bajo el umbral).
-  - `threshold_mm` en `Inspection` (umbral de la ficha del cliente, `1.6` si no tiene).
-  - Guardar `source` del `PATCH …/tyres/{code}` (`manual` o `caliper_audio`) y devolver `tyres[].evidence`.
-  - Que el worker deje de rellenar `depth` desde la foto (o que no pise la medida del pie de rey, como ya pasa con `PATCH`).
-
-- **Rutas separadas para las dos fotos:** `POST /vehicles/{plate}/tyres/{code}/sidewall` y `…/tread` (acordado con Gaizka). Hoy el backend usa `…/tyres/{code}` con el campo `view`; el frontend prueba primero la ruta separada y, si da 404, reenvía con `view`. Funciona, pero cada foto hace una petición de más.
-- **País de la matrícula:** guardar `country` (ISO, `ES` por defecto) al crear la inspección y devolverlo en `Inspection.vehicle.country` y en cada fila de `GET /inspections`. Hoy se ignora; el frontend lo recuerda por su cuenta mientras tanto.
-- **Validar el JWT de Auth0** (ver «Identificación del técnico»): hoy el técnico se identifica solo con la cabecera `X-Technician-Id`.
+Implementado con la migración `08_caliper_country_registration.sql`: pie de rey (`…/caliper`, `…/evidence`, `threshold_mm`, `source`), rutas separadas `…/sidewall` y `…/tread`, país de la matrícula (`country`) y alta de técnicos (`POST /technicians`).
 
 Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera izquierda), `td` (trasera derecha) y `ti` (trasera izquierda). El frontend las captura en el orden `di` → `dd` → `ti` → `td`, dando la vuelta al coche. La matrícula viaja normalizada: en mayúsculas y sin espacios ni guiones (`1234ABC`); el backend la normaliza igualmente.
 
 | Método y ruta | Entrada | Salida |
 | --- | --- | --- |
-| `GET /api/v1/inspections` | — | `200 [{id, plate, make, model, status, created_at, report_url}]`: las inspecciones de hoy, para la pantalla de inicio |
+| `GET /api/v1/inspections` | — | `200 [{id, plate, country, make, model, status, created_at, report_url}]`: las inspecciones de hoy, para la pantalla de inicio |
 | `POST /api/v1/inspections` | `{plate, country?}` (+ cabecera `X-Technician-Id`); `country` es el código ISO del país de la matrícula (`ES` por defecto, cualquier país de la UE) | `201 Inspection` (abre la inspección de esa matrícula y la rellena con la ficha del cliente) |
 | `GET /api/v1/vehicles/{plate}/inspection` | — | `200 Inspection` abierta o, si ya se confirmó, la última confirmada (el frontend la consulta cada 2 s hasta `ready_for_review`) |
-| `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}` | multipart `file` (JPEG/PNG/WebP) + `view` (`sidewall` = flanco, `tread` = banda) | `202 {photo_id}`; el análisis es asíncrono y empieza al tener las dos vistas |
+| `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/sidewall` y `…/tread` | multipart `file` (JPEG/PNG/WebP): flanco o banda | `202 {photo_id}`; el análisis es asíncrono y empieza al tener las dos vistas. `…/tyres/{code}` con el campo `view` sigue funcionando |
 | `POST /api/v1/vehicles/{plate}/video` | multipart `file` (`video/webm` o `video/mp4`, grabado en la app, ≤ 60 s) | `202 {video_id}` |
 | `PATCH /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}` | `{depth: {inner_mm, center_mm, outer_mm}, source?}`; `source` = `manual` (escrita) o `caliper_audio` (dictada), `manual` por defecto | `200 Tyre` |
 | `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/caliper` | multipart `file` (audio `audio/webm` o `audio/mp4`, el dictado del pie de rey) | `200 {inner_mm, center_mm, outer_mm, transcript}`; **síncrono** (unos segundos). Una zona que no se entienda va a `null`. `422 dictation_not_understood` si no saca nada |
@@ -49,7 +42,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
   "id": "…",
   "status": "draft | ready_for_review | confirmed",
   "created_at": "2026-11-28T15:45:05Z",
-  "vehicle": { "plate": "1234ABC", "make": "SEAT", "model": "Ibiza" },
+  "vehicle": { "plate": "1234ABC", "make": "SEAT", "model": "Ibiza", "country": "ES" },
   "history": [{ "date": "2026-05-12", "summary": "Cambio de neumáticos delanteros" }],
   "technician": { "id": "tec_1", "name": "Gaizka" },
   "threshold_mm": 1.6,
@@ -78,7 +71,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 Plan del equipo: la imagen deja de estimar los milímetros y se usa para el código, el estado del flanco y el mapa de calor. Por cada rueda el operario hace la foto del flanco y la de la banda, y mide con el pie de rey interior, centro y exterior:
 
 1. **A mano o dictada.** Escribe los tres valores o pulsa «Dictar» y los dice en voz alta («interior 2,1, centro 3, exterior 2,2»). El audio va a `…/caliper`, que devuelve los mm y rellena los mismos campos para que el operario los revise. El frontend admite coma decimal.
-2. **Umbral del cliente.** Si alguna zona queda por debajo de `Inspection.threshold_mm` (umbral de cambio de la ficha del cliente; `1.6` si no hay otro), la app pide en esa misma rueda una foto del pie de rey en esa ranura (`…/evidence` con la `zone`). No deja pasar de rueda sin ella.
+2. **Umbral del cliente.** Si alguna zona queda por debajo de `Inspection.threshold_mm` (umbral de cambio de la ficha del cliente, `vehicles.threshold_mm`; `1.6` si no hay otro), la app pide en esa misma rueda una foto del pie de rey en esa ranura (`…/evidence` con la `zone`). No deja pasar de rueda sin ella.
 3. **Siguiente rueda.** Al pulsar «Siguiente», el frontend guarda los mm con `PATCH …/tyres/{code}` y `source`. Las fotos siguen analizándose en segundo plano, sin esperar.
 
 Pendiente de acordar con Eric (propuesta en su plan): `depth.wear_pattern`, `depth.below_threshold`, `wear_map` (mapa de calor desde la foto de banda) y el estado del flanco. El frontend los mostrará cuando el backend los devuelva.

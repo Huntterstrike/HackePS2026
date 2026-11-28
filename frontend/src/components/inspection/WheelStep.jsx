@@ -23,7 +23,7 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
   const { t, lang } = useT();
   const [values, setValues] = useState(() => Object.fromEntries(zones.map((key) => [key, depth?.[key] ?? ''])));
   const [source, setSource] = useState(depth?.source === 'caliper_audio' ? 'caliper_audio' : 'manual');
-  const [dictation, setDictation] = useState(''); // '' | 'sending' | 'error'
+  const [dictation, setDictation] = useState(''); // '' | 'sending' | 'error' | 'silence'
 
   const taken = (key) => ['uploading', 'done'].includes(slots[key]?.state);
   const photo = (wheel, view) => 'tyre-' + wheel + '-' + view;
@@ -67,7 +67,7 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
       <div className="depth-entry" role="group" aria-labelledby="depth-title">
         <div className="depth-head">
           <strong id="depth-title">{t('depth_mm')}</strong>
-          <DictateButton busy={dictation === 'sending'} onAudio={onAudio} onError={() => setDictation('error')} />
+          <DictateButton busy={dictation === 'sending'} onAudio={onAudio} onError={setDictation} />
         </div>
         <div className="zone-fields">
           {zones.map((key) => (
@@ -92,8 +92,8 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
             </div>
           </>
         ) : (
-          <p className={'hint' + (dictation === 'error' ? ' error-text' : '')} role="status">
-            {dictation === 'sending' ? t('transcribing') : dictation === 'error' ? t('dictate_error') : t('dictate_hint')}
+          <p className={'hint' + (['error', 'silence'].includes(dictation) ? ' error-text' : '')} role="status">
+            {dictation === 'sending' ? t('transcribing') : dictation ? t('dictate_' + dictation) : t('dictate_hint')}
           </p>
         )}
       </div>
