@@ -9,12 +9,14 @@ from pydantic import BaseModel, Field
 
 from ai.tyres.mock import mock_tread_measurements, mock_tyre_spec
 from ai.vehicle360.mock import mock_walkaround_damage
+from backend.app.tyres import router as tyres_router
 
 
 TyrePosition = Literal["front_left", "front_right", "rear_left", "rear_right"]
 POSITIONS = ("front_left", "front_right", "rear_left", "rear_right")
 
 app = FastAPI(title="Rodi Vision · API de desarrollo")
+app.include_router(tyres_router)
 inspections = {}
 reports = {}
 

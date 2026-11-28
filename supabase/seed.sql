@@ -1,0 +1,17 @@
+-- Datos de prueba: dos coches conocidos con su último código por rueda.
+insert into vehicles (plate, make, model) values
+  ('1234ABC', 'SEAT', 'Ibiza'),
+  ('5678DEF', 'Renault', 'Clio')
+on conflict (plate) do nothing;
+
+insert into tyre_readings (vehicle_id, position, code, created_at)
+select v.id, p.position::tyre_position, p.code, now() - interval '180 days'
+from vehicles v
+join (values
+  ('1234ABC', 'front_left',  '205/55 R16 91V DOT 3423'),
+  ('1234ABC', 'front_right', '205/55 R16 91V DOT 3423'),
+  ('1234ABC', 'rear_left',   '205/55 R16 91V DOT 1222'),
+  ('1234ABC', 'rear_right',  '205/55 R16 91V DOT 1222'),
+  ('5678DEF', 'front_left',  '185/65 R15 88H DOT 0524'),
+  ('5678DEF', 'front_right', '185/65 R15 88H DOT 0524')
+) as p (plate, position, code) on p.plate = v.plate;
