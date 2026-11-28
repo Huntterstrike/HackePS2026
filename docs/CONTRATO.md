@@ -334,3 +334,7 @@ Al confirmar, el backend pasa a Gemini el fotograma de la primera captura de un 
 ### Mapa de calor de la banda en el informe
 
 Cada rueda del informe lleva `depth.wear_map` (de `ai/tyres`, 4 × 6, columnas de interior a exterior, 0 = nuevo, 1 = mínimo legal) y `depth.wear_pattern`. Al confirmar se guarda también la ruta de la foto de banda; `GET /reports/{token}` la devuelve firmada en `tyres[].tread_photo_url` (sin la ruta interna). El frontend pinta la banda con el mapa y, al tocarla, la amplía sobre la foto (en `tyre_bbox`).
+
+### Ficha de una matrícula conocida
+
+`GET /vehicles/{plate}` devuelve `{plate, make, model, color, year, owner_email, owner_dni_hint}` (el DNI solo con sus 4 últimos caracteres: `•••••678Z`) para que el técnico compruebe la ficha. `POST /inspections` con una matrícula conocida guarda en `vehicles` los campos que lleguen (correo, marca, color, año, modelo y DNI válido); lo que no llega no se borra.

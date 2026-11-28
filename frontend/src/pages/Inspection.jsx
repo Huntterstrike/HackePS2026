@@ -155,13 +155,12 @@ export default function Inspection() {
     }
   }
 
-  // ¿Está la matrícula en la base de datos? true / false; null si la consulta falla (el error ya se muestra).
+  // Ficha de la matrícula si está en la base de datos; false si no; null si la consulta falla (el error ya se muestra).
   async function lookup(plate) {
     setBusy(true);
     setError('');
     try {
-      await request('/vehicles/' + encodeURIComponent(plate));
-      return true;
+      return await request('/vehicles/' + encodeURIComponent(plate));
     } catch (failure) {
       if (failure.status === 404) return false;
       setError(failure);

@@ -8,7 +8,7 @@ const codes = ['di', 'dd', 'ti', 'td'];
 const depths = { di: [4.5, 4.8, 4.7], dd: [4.2, 4.5, 4.4], ti: [2.7, 3.3, 3.1], td: [2.9, 3.3, 3.2] };
 const customers = {
   // threshold_mm: umbral de cambio de la ficha del cliente (una flota que cambia a 3 mm); sin ficha, 1,6 mm.
-  '1234ABC': { make: 'SEAT', model: 'León', threshold_mm: 3, history: [{ date: '2026-05-12', summary: 'Cambio de neumáticos delanteros' }] },
+  '1234ABC': { make: 'SEAT', model: 'León', color: 'white', year: 2019, owner_email: 'cliente@example.com', owner_dni: '12345678Z', threshold_mm: 3, history: [{ date: '2026-05-12', summary: 'Cambio de neumáticos delanteros' }] },
 };
 // Técnicos de la demo. El UID es el número de serie de la tarjeta NFC tal como lo da Web NFC.
 // Los que se dan de alta (POST /technicians) se guardan en localStorage para poder volver a entrar.
@@ -128,7 +128,9 @@ function fail(message, status) {
 const routes = [
   ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, make, color, year }) => {
     // Matrícula nueva: se da de alta con los datos del formulario (el DNI y el correo no se devuelven nunca).
-    if (!customers[plate] && make) customers[plate] = { make, model: null, color, year, owner_dni, owner_email };
+    const given = Object.fromEntries(Object.entries({ make, color, year, owner_dni, owner_email }).filter(([, value]) => value != null));
+    if (!customers[plate] && make) customers[plate] = { model: null, ...given };
+    else if (customers[plate]) Object.assign(customers[plate], given); // ficha comprobada: se guarda lo cambiado
     const customer = customers[plate] ?? {};
     inspections[plate] = {
       id: crypto.randomUUID(),
@@ -262,7 +264,9 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
   if (vehicle) {
     const plate = decodeURIComponent(vehicle[1]);
     const customer = customers[plate] ?? fail('Matrícula no encontrada.', 404);
-    return { plate, make: customer.make, model: customer.model };
+    const dni = customer.owner_dni ?? '';
+    return { plate, make: customer.make, model: customer.model ?? null, color: customer.color ?? null, year: customer.year ?? null,
+      owner_email: customer.owner_email ?? null, owner_dni_hint: dni ? '•'.repeat(Math.max(dni.length - 4, 0)) + dni.slice(-4) : null };
   }
   if (method === 'POST' && path === '/technicians') return register(body, token);
   if (method === 'GET' && path === '/inspections') {

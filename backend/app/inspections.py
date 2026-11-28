@@ -273,16 +273,20 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
     if not plate:
         fail(422, "invalid_plate", "Matrícula no válida.")
     vehicle = find_vehicle(plate)
+    dni = normalize_document(payload.owner_dni) if payload.owner_dni else None
+    if dni and not (valid_dni(dni) if payload.country == "ES" else 5 <= len(dni) <= 20):
+        fail(422, "invalid_dni", "DNI o NIE no válido: revisa los números y la letra.")
+    fields = {
+        "make": payload.make.strip() or None if payload.make else None, "owner_dni": dni,
+        "color": payload.color, "year": payload.year, "model": payload.model.strip() or None if payload.model else None,
+        "owner_email": payload.owner_email.strip().lower() if payload.owner_email else None,
+    }
     if not vehicle:  # matrícula nueva: se da de alta para guardar su histórico desde esta visita
-        dni = normalize_document(payload.owner_dni) if payload.owner_dni else None
-        if dni and not (valid_dni(dni) if payload.country == "ES" else 5 <= len(dni) <= 20):
-            fail(422, "invalid_dni", "DNI o NIE no válido: revisa los números y la letra.")
-        make = payload.make.strip() if payload.make else None
-        vehicle = db().table("vehicles").upsert({
-            "plate": plate, "make": make or None, "owner_dni": dni, "color": payload.color, "year": payload.year,
-            "model": payload.model.strip() or None if payload.model else None,
-            "owner_email": payload.owner_email.strip().lower() if payload.owner_email else None,
-        }, on_conflict="plate").execute().data[0]
+        vehicle = db().table("vehicles").upsert({"plate": plate, **fields}, on_conflict="plate").execute().data[0]
+    else:  # conocida: el técnico ha comprobado la ficha; se guarda lo que haya cambiado (lo vacío no borra nada)
+        changes = {key: value for key, value in fields.items() if value is not None}
+        if changes:
+            db().table("vehicles").update(changes).eq("id", vehicle["id"]).execute()
     # Empezar de nuevo descarta la inspección abierta anterior de esa matrícula.
     db().table("inspections").update({"status": "abandoned"}).eq("plate", plate).eq("status", "draft").execute()
     technician = technician_by_id(x_technician_id)
@@ -301,11 +305,13 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
 
 @router.get("/vehicles/{plate}")
 def read_vehicle(plate: str):
-    """¿Está la matrícula en la base de datos? Sin datos personales del cliente."""
-    vehicle = find_vehicle(normalize_plate(plate))
+    """Ficha de una matrícula conocida para que el técnico la compruebe: el DNI solo con sus últimos caracteres."""
+    vehicle = first(db().table("vehicles").select("plate,make,model,color,year,owner_email,owner_dni")
+                    .eq("plate", normalize_plate(plate)).limit(1).execute().data)
     if not vehicle:
         fail(404, "vehicle_not_found", "Matrícula no encontrada.")
-    return {key: vehicle[key] for key in ("plate", "make", "model")}  # sin DNI ni contacto del cliente
+    dni = vehicle.pop("owner_dni") or ""
+    return {**vehicle, "owner_dni_hint": "•" * max(len(dni) - 4, 0) + dni[-4:] if dni else None}
 
 
 @router.patch("/vehicles/{plate}/inspection")

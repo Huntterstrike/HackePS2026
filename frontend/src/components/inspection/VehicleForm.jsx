@@ -4,15 +4,17 @@ import { useT } from '../../i18n';
 import { BRANDS, COLORS, LATEST_YEAR, validDni, validDocument } from '../../vehicles';
 import BottomBar from '../common/BottomBar';
 
-// Primero la matrícula (y su país): si está en la base de datos, marca, modelo e histórico salen de ahí.
-// Si no, se dan de alta pidiendo el DNI y el correo del cliente y la marca, el color y el año del coche.
+// Primero la matrícula (y su país). Después, la ficha del cliente y del coche: rellena con lo que ya hay si la
+// matrícula está en la base de datos (para comprobarla de un vistazo y corregir), o vacía para darla de alta.
 export default function VehicleForm({ lookup, create, busy }) {
   const { t, lang } = useT();
   const [country, setCountry] = useState(DEFAULT_COUNTRY);
-  const [unknown, setUnknown] = useState(null); // matrícula que no está en la base de datos
+  const [record, setRecord] = useState(null); // { plate, vehicle }: vehicle es la ficha guardada o null si es nueva
   const [dni, setDni] = useState('');
   const spanish = country === DEFAULT_COUNTRY;
-  const dniOk = (spanish ? validDni : validDocument)(dni);
+  const known = record?.vehicle;
+  // En una ficha conocida el DNI vacío mantiene el guardado.
+  const dniOk = (known && dni === '') || (spanish ? validDni : validDocument)(dni);
   // España primero y el resto por nombre en el idioma de la app.
   const options = Object.keys(EU_SIGNS)
     .map((iso) => [iso, countryName(iso, lang)])
@@ -22,18 +24,17 @@ export default function VehicleForm({ lookup, create, busy }) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const plate = data.get('plate').toUpperCase().replace(/[\s-]/g, '');
-    if (unknown === plate) {
+    if (record?.plate === plate) {
       if (dniOk) {
         create({
-          plate, country, owner_dni: dni.toUpperCase().replace(/[\s-]/g, ''), owner_email: data.get('owner_email').trim(),
-          make: data.get('make'), color: data.get('color'), year: Number(data.get('year')),
+          plate, country, owner_dni: dni.toUpperCase().replace(/[\s-]/g, '') || undefined, owner_email: data.get('owner_email').trim(),
+          make: data.get('make') || undefined, color: data.get('color') || undefined, year: Number(data.get('year')) || undefined,
         });
       }
       return;
     }
-    const known = await lookup(plate); // true, false o null si ha fallado la consulta
-    if (known) create({ plate, country });
-    else if (known === false) setUnknown(plate);
+    const vehicle = await lookup(plate); // la ficha, false si no está o null si ha fallado la consulta
+    if (vehicle !== null) { setDni(''); setRecord({ plate, vehicle: vehicle || null }); }
   }
 
   return (
@@ -57,31 +58,35 @@ export default function VehicleForm({ lookup, create, busy }) {
             </span>
             <input id="plate" name="plate" className="plate" placeholder={country === DEFAULT_COUNTRY ? '1234 ABC' : ''}
               maxLength={20} autoCapitalize="characters" autoComplete="off" pattern=".*\S.*" required
-              onChange={() => setUnknown(null)} />
+              onChange={() => setRecord(null)} />
           </span>
         </div>
-        {unknown && (
-          <>
-            <p className="new-vehicle" role="status">{t('new_vehicle')}</p>
+        {record && (
+          <div className="vehicle-record" key={record.plate}>
+            <p className={'new-vehicle' + (known ? ' known' : '')} role="status">{t(known ? 'known_vehicle' : 'new_vehicle')}</p>
             <div className="field">
               <label htmlFor="owner_dni">{t(spanish ? 'owner_dni' : 'owner_document')}</label>
               <input id="owner_dni" name="owner_dni" value={dni} onChange={(event) => setDni(event.target.value)}
-                autoCapitalize="characters" autoComplete="off" maxLength={20} required placeholder={spanish ? '12345678Z' : ''}
+                autoCapitalize="characters" autoComplete="off" maxLength={20} required={!known}
+                placeholder={known?.owner_dni_hint ?? (spanish ? '12345678Z' : '')}
                 aria-invalid={dni !== '' && !dniOk} aria-describedby="dni-hint" />
               <p id="dni-hint" className={'hint' + (dni !== '' && !dniOk ? ' error-text' : '')}>
-                {dni !== '' && !dniOk ? t(spanish ? 'dni_invalid' : 'document_invalid') : t('dni_hint')}
+                {dni !== '' && !dniOk ? t(spanish ? 'dni_invalid' : 'document_invalid')
+                  : known?.owner_dni_hint ? t('dni_saved', { hint: known.owner_dni_hint }) : t('dni_hint')}
               </p>
             </div>
             <div className="field">
               <label htmlFor="owner_email">{t('owner_email')}</label>
               <input id="owner_email" name="owner_email" type="email" inputMode="email" autoComplete="off"
-                maxLength={120} required placeholder="nom@example.com" aria-describedby="email-hint" />
+                maxLength={120} required placeholder="nom@example.com" aria-describedby="email-hint"
+                defaultValue={known?.owner_email ?? ''} />
               <p id="email-hint" className="hint">{t('email_hint')}</p>
             </div>
             <div className="field">
               <label htmlFor="make">{t('make')}</label>
-              <select id="make" name="make" required defaultValue="">
+              <select id="make" name="make" required={!known} defaultValue={known?.make ?? ''}>
                 <option value="" disabled>{t('choose_make')}</option>
+                {known?.make && !BRANDS.includes(known.make) && <option value={known.make}>{known.make}</option>}
                 {BRANDS.map((brand) => <option key={brand} value={brand}>{brand}</option>)}
                 <option value={t('other_make')}>{t('other_make')}</option>
               </select>
@@ -89,7 +94,7 @@ export default function VehicleForm({ lookup, create, busy }) {
             <div className="vehicle-pair">
               <div className="field">
                 <label htmlFor="color">{t('color')}</label>
-                <select id="color" name="color" required defaultValue="">
+                <select id="color" name="color" required={!known} defaultValue={known?.color ?? ''}>
                   <option value="" disabled>{t('choose_color')}</option>
                   {COLORS.map((color) => <option key={color} value={color}>{t('color_' + color)}</option>)}
                 </select>
@@ -97,15 +102,15 @@ export default function VehicleForm({ lookup, create, busy }) {
               <div className="field">
                 <label htmlFor="year">{t('year')}</label>
                 <input id="year" name="year" type="number" inputMode="numeric" min="1950" max={LATEST_YEAR}
-                  required placeholder="2019" />
+                  required={!known} placeholder="2019" defaultValue={known?.year ?? ''} />
               </div>
             </div>
-          </>
+          </div>
         )}
       </div>
-      {!unknown && <p className="hint">{spanish ? t('vehicle_hint') : t('plate_foreign', { country: countryName(country, lang) })}</p>}
+      {!record && <p className="hint">{spanish ? t('vehicle_hint') : t('plate_foreign', { country: countryName(country, lang) })}</p>}
       <BottomBar>
-        <button disabled={busy || (unknown && !dniOk)}>{busy ? t('creating') : unknown ? t('create') : t('continue')}</button>
+        <button disabled={busy || (record && !dniOk)}>{busy ? t('creating') : record ? t('create') : t('continue')}</button>
       </BottomBar>
     </form>
   );
