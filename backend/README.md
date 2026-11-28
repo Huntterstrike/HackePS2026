@@ -31,7 +31,7 @@ backend/
 │   ├── delivery.py      # Envío del informe por n8n: webhook de salida y callback
 │   └── tyres.py         # Subir fotos, crear trabajos de la cola, /tyres/scans
 └── tools/
-    └── fake_worker.py   # Worker falso: simula el de Eric contra la cola real
+    └── walkaround_worker.py
 supabase/
 ├── migrations/
 │   ├── 01_tyres_schema.sql            # vehicles, tyre_readings, tyre_jobs, bucket, funciones de la cola
@@ -58,16 +58,17 @@ python -m venv .venv
 .venv\Scripts\python.exe -m uvicorn backend.main:app --reload --port 8000
 ```
 
-Y en otra terminal, para que las fotos se analicen (hasta que esté el worker de Eric):
+Y en otra terminal, para que las fotos se analicen (worker real de Eric, ver [`ai/tyres/README.md`](../ai/tyres/README.md)):
 
 ```powershell
-.venv\Scripts\python.exe -m backend.tools.fake_worker
+.venv\Scripts\python.exe -m pip install -r ai/tyres/requirements.txt
+.venv\Scripts\python.exe -m ai.tyres.worker
 ```
 
 - Documentación interactiva: [localhost:8000/docs](http://localhost:8000/docs).
 - Comprobación rápida: `GET http://localhost:8000/health` → `{"status": "ok"}`.
 - Sin worker, las ruedas se quedan en `analysing` y la inspección nunca llega a `ready_for_review`.
-- **Un solo worker para todo el equipo.** La cola de HackEPS26 es compartida: si dos personas tienen el `fake_worker` encendido, o el falso y el real de Eric a la vez, se reparten los trabajos y los resultados se mezclan. Acordad quién lo tiene encendido.
+- **Un solo worker para todo el equipo.** La cola de HackEPS26 es compartida: si dos personas tienen el worker encendido, se reparten los trabajos. El `fake_worker` ya no existe: si alguien tiene una copia antigua encendida, que la apague (devuelve datos simulados con `worker: "fake"`). Acordad quién lo tiene encendido.
 - Tras hacer `git pull`, reinicia el backend y el worker: un backend antiguo crea un trabajo por foto en vez de uno por rueda.
 
 ### Variables de entorno
@@ -205,7 +206,7 @@ if jobs:
                                  "p_result": {"spec": spec.model_dump(), "depth": depth.model_dump()}}).execute()
 ```
 
-Si `depth` viene con las zonas a `null` (como hoy `measure_tread`), la rueda queda sin profundidad y el mecánico la mete a mano; los `warnings` de `spec` y `depth` llegan al front. Referencia que funciona: [`tools/fake_worker.py`](tools/fake_worker.py) (`--mismatch` simula un neumático cambiado). Cuando arranques el tuyo, apaga cualquier `fake_worker` del equipo.
+Si `depth` viene con las zonas a `null` (como hoy `measure_tread`), la rueda queda sin profundidad y el mecánico la mete a mano; los `warnings` de `spec` y `depth` llegan al front. Implementación real: [`ai/tyres/worker.py`](../ai/tyres/worker.py). Además de `spec`, el backend expone `sidewall_condition`, `text_bbox` y `dot_bbox` en cada rueda, y el informe lleva marca/modelo y el estado del flanco.
 
 ### Josep · inspección 360°
 

@@ -104,6 +104,7 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
         "analysis_status": "pending", "spec": None, "depth": None,
         "evidence": [{"zone": item["zone"], "photo_id": item["photo_id"]} for item in evidence or []],
         "previous_code": None, "new_code": None, "matches": None, "error": None, "warnings": [],
+        "sidewall_condition": None, "text_bbox": None, "dot_bbox": None,
     }
     if job:
         tyre["previous_code"] = job["previous_code"]
@@ -118,8 +119,12 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
             if spec and job["confidence"] is not None:
                 spec = {"confidence": job["confidence"], **spec}
             tyre["spec"] = spec
-            # Avisos del worker para que el front pida repetir la foto (p. ej. "low_quality_image").
-            for part in (result.get("spec"), result.get("depth")):
+            # Worker real (ai/tyres): estado del flanco y dónde están la medida y el DOT en la foto.
+            tyre.update(sidewall_condition=result.get("sidewall_condition"),
+                        text_bbox=result.get("text_bbox"), dot_bbox=result.get("dot_bbox"))
+            # Avisos del worker para que el front pida repetir la foto o revise el DOT
+            # (p. ej. "low_quality_image", "size_not_read", "dot_unverified").
+            for part in (result.get("spec"), result.get("depth"), result.get("sidewall_condition")):
                 if isinstance(part, dict) and isinstance(part.get("warnings"), list):
                     tyre["warnings"] += [w for w in part["warnings"] if w not in tyre["warnings"]]
             try:
@@ -426,6 +431,22 @@ def review_damage_with_gemini(plate: str, damage_id: str, payload: ReviewWithGem
     return proposal
 
 
+def report_tyre(tyre: dict) -> dict:
+    """Rueda tal como sale en el informe del cliente: profundidad, medida/marca y estado del flanco."""
+    spec = tyre.get("spec") or {}
+    sidewall = tyre.get("sidewall_condition") or None
+    return {
+        "code": tyre["code"],
+        "depth": tyre["depth"],
+        "spec": {key: spec.get(key) for key in ("raw_text", "brand", "model", "dot")} if spec else None,
+        "sidewall_condition": {
+            "status": sidewall.get("status", "unknown"),
+            "findings": [{key: f.get(key) for key in ("type", "severity", "description")}
+                         for f in sidewall.get("findings") or []],
+        } if isinstance(sidewall, dict) else None,
+    }
+
+
 def confirm_response(row: dict) -> dict:
     return {"public_url": f"/r/{row['report_token']}", "pdf_url": None, "delivery": row.get("delivery")}
 
@@ -442,7 +463,7 @@ def confirm(plate: str, payload: ConfirmInspection, background_tasks: Background
             {key: damage.get(key) for key in ("part", "type", "severity", "description")}
             for damage in view["damages"] if damage.get("confirmed")
         ]
-        tyres = [{"code": tyre["code"], "depth": tyre["depth"]} for tyre in view["tyres"]]
+        tyres = [report_tyre(tyre) for tyre in view["tyres"]]
         report = {
             "vehicle": {key: view["vehicle"][key] for key in ("make", "model")},
             "summary": report_summary(tyres, damages),
