@@ -1,11 +1,17 @@
+import { useState } from 'react';
 import { useT } from '../../i18n';
 import BottomBar from '../common/BottomBar';
+import TyreLoader from '../common/TyreLoader';
 import TyreReview from './TyreReview';
 
 // Revisión final: corregir profundidades, elegir daños y confirmar.
 export default function ReviewStep({ inspection, busy, update, back }) {
   const { t } = useT();
+  const [confirming, setConfirming] = useState(false);
   return (
+    <>
+    {/* Fuera del panel para que no le afecte la animación de entrada del paso */}
+    {confirming && busy && <TyreLoader overlay label={t('generating_report')} />}
     <section className="panel">
       <h2>{t('review')}</h2>
       <p className="hint">{t('review_hint')}</p>
@@ -26,8 +32,9 @@ export default function ReviewStep({ inspection, busy, update, back }) {
       ))}
       <BottomBar>
         <button type="button" className="secondary" onClick={back}>{t('back')}</button>
-        <button disabled={busy} onClick={() => { navigator.vibrate?.(80); update('/confirm', 'POST', { send: false }); }}>{t('confirm')}</button>
+        <button disabled={busy} onClick={() => { navigator.vibrate?.(80); setConfirming(true); update('/confirm', 'POST', { send: false }); }}>{t('confirm')}</button>
       </BottomBar>
     </section>
+    </>
   );
 }
