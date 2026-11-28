@@ -93,12 +93,20 @@ def damage_type(model_label):
     return DAMAGE_TYPES[model_label.replace("_", " ")]
 
 
+def available_cpus():
+    return os.process_cpu_count() or 1
+
+
+def session_threads():
+    # Past four threads these models barely speed up; spare cores run the detectors side by side.
+    return min(4, available_cpus())
+
+
 class Segmenter:
-    def __init__(self, path: Path, *, preoptimized=True):
+    def __init__(self, path: Path, *, antialias=False):
+        self.antialias = antialias
         options = ort.SessionOptions()
-        if preoptimized:
-            options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
-        options.intra_op_num_threads = min(4, os.cpu_count() or 1)
+        options.intra_op_num_threads = session_threads()
         self.session = ort.InferenceSession(
             str(path), sess_options=options, providers=["CPUExecutionProvider"]
         )
@@ -109,10 +117,12 @@ class Segmenter:
         self.labels = ast.literal_eval(self.session.get_modelmeta().custom_metadata_map["names"])
 
     def prepare_input(self, frame, size):
-        return self.prepare(frame, self.fixed_size or size, square=self.fixed_size is not None)
+        return self.prepare(
+            frame, self.fixed_size or size, square=self.fixed_size is not None, antialias=self.antialias
+        )
 
     @staticmethod
-    def prepare(frame, size, *, square=False):
+    def prepare(frame, size, *, square=False, antialias=False):
         height, width = frame.shape[:2]
         ratio = size / max(height, width)
         resized_w = max(1, round(width * ratio))
@@ -122,7 +132,9 @@ class Segmenter:
         else:
             pad_w, pad_h = -resized_w % 32, -resized_h % 32
         left, top = pad_w // 2, pad_h // 2
-        resized = cv2.resize(frame, (resized_w, resized_h), interpolation=cv2.INTER_LINEAR)
+        # Bilinear shrinking by 3x or more aliases reflections into marks the scratch detector reports.
+        shrink = cv2.INTER_AREA if antialias and ratio < 1 else cv2.INTER_LINEAR
+        resized = cv2.resize(frame, (resized_w, resized_h), interpolation=shrink)
         padded = cv2.copyMakeBorder(
             resized, top, pad_h - top, left, pad_w - left, cv2.BORDER_CONSTANT, value=(114,) * 3
         )
@@ -132,7 +144,8 @@ class Segmenter:
         return inputs, FrameTransform(resized_w, resized_h, left, top)
 
     def detect(self, inputs, confidence):
-        rows, protos = self.session.run(None, {self.input_name: inputs})
+        # A detection-only copy of a damage model has no mask prototypes.
+        rows, *protos = self.session.run(None, {self.input_name: inputs})
         rows = rows[0].T
         scores = rows[:, 4:4 + len(self.labels)]
         classes = scores.argmax(axis=1)
@@ -149,7 +162,7 @@ class Segmenter:
                     self.labels[int(class_id)], float(best[selected[index]]),
                     Box(x, y, x + w, y + h), rows[selected[index], 4 + len(self.labels):],
                 ))
-        return detections, protos[0]
+        return detections, protos[0][0] if protos else None
 
 
 def assign_part(box, panels, protos, input_shape):

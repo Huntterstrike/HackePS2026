@@ -11,8 +11,8 @@ CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-80
 
 FROM api AS worker
 RUN pip install --no-cache-dir -r ai/vehicle360/requirements.txt
-RUN python -m ai.vehicle360.fetch_models --models /models \
-    && python -m ai.vehicle360.fetch_models --models /models --detector colcar
+RUN python -m ai.vehicle360.fetch_models --models /models --slim \
+    && python -m ai.vehicle360.fetch_models --models /models --detector colcar --slim
 ENV WALKAROUND_MODELS=/models
 ENTRYPOINT ["python", "-m", "backend.tools.walkaround_worker"]
 CMD []
