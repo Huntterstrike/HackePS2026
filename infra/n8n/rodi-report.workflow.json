@@ -76,7 +76,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ status: 'failed', channel: 'email', message_id: null, error: $json.error?.message ?? 'Error al enviar el correo' }) }}",
+        "jsonBody": "={{ JSON.stringify({ status: 'failed', channel: 'email', message_id: null, error: String($json.error?.message ?? $json.error ?? 'Error al enviar el correo') }) }}",
         "options": {}
       },
       "id": "5b0c8f7e-1a01-4d6a-9f00-000000000005",

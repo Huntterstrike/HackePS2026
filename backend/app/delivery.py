@@ -7,8 +7,10 @@
 """
 
 import hmac
+import logging
 from datetime import datetime, timezone
 from typing import Literal
+from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Header
@@ -18,6 +20,7 @@ from backend.app import config
 from backend.app.common import db, fail, first
 
 router = APIRouter(prefix="/api/v1", tags=["delivery"])
+log = logging.getLogger("rodi.delivery")
 
 
 def now() -> str:
@@ -30,16 +33,16 @@ def set_delivery(inspection_id: str, status: str, **extra) -> dict:
     return delivery
 
 
-def build_payload(inspection: dict, vehicle: dict | None) -> dict:
+def build_payload(inspection: dict, vehicle: dict) -> dict:
     report = inspection["report"]
     base = config.PUBLIC_BASE_URL
     return {
         "event": "report.confirmed",
         "inspection_id": inspection["id"],
         "customer": {
-            "name": vehicle and vehicle["owner_name"],
-            "email": vehicle and vehicle["owner_email"],
-            "phone": vehicle and vehicle["owner_phone"],
+            "name": vehicle["owner_name"],
+            "email": vehicle["owner_email"],
+            "phone": vehicle["owner_phone"],
         },
         "vehicle": {"plate": inspection["plate"], **report["vehicle"]},
         "technician": report.get("technician"),
@@ -53,7 +56,21 @@ def build_payload(inspection: dict, vehicle: dict | None) -> dict:
 
 
 def send_report(inspection_id: str) -> None:
-    """Tarea en segundo plano: llama al webhook de n8n. El resultado final llega por el callback."""
+    """Tarea en segundo plano: llama al webhook de n8n. El resultado final llega por el callback.
+
+    Cualquier error deja el envío en `send_failed` (nunca se queda en `sending` por un fallo del backend).
+    """
+    try:
+        _send_report(inspection_id)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Fallo al enviar el informe %s", inspection_id)
+        try:
+            set_delivery(inspection_id, "send_failed", error=f"backend: {exc}")
+        except Exception:  # noqa: BLE001 — Supabase caído: queda en el log
+            log.exception("No se pudo guardar el fallo del envío %s", inspection_id)
+
+
+def _send_report(inspection_id: str) -> None:
     inspection = first(db().table("inspections").select("*").eq("id", inspection_id).execute().data)
     if not inspection or inspection["status"] != "confirmed":
         return
@@ -99,16 +116,17 @@ class DeliveryResult(BaseModel):
 
 
 @router.post("/inspections/{inspection_id}/delivery")
-def delivery_callback(inspection_id: str, payload: DeliveryResult, x_rodi_secret: str | None = Header(default=None)):
+def delivery_callback(inspection_id: UUID, payload: DeliveryResult,
+                      x_rodi_secret: str | None = Header(default=None)):
     """Callback de n8n con el resultado del envío."""
     if not config.N8N_SECRET:
         fail(503, "n8n_not_configured", "Falta N8N_SECRET en el .env del backend.", retryable=True)
-    if not x_rodi_secret or not hmac.compare_digest(x_rodi_secret, config.N8N_SECRET):
+    if not x_rodi_secret or not hmac.compare_digest(x_rodi_secret.encode(), config.N8N_SECRET.encode()):
         fail(401, "invalid_secret", "Cabecera X-Rodi-Secret incorrecta.")
-    inspection = first(db().table("inspections").select("id").eq("id", inspection_id).execute().data)
+    inspection = first(db().table("inspections").select("id").eq("id", str(inspection_id)).execute().data)
     if not inspection:
         fail(404, "inspection_not_found", "Inspección no encontrada.")
     status = "sent" if payload.status == "sent" else "send_failed"
     return set_delivery(
-        inspection_id, status, channel=payload.channel, message_id=payload.message_id, error=payload.error
+        str(inspection_id), status, channel=payload.channel, message_id=payload.message_id, error=payload.error
     )

@@ -15,7 +15,9 @@ from backend.app.db import get_client
 
 
 def process(job, mismatch):
-    image = get_client().storage.from_(config.TYRE_BUCKET).download(job["image_path"])
+    bucket = get_client().storage.from_(config.TYRE_BUCKET)
+    image = bucket.download(job["image_path"])  # flanco (o la foto única de /tyres/scans)
+    tread = bucket.download(job["tread_image_path"]) if job.get("tread_image_path") else b""  # banda
     spec = mock_tyre_spec()
     new_code = spec["raw_text"] if mismatch or not job["previous_code"] else job["previous_code"]
     spec["raw_text"] = new_code
@@ -27,6 +29,7 @@ def process(job, mismatch):
             "spec": spec,
             "depth": mock_tread_measurements(job["position"]),
             "image_bytes": len(image),
+            "tread_bytes": len(tread),
             "worker": "fake",
         },
     }
@@ -40,7 +43,12 @@ def main():
     client = get_client()
     print("fake_worker escuchando tyre_jobs…")
     while True:
-        jobs = client.rpc("claim_tyre_job").execute().data
+        try:
+            jobs = client.rpc("claim_tyre_job").execute().data
+        except Exception as exc:  # noqa: BLE001 — sin red o Supabase caído: reintenta, no se cae en plena demo
+            print(f"  sin conexión con la cola ({exc}); reintento en {args.interval} s")
+            time.sleep(args.interval)
+            continue
         if not jobs:
             time.sleep(args.interval)
             continue
@@ -50,8 +58,11 @@ def main():
             done = client.rpc("complete_tyre_job", {"p_id": job["id"], **process(job, args.mismatch)}).execute().data
             print(f"  done: {done[0]['new_code']} matches={done[0]['matches']}")
         except Exception as exc:  # noqa: BLE001 — cualquier fallo marca el trabajo como failed
-            client.rpc("fail_tyre_job", {"p_id": job["id"], "p_error": str(exc)}).execute()
             print(f"  failed: {exc}")
+            try:
+                client.rpc("fail_tyre_job", {"p_id": job["id"], "p_error": str(exc)}).execute()
+            except Exception:  # noqa: BLE001 — si tampoco se puede marcar, la cola lo recupera a los 5 min
+                pass
 
 
 if __name__ == "__main__":

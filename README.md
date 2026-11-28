@@ -1,6 +1,6 @@
 # Rodi Vision · MVP de HackEPS 2026
 
-Prototipo web de inspección de entrada. El técnico se identifica con NFC o PIN, introduce la matrícula, hace una foto de cada rueda y graba un vídeo 360°. Revisa los resultados, corrige las medidas, selecciona los daños y abre el informe generado.
+Prototipo web de inspección de entrada. El técnico se identifica con NFC o PIN, introduce la matrícula, hace dos fotos de cada rueda (flanco y banda) y graba un vídeo 360°. Revisa los resultados, corrige las medidas, selecciona los daños y abre el informe generado.
 
 ## Arranque local
 
@@ -22,6 +22,8 @@ En macOS o Linux, usa `.venv/bin/python` en los dos últimos comandos. La API ex
 .venv\Scripts\python.exe -m backend.tools.fake_worker
 ```
 
+La cola de Supabase es compartida por todo el equipo: basta **un worker encendido para todos**. Si ya hay uno, no arranques otro.
+
 **Terminal 2, interfaz desde la raíz del repositorio**
 
 ```sh
@@ -33,7 +35,7 @@ npm --prefix frontend run dev:mock
 
 **Auth0 (opcional).** Añade al `.env` de la raíz (el mismo que usa el backend) `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID` y `VITE_AUTH0_AUDIENCE` (los da el panel de Auth0; pídeselos a Gaizka). Sin ese archivo la app arranca sin Auth0 y el técnico entra solo con la tarjeta NFC o el PIN. En el móvil, el NFC necesita HTTPS o el flag de Chrome `chrome://flags/#unsafely-treat-insecure-origin-as-secure` con la URL de Vite.
 
-Abre [localhost:5173](http://localhost:5173). Desde un móvil en la misma red, usa la dirección **Network** que muestra Vite. Entra con el PIN `1234` y usa la matrícula `1234ABC` (coche conocido con histórico) o una inventada. Las inspecciones, las fotos y los resultados se guardan en Supabase. El análisis de las fotos lo hace el worker falso y los daños del vídeo salen de un mock. El informe es web. El análisis real, las capturas de evidencia, el visor 3D, el PDF y n8n están pendientes.
+Abre [localhost:5173](http://localhost:5173). Desde un móvil en la misma red, usa la dirección **Network** que muestra Vite. Entra con el PIN `1234` y usa la matrícula `1234ABC` (coche conocido con histórico) o una inventada. Las inspecciones, las fotos y los resultados se guardan en Supabase. El análisis de las fotos lo hace el worker falso y los daños del vídeo salen de un mock. El informe es web. El envío del informe por correo con n8n está listo en el backend ([`infra/n8n/`](infra/n8n/README.md)) a falta de probarlo en n8n Cloud. El análisis real, las capturas de evidencia, el visor 3D y el PDF están pendientes.
 
 ## Ramas de trabajo
 
@@ -42,7 +44,7 @@ Ejecuta `git fetch origin` y abre tu rama con `git switch --track origin/<rama>`
 | Persona | Rama | Carpeta principal |
 | --- | --- | --- |
 | Gaizka | `feat/front-gaizka` | `frontend/` |
-| Arnau | `feat/api-arnau` | `backend/` |
+| Arnau | `feat/api-arnau-*` (una por tarea) | `backend/`, `supabase/`, `infra/` |
 | Eric | `feat/ai-eric` | `ai/tyres/` |
 | Josep | `feat/ai-josep` | `ai/vehicle360/` |
 

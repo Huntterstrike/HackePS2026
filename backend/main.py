@@ -1,18 +1,29 @@
+import logging
+
 from fastapi import FastAPI, HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from postgrest.exceptions import APIError
 
 from backend.app.auth import router as auth_router
 from backend.app.delivery import router as delivery_router
 from backend.app.inspections import router as inspections_router
 from backend.app.tyres import router as tyres_router
 
+log = logging.getLogger("rodi")
+
 app = FastAPI(title="Rodi Vision · API")
 app.include_router(auth_router)
 app.include_router(inspections_router)
 app.include_router(delivery_router)
 app.include_router(tyres_router)
+
+
+def error_response(status: int, code: str, message: str, retryable: bool, **extra) -> JSONResponse:
+    """Todas las respuestas de error con la forma del contrato, para que el front pueda leer `error.message`."""
+    return JSONResponse({"error": {"code": code, "message": message, "retryable": retryable, **extra}},
+                        status_code=status)
 
 
 @app.exception_handler(HTTPException)
@@ -26,14 +37,22 @@ async def api_error(_request, exc):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(_request, exc):
-    first = exc.errors()[0] if exc.errors() else {}
-    field = ".".join(str(part) for part in first.get("loc", [])[1:])
+    errors = exc.errors()
+    field = ".".join(str(part) for part in errors[0].get("loc", [])[1:]) if errors else ""
     message = f"Dato no válido: {field}." if field else "Comprueba los datos y vuelve a intentarlo."
-    return JSONResponse(
-        {"error": {"code": "invalid_request", "message": message, "retryable": False,
-                   "details": jsonable_encoder(exc.errors())}},
-        status_code=422,
-    )
+    return error_response(422, "invalid_request", message, False, details=jsonable_encoder(errors))
+
+
+@app.exception_handler(APIError)
+async def database_error(request, exc):
+    log.error("Supabase rechazó %s %s: %s", request.method, request.url.path, exc)
+    return error_response(502, "database_error", "La base de datos no ha respondido bien. Vuelve a intentarlo.", True)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request, exc):
+    log.exception("Error inesperado en %s %s", request.method, request.url.path)
+    return error_response(500, "internal_error", "Error interno del servidor. Vuelve a intentarlo.", True)
 
 
 @app.get("/health")

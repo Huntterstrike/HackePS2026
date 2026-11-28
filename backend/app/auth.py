@@ -20,8 +20,11 @@ class PinLogin(BaseModel):
     pin: str = Field(min_length=1, max_length=12)
 
 
+CARD_FIELDS = "id,name,username,employee_id,role,workshop"
+
+
 def identify(column: str, value: str) -> dict:
-    row = first(db().table("technicians").select("id,name,role").eq(column, value).limit(1).execute().data)
+    row = first(db().table("technicians").select(CARD_FIELDS).eq(column, value).limit(1).execute().data)
     if not row:
         fail(401, "unknown_technician", "Tarjeta o PIN no reconocidos.")
     return {"technician": row}

@@ -1,5 +1,6 @@
 -- Rodi Vision · neumáticos: vehículos, histórico de lecturas y cola de trabajos.
--- Aplicar en Supabase → SQL Editor (o `npx supabase db push`).
+-- Aplicar en Supabase → SQL Editor, en orden 01 → 07 y después seed.sql.
+-- HackEPS26 ya las tiene aplicadas (por MCP, con otros números de versión): no uses `supabase db push` ahí.
 
 create type tyre_position as enum ('front_left', 'front_right', 'rear_left', 'rear_right');
 create type tyre_job_status as enum ('pending', 'processing', 'done', 'failed');
