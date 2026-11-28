@@ -19,7 +19,7 @@ import traceback
 from pathlib import Path
 
 from .models import TyreSpec
-from .sidewall_ai import SidewallAnalysis, analyze_sidewall
+from .sidewall_ai import SidewallAnalysis, SidewallCondition, analyze_sidewall
 
 WORKER_NAME = "eric-tyres-v1"
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -34,17 +34,20 @@ def code_from_spec(spec: TyreSpec) -> str | None:
     return f"{size} {service}".strip()
 
 
-def build_result(analysis: SidewallAnalysis, tread_received: bool, seconds: float) -> dict:
+def build_result(analysis: SidewallAnalysis, tread_received: bool, seconds: float,
+                 wear_map: dict | None = None, tread_warnings: list[str] | None = None) -> dict:
     """`p_result` del trabajo. El backend lee `spec` (y sus `warnings`); el resto es para el informe."""
     spec = analysis.spec.model_dump()
     spec["brand"], spec["model"] = analysis.brand, analysis.model
+    if tread_warnings is None:
+        tread_warnings = [] if tread_received else ["no_tread_photo"]
     return {
         "spec": spec,
         "sidewall_condition": analysis.condition.model_dump(),
         "text_bbox": analysis.text_bbox,
         "dot_bbox": analysis.dot_bbox,
-        "wear_map": None,  # bloque D: mapa de calor desde la foto de banda
-        "tread": {"received": tread_received, "warnings": ["wear_map_pending"] if tread_received else ["no_tread_photo"]},
+        "wear_map": wear_map,  # mapa de calor de la banda (relativo); se ajusta con los mm dictados
+        "tread": {"received": tread_received, "warnings": tread_warnings},
         "reader": analysis.reader,
         "notes": analysis.notes,
         "worker": WORKER_NAME,
@@ -52,10 +55,64 @@ def build_result(analysis: SidewallAnalysis, tread_received: bool, seconds: floa
     }
 
 
-def process_files(sidewall_path: Path, tread_path: Path | None) -> tuple[str | None, float, dict]:
+MIN_IMAGE_SIDE = 200  # px; por debajo no hay nada que leer
+HEARTBEAT_SECONDS = 300
+RECONNECT_AFTER_ERRORS = 3
+
+
+def image_problem(path: Path) -> str | None:
+    """None si la foto se puede analizar; si no, el motivo. Evita fallar el trabajo entero con
+    fotos rotas o de prueba (p. ej. un JPEG de 4 bytes)."""
+    from .sidewall import open_pil
+
+    try:
+        width, height = open_pil(path).size
+    except Exception:  # noqa: BLE001 — cualquier fallo al abrir = foto no válida
+        return "invalid_image"
+    return "low_quality_image" if min(width, height) < MIN_IMAGE_SIDE else None
+
+
+def invalid_photo_result(problem: str, tread_received: bool) -> dict:
+    """Resultado para una foto de flanco que no se puede analizar: el front pide repetirla."""
+    analysis = SidewallAnalysis(
+        spec=TyreSpec(warnings=[problem, "size_not_read"]),
+        condition=SidewallCondition(status="unknown", warnings=["sidewall_not_analyzed"]),
+        reader="none",
+    )
+    return build_result(analysis, tread_received, 0.0)
+
+
+def analyze_tread_photo(tread_path: Path | None, position: str | None) -> tuple[dict | None, list[str]]:
+    """Mapa de calor de la foto de banda. Nunca tumba el trabajo: los fallos van a `warnings`."""
+    if tread_path is None:
+        return None, ["no_tread_photo"]
+    problem = image_problem(tread_path)
+    if problem:
+        return None, [problem]
+    from . import gemini
+    from .sidewall import open_pil
+    from .tread_ai import analyze_tread
+
+    if not gemini.available():
+        return None, ["wear_map_unavailable"]
+    try:
+        return analyze_tread(open_pil(tread_path), position, photo_id=tread_path.stem)
+    except gemini.GeminiError:
+        return None, ["wear_map_unavailable"]
+
+
+def process_files(sidewall_path: Path, tread_path: Path | None,
+                  position: str | None = None) -> tuple[str | None, float, dict]:
     start = time.time()
+    wear_map, tread_warnings = analyze_tread_photo(tread_path, position)
+    tread_ok = tread_path is not None and "invalid_image" not in tread_warnings
+    problem = image_problem(sidewall_path)
+    if problem:
+        result = invalid_photo_result(problem, tread_ok)
+        result["wear_map"], result["tread"]["warnings"] = wear_map, tread_warnings
+        return None, 0.0, result
     analysis = analyze_sidewall(sidewall_path)
-    result = build_result(analysis, tread_path is not None, time.time() - start)
+    result = build_result(analysis, tread_ok, time.time() - start, wear_map, tread_warnings)
     return code_from_spec(analysis.spec), analysis.spec.confidence, result
 
 
@@ -63,13 +120,16 @@ def supabase_client():
     import os
 
     from dotenv import load_dotenv
-    from supabase import create_client
+    from supabase import ClientOptions, create_client
 
     load_dotenv(ENV_FILE)
     url, key = os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_KEY", "")
     if not url or not key:
         sys.exit("Faltan SUPABASE_URL y SUPABASE_SERVICE_KEY en el .env local.")
-    return create_client(url, key), os.getenv("TYRE_BUCKET", "tyre-images")
+    # Límites de tiempo cortos: con la red a medias, el valor por defecto (120 s + reintentos)
+    # dejó el worker parado sin avisar mientras otras ruedas esperaban.
+    options = ClientOptions(postgrest_client_timeout=15, storage_client_timeout=60)
+    return create_client(url, key, options=options), os.getenv("TYRE_BUCKET", "tyre-images")
 
 
 def download(bucket, path: str, folder: Path) -> Path:
@@ -86,7 +146,7 @@ def handle_job(client, bucket_name: str, job: dict) -> None:
             folder = Path(temp)
             sidewall = download(bucket, job["image_path"], folder)
             tread = download(bucket, job["tread_image_path"], folder) if job.get("tread_image_path") else None
-            code, confidence, result = process_files(sidewall, tread)
+            code, confidence, result = process_files(sidewall, tread, job.get("position"))
         done = client.rpc("complete_tyre_job", {
             "p_id": job["id"], "p_new_code": code, "p_confidence": confidence, "p_result": result,
         }).execute().data
@@ -107,28 +167,42 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--interval", type=float, default=2.0, help="segundos entre consultas a la cola")
     parser.add_argument("--local", nargs="+", type=Path, metavar="FOTO",
                         help="flanco [banda]: procesa fotos locales y muestra el resultado, sin tocar la cola")
+    parser.add_argument("--position", choices=("front_left", "front_right", "rear_left", "rear_right"),
+                        help="con --local: rueda, para orientar el mapa de calor de interior a exterior")
     args = parser.parse_args(argv)
 
     if args.local:
-        code, confidence, result = process_files(args.local[0], args.local[1] if len(args.local) > 1 else None)
+        code, confidence, result = process_files(args.local[0], args.local[1] if len(args.local) > 1 else None,
+                                                 args.position)
         print(json.dumps({"p_new_code": code, "p_confidence": confidence, "p_result": result},
                          ensure_ascii=False, indent=2))
         return 0
 
     client, bucket_name = supabase_client()
     print(f"{WORKER_NAME} escuchando tyre_jobs…", flush=True)
+    errors, processed, last_beat = 0, 0, time.time()
     while True:
         try:
             jobs = client.rpc("claim_tyre_job").execute().data
+            errors = 0
         except Exception as exc:  # noqa: BLE001 — sin red o Supabase caído: reintenta
+            errors += 1
             print(f"  sin conexión con la cola ({type(exc).__name__}); reintento en {args.interval} s", flush=True)
+            if errors >= RECONNECT_AFTER_ERRORS:
+                client, bucket_name = supabase_client()  # conexión nueva: la anterior puede quedar rota
+                print("  conexión con Supabase recreada", flush=True)
+                errors = 0
             jobs = []
         if jobs:
             handle_job(client, bucket_name, jobs[0])
+            processed += 1
         elif args.once:
             print("  no hay trabajos pendientes", flush=True)
         if args.once:
             return 0
+        if time.time() - last_beat >= HEARTBEAT_SECONDS:
+            print(f"  sigo escuchando · {processed} trabajos procesados · {time.strftime('%H:%M')}", flush=True)
+            last_beat = time.time()
         if not jobs:
             time.sleep(args.interval)
 

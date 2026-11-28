@@ -105,10 +105,32 @@ PaddleOCR es opcional: sin él, el DOT sale como `dot_unverified`.
 | `spec` | TyreSpec + `brand` y `model`; `warnings` incluye `size_not_read`, `dot_unverified`… |
 | `sidewall_condition` | `status` (`ok`/`warning`/`damaged`/`unknown`) y `findings` (tipo, gravedad, descripción, `bbox`) |
 | `text_bbox`, `dot_bbox` | Dónde están la medida y el DOT en la foto, `[x, y, w, h]` en 0–1 |
-| `wear_map` | Mapa de calor de la banda (pendiente, `null` de momento) |
+| `wear_map` | Mapa de la foto de banda (orientativo, ver abajo) o `null` si no hay foto de banda válida |
 | `reader`, `notes`, `seconds` | Quién leyó el código, avisos internos (p. ej. `dot_suggestion`) y tiempo |
 
 `p_new_code` es la medida sin DOT (`205/55R16 91V`), para comparar con la visita anterior.
+
+### Mapa de calor de la banda (`tread_ai.py`)
+
+El worker devuelve el mapa que sale de la foto (`source: "photo"`, `confidence: "low"`):
+`tyre_bbox` (dónde está la banda en la foto), `values` 4 × 6 (0 = nuevo, 1 = en el mínimo legal,
+columnas de interior a exterior), `photo_level` / `photo_level_mm` (nivel general),
+`photo_wear_pattern` (solo pista), `twi_at_surface` (`yes`/`no`/`unknown`) y `notes`.
+Avisos en `tread.warnings`: `twi_at_surface` (testigo a ras: posible rueda bajo 1,6 mm),
+`tread_not_visible`, `tread_side_unknown`, `invalid_image`, `wear_map_unavailable`.
+
+Probado con fotos reales, el detalle celda a celda de la foto es ruido (casi todo «uniforme»,
+confunde perspectiva con desgaste). El mapa que se enseña al cliente sale de los mm dictados:
+
+```python
+from ai.tyres.tread_ai import anchor_wear_map
+mapa = anchor_wear_map(result["wear_map"], inner_mm, center_mm, outer_mm)
+# values del pie de rey, tyre_bbox de la foto, wear_pattern real, source "caliper",
+# warnings ["photo_caliper_mismatch"] si la foto y lo dictado difieren 2 mm o más
+```
+
+Orientación: se supone la foto de banda hecha desde delante de la rueda (izquierdas: el
+interior queda a la izquierda de la foto; derechas, a la derecha).
 
 Lectura del flanco (`sidewall_ai.py`): Gemini lee el código y revisa el flanco en una llamada (~4 s).
 El DOT de Gemini no es fiable (se inventa o cambia cifras), así que Gemini solo lo localiza y
