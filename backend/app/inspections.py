@@ -7,26 +7,31 @@
 - El vídeo se guarda en un bucket privado y se analiza fuera de la petición HTTP.
 """
 
+import hashlib
 import json
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from secrets import token_urlsafe
 from typing import Literal
+from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, Header, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, Header, Request, Response, UploadFile
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from storage3.exceptions import StorageApiError
 
-from ai.vehicle360.gemini_review import PART_TEXT
+from ai.vehicle360.gemini_review import DAMAGE_TEXT, LOCATION_TEXT, PART_TEXT
 from backend.app import config
 from backend.app.auth import technician_by_id
 from backend.app.caliper import AUDIO_TYPES, MAX_AUDIO_BYTES, transcribe
+from backend.app.gemini_json import classify_body
 from backend.app.common import db, fail, first, normalize_document, normalize_plate, valid_dni
-from backend.app.delivery import request_delivery
+from backend.app.delivery import effective_delivery, request_delivery
 from backend.app.report_content import bodywork_text, local_date, report_damages, undamaged_groups
-from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url
+from backend.app.signing import sign_many
+from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url, save_thumbnail
 from backend.app.rules import below_threshold, report_summary, tread_result, with_wear_map
 from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_image
 from backend.app.walkaround import (
@@ -42,7 +47,6 @@ CAPTURE_ORDER = ("di", "dd", "ti", "td")
 LEGAL_MIN_MM = 1.6  # umbral si la ficha del cliente no tiene otro
 # Colores del alta de una matrícula nueva (el frontend los traduce).
 COLORS = ("white", "black", "grey", "silver", "blue", "red", "green", "yellow", "orange", "brown", "beige", "other")
-JOB_FIELDS = "id,position,status,previous_code,new_code,matches,confidence,result,error,created_at"
 
 
 class Conditions(BaseModel):
@@ -62,6 +66,8 @@ class CreateInspection(BaseModel):
     model: str | None = Field(default=None, max_length=40)
     odometer_km: int | None = Field(default=None, ge=0, le=2_000_000)
     conditions: Conditions | None = None
+    # Recepción: la entrada se asigna a este mecánico, que la verá en su lista y solo hará la revisión.
+    assigned_to: str | None = Field(default=None, max_length=40)
 
 
 class VehicleDetails(BaseModel):
@@ -99,6 +105,9 @@ class ReviseDamage(BaseModel):
     status: Literal["pending", "confirmed", "discarded"] | None = None
     part: str | None = Field(default=None, max_length=80)
     description: str | None = Field(default=None, max_length=300)
+    description_generated: bool = False
+    description_type: str | None = Field(default=None, max_length=32)
+    description_location: str | None = Field(default=None, max_length=32)
 
 
 class ReviewWithGemini(BaseModel):
@@ -111,15 +120,23 @@ class ConfirmInspection(BaseModel):
 
 # --- Lectura -----------------------------------------------------------------------------
 
+def fetch_bundle(inspection_id: str) -> dict:
+    """Inspección, último trabajo por rueda, fotos, vehículo, histórico y taller en una sola petición
+    (RPC `inspection_bundle`, migración 15)."""
+    return db().rpc("inspection_bundle", {"p_inspection_id": inspection_id}).execute().data
+
+
+def current_bundle(plate: str) -> dict:
+    """Bundle de la inspección abierta de la matrícula o, si ya se confirmó, de la última confirmada."""
+    bundle = db().rpc("current_inspection_bundle", {"p_plate": normalize_plate(plate)}).execute().data
+    if not bundle:
+        fail(404, "inspection_not_found", "No hay inspección abierta para esa matrícula.")
+    return bundle
+
+
 def current_inspection(plate: str) -> dict:
     """La inspección abierta de la matrícula o, si ya se confirmó, la última confirmada."""
-    row = first(
-        db().table("inspections").select("*").eq("plate", normalize_plate(plate))
-        .in_("status", ["draft", "confirmed"]).order("created_at", desc=True).limit(1).execute().data
-    )
-    if not row:
-        fail(404, "inspection_not_found", "No hay inspección abierta para esa matrícula.")
-    return row
+    return current_bundle(plate)["inspection"]
 
 
 def editable_inspection(plate: str) -> dict:
@@ -137,7 +154,7 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
         "analysis_status": "pending", "spec": None, "depth": None,
         "evidence": [{"zone": item["zone"], "photo_id": item["photo_id"]} for item in evidence or []],
         "previous_code": None, "new_code": None, "matches": None, "error": None, "warnings": [],
-        "sidewall_condition": None, "text_bbox": None, "dot_bbox": None,
+        "sidewall_condition": None, "text_bbox": None, "dot_bbox": None, "simulated": False,
     }
     photo_map = None  # mapa de la foto de banda (orientativo); el que se enseña sale de los mm
     if job:
@@ -148,6 +165,8 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
             # 'failed' también cuenta como terminado: el mecánico completa la rueda a mano en la revisión.
             tyre["analysis_status"] = "done"
             result = job["result"] or {}
+            # Resultado de una copia antigua del worker falso: el front puede avisar de que no es real.
+            tyre["simulated"] = result.get("worker") == "fake"
             tyre.update(new_code=job["new_code"], matches=job["matches"], error=job["error"])
             spec = result.get("spec") or ({"raw_text": job["new_code"]} if job["new_code"] else None)
             if spec and job["confidence"] is not None:
@@ -177,25 +196,16 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
     return tyre
 
 
-def inspection_view(row: dict, *, with_evidence=False) -> dict:
-    jobs = (
-        db().table("tyre_jobs").select(JOB_FIELDS).eq("inspection_id", row["id"])
-        .order("created_at", desc=True).execute().data
-    )
-    latest = {}
-    for job in jobs:
-        latest.setdefault(CODES[job["position"]], job)
+def inspection_view(row: dict, *, with_evidence=False, bundle: dict | None = None) -> dict:
+    """Inspección del contrato v2. Los datos de la inspección salen de `row` (puede ser más reciente que el
+    bundle, p. ej. tras un `save`); el resto, del bundle (una sola petición a Supabase)."""
+    bundle = bundle or fetch_bundle(row["id"])
+    latest = {CODES[job["position"]]: job for job in bundle["jobs"]}
     photos = {}
-    for photo in db().table("inspection_photos").select("id,code,view").eq("inspection_id", row["id"]).execute().data:
+    for photo in bundle["photos"]:
         photos.setdefault(photo["code"], {})[photo["view"]] = {"id": photo["id"], "url": None}
-
-    vehicle, history = None, []
-    if row["vehicle_id"]:
-        vehicle = first(db().table("vehicles").select("make,model,color,year,threshold_mm").eq("id", row["vehicle_id"]).execute().data)
-        history = (
-            db().table("vehicle_history").select("date,summary").eq("vehicle_id", row["vehicle_id"])
-            .order("date").execute().data
-        )
+    vehicle = bundle["vehicle"] if row["vehicle_id"] else None
+    history = bundle["history"] if row["vehicle_id"] else []
 
     # Umbral de cambio de la ficha del cliente (null = sin preferencia, se usa el legal).
     customer_threshold = float(vehicle["threshold_mm"]) if vehicle and vehicle.get("threshold_mm") is not None else None
@@ -230,7 +240,7 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
         "order_number": row.get("order_number"),
         "odometer_km": row.get("odometer_km"),
         "conditions": row.get("conditions") or {},
-        "centre": centre_of(row.get("technician")),
+        "centre": centre_of(row.get("technician"), bundle.get("workshop")),
         # Sugerencias del 360 (Gemini sobre la foto de portada) para prerrellenar; null si no hay.
         "suggestions": (video or {}).get("suggestions"),
         "history": history,
@@ -242,20 +252,15 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
                   "gemini_available": config.GEMINI_AVAILABLE, "gemini_status": video.get("gemini_status")} if video else None,
         "damages": publish_evidence(row["damages"]) if with_evidence else row["damages"],
         "report": {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row)} if row["report_token"] else None,
-        "delivery": row.get("delivery"),
+        "delivery": effective_delivery(row.get("delivery")),
     }
 
 
-def centre_of(technician: dict | None) -> str | None:
-    """Taller del técnico: lo lleva la inspección desde que se crea; las antiguas lo buscan."""
+def centre_of(technician: dict | None, workshop: str | None = None) -> str | None:
+    """Taller del técnico: lo lleva la inspección desde que se crea; para las antiguas viene en el bundle."""
     if not technician:
         return None
-    if technician.get("workshop"):
-        return technician["workshop"]
-    if not technician.get("id"):
-        return None
-    row = first(db().table("technicians").select("workshop").eq("id", technician["id"]).limit(1).execute().data)
-    return (row or {}).get("workshop")
+    return technician.get("workshop") or (workshop if technician.get("id") else None)
 
 
 def save(row: dict, **changes) -> dict:
@@ -270,26 +275,35 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
     if not plate:
         fail(422, "invalid_plate", "Matrícula no válida.")
     vehicle = find_vehicle(plate)
+    dni = normalize_document(payload.owner_dni) if payload.owner_dni else None
+    if dni and not (valid_dni(dni) if payload.country == "ES" else 5 <= len(dni) <= 20):
+        fail(422, "invalid_dni", "DNI o NIE no válido: revisa los números y la letra.")
+    fields = {
+        "make": payload.make.strip() or None if payload.make else None, "owner_dni": dni,
+        "color": payload.color, "year": payload.year, "model": payload.model.strip() or None if payload.model else None,
+        "owner_email": payload.owner_email.strip().lower() if payload.owner_email else None,
+    }
     if not vehicle:  # matrícula nueva: se da de alta para guardar su histórico desde esta visita
-        dni = normalize_document(payload.owner_dni) if payload.owner_dni else None
-        if dni and not (valid_dni(dni) if payload.country == "ES" else 5 <= len(dni) <= 20):
-            fail(422, "invalid_dni", "DNI o NIE no válido: revisa los números y la letra.")
-        make = payload.make.strip() if payload.make else None
-        vehicle = db().table("vehicles").upsert({
-            "plate": plate, "make": make or None, "owner_dni": dni, "color": payload.color, "year": payload.year,
-            "model": payload.model.strip() or None if payload.model else None,
-            "owner_email": payload.owner_email.strip().lower() if payload.owner_email else None,
-        }, on_conflict="plate").execute().data[0]
+        vehicle = db().table("vehicles").upsert({"plate": plate, **fields}, on_conflict="plate").execute().data[0]
+    else:  # conocida: el técnico ha comprobado la ficha; se guarda lo que haya cambiado (lo vacío no borra nada)
+        changes = {key: value for key, value in fields.items() if value is not None}
+        if changes:
+            db().table("vehicles").update(changes).eq("id", vehicle["id"]).execute()
     # Empezar de nuevo descarta la inspección abierta anterior de esa matrícula.
     db().table("inspections").update({"status": "abandoned"}).eq("plate", plate).eq("status", "draft").execute()
     technician = technician_by_id(x_technician_id)
-    if config.REQUIRE_AUTH0:
+    received_by = None
+    if payload.assigned_to:  # la registra recepción y la hace el mecánico asignado
+        received_by = technician
+        technician = technician_by_id(payload.assigned_to) or fail(422, "unknown_technician", "Mecánico no encontrado.")
+    elif config.REQUIRE_AUTH0:
         technician = {**(technician or {"name": "Taller"}), "auth_subject": request.state.auth_subject}
     row = db().table("inspections").insert({
         "plate": plate,
         "country": payload.country,
         "vehicle_id": vehicle["id"] if vehicle else None,
         "technician": technician,
+        "received_by": received_by,
         "odometer_km": payload.odometer_km,
         "conditions": payload.conditions.model_dump(exclude_none=True) if payload.conditions else {},
     }).execute().data[0]
@@ -298,11 +312,13 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
 
 @router.get("/vehicles/{plate}")
 def read_vehicle(plate: str):
-    """¿Está la matrícula en la base de datos? Sin datos personales del cliente."""
-    vehicle = find_vehicle(normalize_plate(plate))
+    """Ficha de una matrícula conocida para que el técnico la compruebe: el DNI solo con sus últimos caracteres."""
+    vehicle = first(db().table("vehicles").select("plate,make,model,color,year,owner_email,owner_dni")
+                    .eq("plate", normalize_plate(plate)).limit(1).execute().data)
     if not vehicle:
         fail(404, "vehicle_not_found", "Matrícula no encontrada.")
-    return {key: vehicle[key] for key in ("plate", "make", "model")}  # sin DNI ni contacto del cliente
+    dni = vehicle.pop("owner_dni") or ""
+    return {**vehicle, "owner_dni_hint": "•" * max(len(dni) - 4, 0) + dni[-4:] if dni else None}
 
 
 @router.patch("/vehicles/{plate}/inspection")
@@ -324,47 +340,56 @@ def update_entry(plate: str, payload: EntryDetails):
 
 
 @router.get("/vehicles/{plate}/inspection")
-def read_inspection(plate: str):
-    return inspection_view(current_inspection(plate), with_evidence=True)
+def read_inspection(plate: str, if_none_match: str | None = Header(default=None)):
+    """Una petición a Supabase (más una firma de Storage si hay capturas nuevas). Con ETag: si la
+    inspección no ha cambiado desde la última consulta, `304` sin cuerpo (el front la pide cada 2 s)."""
+    bundle = current_bundle(plate)
+    body = json.dumps(jsonable_encoder(inspection_view(bundle["inspection"], with_evidence=True, bundle=bundle)),
+                      ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    etag = '"' + hashlib.blake2b(body, digest_size=12).hexdigest() + '"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if if_none_match and etag in {tag.strip() for tag in if_none_match.split(",")}:
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
 
 
 @router.get("/inspections")
 def list_today(x_technician_id: str | None = Header(default=None)):
-    """Inspecciones de hoy (hora local del servidor) del técnico de la cabecera, la más reciente primero."""
-    start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
-    query = (
-        db().table("inspections").select("*, vehicles(make,model)")
-        .gte("created_at", start.isoformat()).neq("status", "abandoned")
-    )
-    if x_technician_id:  # sin cabecera (p. ej. herramientas internas), todas las del taller
-        query = query.eq("technician->>id", x_technician_id)
-    rows = query.order("created_at", desc=True).execute().data
+    """Inspecciones de hoy (Europe/Madrid) del técnico de la cabecera, la más reciente primero.
+    Una sola petición (RPC `today_inspections`): los borradores traen su bundle para saber si están listos."""
+    # Sin cabecera (p. ej. herramientas internas) o desde recepción, todas las del taller.
+    requester = first(db().table("technicians").select("role").eq("id", x_technician_id).limit(1).execute().data) \
+        if x_technician_id else None
+    everyone = not requester or requester["role"] == "recepcion"
+    rows = db().rpc("today_inspections", {"p_technician_id": None if everyone else x_technician_id}).execute().data or []
     items = []
     for row in rows:
-        vehicle = row.pop("vehicles", None) or {}
+        bundle = row.get("bundle")
         # Solo los borradores necesitan calcular si ya están listos para revisar.
-        status = inspection_view(row)["status"] if row["status"] == "draft" else row["status"]
+        status = inspection_view(bundle["inspection"], bundle=bundle)["status"] if bundle else row["status"]
         items.append({
             "id": row["id"],
             "plate": row["plate"],
             "country": row.get("country", "ES"),
-            "make": vehicle.get("make"),
-            "model": vehicle.get("model"),
+            "make": row.get("make"),
+            "model": row.get("model"),
             "status": status,
             "created_at": row["created_at"],
             "report_url": f"/r/{row['report_token']}" if row["report_token"] else None,
+            "technician": {"id": (row.get("technician") or {}).get("id"), "name": (row.get("technician") or {}).get("name")},
+            "received": bool(row.get("received_by")),  # la registró recepción: el mecánico la ve como asignada
         })
     return items
 
 
 @router.post("/vehicles/{plate}/tyres/{code}/sidewall", status_code=202)
-def upload_sidewall(plate: str, code: TyreCode, file: UploadFile = File()):
-    return upload_tyre_photo(plate, code, file, "sidewall")
+def upload_sidewall(plate: str, code: TyreCode, background_tasks: BackgroundTasks, file: UploadFile = File()):
+    return upload_tyre_photo(plate, code, background_tasks, file, "sidewall")
 
 
 @router.post("/vehicles/{plate}/tyres/{code}/tread", status_code=202)
-def upload_tread(plate: str, code: TyreCode, file: UploadFile = File()):
-    return upload_tyre_photo(plate, code, file, "tread")
+def upload_tread(plate: str, code: TyreCode, background_tasks: BackgroundTasks, file: UploadFile = File()):
+    return upload_tyre_photo(plate, code, background_tasks, file, "tread")
 
 
 @router.post("/vehicles/{plate}/tyres/{code}/evidence", status_code=202)
@@ -402,10 +427,14 @@ def dictate_caliper(plate: str, code: TyreCode, file: UploadFile = File()):
 
 
 @router.post("/vehicles/{plate}/tyres/{code}", status_code=202)
-def upload_tyre_photo(plate: str, code: TyreCode, file: UploadFile = File(), view: PhotoView = Form()):
+def upload_tyre_photo(plate: str, code: TyreCode, background_tasks: BackgroundTasks, file: UploadFile = File(),
+                      view: PhotoView = Form()):
     """Guarda la foto del flanco o de la banda. Con las dos, encola el análisis de la rueda."""
     row = editable_inspection(plate)
     path = upload_image(f"{row['plate']}/{row['id']}/{code}", f"{view}-{token_urlsafe(4)}", file)
+    if view == "sidewall":  # miniatura para el PDF, en segundo plano
+        file.file.seek(0)
+        background_tasks.add_task(save_thumbnail, path, file.file.read())
     photo = db().table("inspection_photos").upsert(
         {"inspection_id": row["id"], "code": code, "view": view, "image_path": path},
         on_conflict="inspection_id,code,view",
@@ -499,6 +528,11 @@ def revise_damage(plate: str, damage_id: str, payload: ReviseDamage, request: Re
         damage["part"] = payload.part
     if payload.description is not None:
         damage["description"] = payload.description.strip()
+        damage["description_generated"] = payload.description_generated
+        damage["description_type"] = payload.description_type if payload.description_generated and payload.description_type in DAMAGE_TEXT else None
+        damage["description_location"] = (
+            payload.description_location if payload.description_generated and payload.description_location in LOCATION_TEXT else None
+        )
     if damage.get("confirmed") and not damage.get("description"):
         fail(422, "missing_description", "Escribe una descripción antes de confirmar.")
     save_damages(row, damages)
@@ -538,6 +572,26 @@ def review_damage_with_gemini(plate: str, damage_id: str, payload: ReviewWithGem
     return proposal
 
 
+def body_type(damages: list) -> dict:
+    """Carrocería y color para el coche 3D del informe: Gemini mira un fotograma del vídeo 360° (el de la primera
+    captura de un daño). Sin capturas o si Gemini falla, compacto sin color, el coche más habitual."""
+    path = next((view["storage_path"] for damage in damages or [] for view in damage.get("evidence_views") or []
+                 if view.get("storage_path")), None)
+    if not path:
+        return {"body_type": "hatchback", "color": None}
+    try:
+        return classify_body(bucket().download(path))
+    except (ValueError, StorageApiError, OSError):
+        return {"body_type": "hatchback", "color": None}
+
+
+def vehicle_for_report(vehicle: dict, damages: list) -> dict:
+    """Ficha del coche en el informe, con la carrocería del vídeo y su color si la ficha no lo tiene."""
+    seen = body_type(damages)
+    return {**{key: vehicle[key] for key in ("make", "model", "year")},
+            "color": vehicle["color"] or seen["color"], "body_type": seen["body_type"]}
+
+
 def report_tyre(tyre: dict) -> dict:
     """Rueda tal como sale en el informe del cliente: profundidad, medida/marca y estado del flanco."""
     spec = tyre.get("spec") or {}
@@ -555,7 +609,8 @@ def report_tyre(tyre: dict) -> dict:
 
 
 def confirm_response(row: dict) -> dict:
-    return {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row), "delivery": row.get("delivery")}
+    return {"public_url": f"/r/{row['report_token']}", "pdf_url": pdf_url(row),
+            "delivery": effective_delivery(row.get("delivery"))}
 
 
 @router.post("/vehicles/{plate}/confirm")
@@ -570,6 +625,10 @@ def confirm(plate: str, payload: ConfirmInspection, background_tasks: Background
         # Cada daño lleva su primera captura (`evidence`) para el modelo 3D y el PDF.
         damages = report_damages(row["damages"])
         tyres = [report_tyre(tyre) for tyre in view["tyres"]]
+        # Foto de la banda de cada rueda, para el mapa de calor del informe interactivo (se firma al abrirlo).
+        treads = {photo["code"]: photo["image_path"] for photo in db().table("inspection_photos")
+                  .select("code,image_path").eq("inspection_id", row["id"]).eq("view", "tread").execute().data}
+        tyres = [{**tyre, "tread_photo": treads.get(tyre["code"])} for tyre in tyres]
         video_status = view["video"]["analysis_status"]
         wet = bool(view["conditions"].get("wet"))
         summary = report_summary(tyres, damages, view["customer_threshold_mm"])
@@ -581,7 +640,7 @@ def confirm(plate: str, payload: ConfirmInspection, background_tasks: Background
             "odometer_km": view["odometer_km"],
             "centre": view["centre"],
             "conditions": view["conditions"],
-            "vehicle": {key: view["vehicle"][key] for key in ("make", "model", "color", "year")},
+            "vehicle": vehicle_for_report(view["vehicle"], row["damages"]),
             "summary": summary,
             "threshold_mm": view["customer_threshold_mm"],
             "tyres": tyres,
@@ -609,20 +668,47 @@ def resend(plate: str, background_tasks: BackgroundTasks):
     return confirm_response(row)
 
 
+def confirmed_for_operator(inspection_id, request):
+    row = first(db().table("inspections").select("*").eq("id", str(inspection_id)).limit(1).execute().data)
+    technician = (row or {}).get("technician") or {}
+    subject = getattr(request.state, "auth_subject", None)
+    owner = technician.get("auth_subject")
+    if config.REQUIRE_AUTH0 and not owner and technician.get("id"):
+        matched = first(db().table("technicians").select("id").eq("auth0_sub", subject).limit(1).execute().data)
+        if matched and matched["id"] == technician["id"]:
+            owner = subject
+    if not row or row["status"] != "confirmed" or (config.REQUIRE_AUTH0 and (not subject or subject != owner)):
+        fail(404, "inspection_not_found", "No se encontró el informe de esta inspección.")
+    return row
+
+
+@router.get("/inspections/{inspection_id}/email")
+def read_report_email(inspection_id: UUID, request: Request):
+    return confirm_response(confirmed_for_operator(inspection_id, request))
+
+
+@router.post("/inspections/{inspection_id}/email", status_code=202)
+def send_report_email(inspection_id: UUID, request: Request, background_tasks: BackgroundTasks):
+    row = confirmed_for_operator(inspection_id, request)
+    row["delivery"] = request_delivery(row, background_tasks, email_only=True)
+    return confirm_response(row)
+
+
 @router.get("/reports/{token}")
 def get_report(token: str):
-    row = first(db().table("inspections").select("report").eq("report_token", token).limit(1).execute().data)
+    row = first(db().table("inspections").select("id,report").eq("report_token", token).limit(1).execute().data)
     if not row:
         fail(404, "report_not_found", "Informe no encontrado.")
-    # Sin la ruta interna del PDF (bucket privado).
+    # Sin la ruta interna del PDF (bucket privado). Con el id, el técnico puede enviarlo por correo desde el
+    # informe (POST /inspections/{id}/email, que exige sesión de técnico).
     report = {key: value for key, value in row["report"].items() if key != "pdf_path"}
+    report["inspection_id"] = row["id"]
     # Las capturas de los daños están en un bucket privado: se firman al abrir el informe (caducan).
     paths = sorted({d["evidence"]["storage_path"] for d in report.get("damages", []) if d.get("evidence")})
     urls = {}
     if paths:
         try:
-            urls = {item["path"]: item.get("signedURL") or item.get("signedUrl")
-                    for item in bucket().create_signed_urls(paths, config.SIGNED_URL_TTL)}
+            urls = sign_many(config.WALKAROUND_BUCKET, paths)
         except StorageApiError:
             urls = {}  # sin fotos, el informe se sigue viendo
     report["damages"] = [
@@ -630,6 +716,17 @@ def get_report(token: str):
          if damage.get("evidence") else None}
         for damage in report.get("damages", [])
     ]
+    # Fotos de banda (bucket de neumáticos) para el mapa de calor: misma idea, sin la ruta interna.
+    tread_paths = sorted({tyre["tread_photo"] for tyre in report.get("tyres", []) if tyre.get("tread_photo")})
+    tread_urls = {}
+    if tread_paths:
+        try:
+            tread_urls = {item["path"]: item.get("signedURL") or item.get("signedUrl") for item in
+                          db().storage.from_(config.TYRE_BUCKET).create_signed_urls(tread_paths, config.SIGNED_URL_TTL)}
+        except StorageApiError:
+            tread_urls = {}
+    report["tyres"] = [{**{key: value for key, value in tyre.items() if key != "tread_photo"},
+                        "tread_photo_url": tread_urls.get(tyre.get("tread_photo"))} for tyre in report.get("tyres", [])]
     return report
 
 

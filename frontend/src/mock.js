@@ -2,17 +2,20 @@
 // Se activa con `npm run dev:mock`. Las inspecciones viven en memoria y se pierden al recargar.
 // shortcut: imita el análisis asíncrono con setTimeout; se borra cuando el backend tenga v2.
 
+import { wearMap } from './wear';
+
 const codes = ['di', 'dd', 'ti', 'td'];
 const depths = { di: [4.5, 4.8, 4.7], dd: [4.2, 4.5, 4.4], ti: [2.7, 3.3, 3.1], td: [2.9, 3.3, 3.2] };
 const customers = {
   // threshold_mm: umbral de cambio de la ficha del cliente (una flota que cambia a 3 mm); sin ficha, 1,6 mm.
-  '1234ABC': { make: 'SEAT', model: 'León', threshold_mm: 3, history: [{ date: '2026-05-12', summary: 'Cambio de neumáticos delanteros' }] },
+  '1234ABC': { make: 'SEAT', model: 'León', color: 'white', year: 2019, owner_email: 'cliente@example.com', owner_dni: '12345678Z', threshold_mm: 3, history: [{ date: '2026-05-12', summary: 'Cambio de neumáticos delanteros' }] },
 };
 // Técnicos de la demo. El UID es el número de serie de la tarjeta NFC tal como lo da Web NFC.
 // Los que se dan de alta (POST /technicians) se guardan en localStorage para poder volver a entrar.
 const registered = (() => { try { return JSON.parse(localStorage.getItem('mock-technicians')) ?? []; } catch { return []; } })();
 const technicians = [
   { id: 'tec_1', name: 'Gaizka', username: 'gaizka', employee_id: 'RV-0427', role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
+  { id: 'rec_1', name: 'Marta (recepción)', username: 'marta', employee_id: 'RV-0100', role: 'recepcion', workshop: 'RODI Lleida', nfc_uid: null, pin: '5678' },
   ...registered,
 ];
 function register({ name, pin, nfc_uid }, token) {
@@ -48,7 +51,8 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function tread([inner_mm, center_mm, outer_mm]) {
   const min_mm = Math.min(inner_mm, center_mm, outer_mm);
   const status = min_mm < 1.6 ? 'illegal' : min_mm < 3 ? 'replace' : min_mm < 4 ? 'plan' : 'ok';
-  return { inner_mm, center_mm, outer_mm, min_mm, status };
+  const wear_map = wearMap(inner_mm, center_mm, outer_mm);
+  return { inner_mm, center_mm, outer_mm, min_mm, status, wear_pattern: wear_map.wear_pattern, wear_map };
 }
 
 // Igual que report_summary del backend (backend/app/rules.py): recomendación por eje.
@@ -75,8 +79,8 @@ const examples = [
   { id: 'demo-2', plate: '7305JHB', make: 'Toyota', model: 'Corolla', status: 'ready_for_review', created_at: at(10, 47), report_url: null },
 ];
 reports.set('demo-4821KLM', {
-  vehicle: { make: 'Renault', model: 'Clio' },
-  tyres: [['di', [5.1, 5.4, 5.2]], ['dd', [4.9, 5.2, 5.0]], ['ti', [2.4, 2.9, 2.6]], ['td', [2.6, 3.0, 2.8]]]
+  vehicle: { make: 'Renault', model: 'Clio', color: 'blue', body_type: 'hatchback' }, // carrocería: en el backend la decide Gemini con el vídeo
+  tyres: [['di', [5.1, 5.4, 5.2]], ['dd', [4.9, 6.2, 5.0]], ['ti', [2.1, 3.4, 2.3]], ['td', [2.0, 3.1, 3.3]]]
     .map(([code, depth]) => ({ code, depth: tread(depth) })),
   // Daños de ejemplo para el coche 3D del informe (en el backend, las capturas llegan firmadas en evidence.url).
   damages: [
@@ -123,9 +127,11 @@ function fail(message, status) {
 }
 
 const routes = [
-  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, make, color, year }) => {
+  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, make, color, year, assigned_to }) => {
     // Matrícula nueva: se da de alta con los datos del formulario (el DNI y el correo no se devuelven nunca).
-    if (!customers[plate] && make) customers[plate] = { make, model: null, color, year, owner_dni, owner_email };
+    const given = Object.fromEntries(Object.entries({ make, color, year, owner_dni, owner_email }).filter(([, value]) => value != null));
+    if (!customers[plate] && make) customers[plate] = { model: null, ...given };
+    else if (customers[plate]) Object.assign(customers[plate], given); // ficha comprobada: se guarda lo cambiado
     const customer = customers[plate] ?? {};
     inspections[plate] = {
       id: crypto.randomUUID(),
@@ -140,7 +146,10 @@ const routes = [
       video: null,
       damages: [],
       report: null,
-      technician: technician && { id: technician.id, name: technician.name },
+      // Recepción la asigna a un mecánico: la inspección es suya y se apunta quién la registró.
+      technician: (() => { const who = assigned_to ? technicians.find((item) => item.id === assigned_to) : technician;
+        return who && { id: who.id, name: who.name }; })(),
+      received_by: assigned_to && technician ? { id: technician.id, name: technician.name } : null,
     };
     return inspections[plate];
   }],
@@ -175,12 +184,12 @@ const routes = [
     tyre.depth = { ...tread([depth.inner_mm, depth.center_mm, depth.outer_mm]), source };
     return tyre;
   }],
-  ['PATCH', /^\/vehicles\/([^/]+)\/damages\/([^/]+)$/, (inspection, { status, confirmed, part, description }, id) => {
+  ['PATCH', /^\/vehicles\/([^/]+)\/damages\/([^/]+)$/, (inspection, { status, confirmed, part, description, description_generated, description_type, description_location }, id) => {
     const damage = inspection.damages.find((item) => item.id === id) ?? fail('Daño no encontrado.');
     damage.review_status = status ?? (confirmed ? 'confirmed' : 'pending');
     damage.confirmed = damage.review_status === 'confirmed';
     if (part !== undefined) damage.part = part;
-    if (description !== undefined) damage.description = description;
+    if (description !== undefined) Object.assign(damage, { description, description_generated, description_type, description_location });
     return damage;
   }],
   ['POST', /^\/vehicles\/([^/]+)\/confirm$/, (inspection) => {
@@ -188,7 +197,7 @@ const routes = [
       if (inspection.status !== 'ready_for_review') fail('La inspección aún no está lista.');
       const token = crypto.randomUUID();
       reports.set(token, {
-        vehicle: { make: inspection.vehicle.make, model: inspection.vehicle.model },
+        vehicle: { make: inspection.vehicle.make, model: inspection.vehicle.model, color: inspection.vehicle.color, body_type: 'hatchback' },
         tyres: inspection.tyres.map(({ code, depth }) => ({ code, depth })),
         damages: inspection.damages.filter((damage) => damage.confirmed),
         summary: summary(inspection.tyres, inspection.damages.filter((damage) => damage.confirmed)),
@@ -244,6 +253,13 @@ function identifyWithAuth0(token, uid) {
 export async function mockRequest(path, { method = 'GET', body, technician: current, token } = {}) {
   await wait(300);
   technician = current;
+  const emailRoute = path.match(/^\/inspections\/([^/]+)\/email$/);
+  if (emailRoute) {
+    const inspection = Object.values(inspections).find((item) => item.id === emailRoute[1] && item.status === 'confirmed');
+    if (!inspection) fail('No se encontró el informe de esta inspección.', 404);
+    if (method === 'POST') inspection.delivery = { status: 'sent', channel: 'email' };
+    return { ...inspection.report, delivery: inspection.delivery };
+  }
   if (path === '/auth/nfc') {
     return token ? identifyWithAuth0(token, body.uid) : identify((item) => item.nfc_uid === body.uid.toLowerCase());
   }
@@ -252,16 +268,29 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
   if (vehicle) {
     const plate = decodeURIComponent(vehicle[1]);
     const customer = customers[plate] ?? fail('Matrícula no encontrada.', 404);
-    return { plate, make: customer.make, model: customer.model };
+    const dni = customer.owner_dni ?? '';
+    return { plate, make: customer.make, model: customer.model ?? null, color: customer.color ?? null, year: customer.year ?? null,
+      owner_email: customer.owner_email ?? null, owner_dni_hint: dni ? '•'.repeat(Math.max(dni.length - 4, 0)) + dni.slice(-4) : null };
   }
   if (method === 'POST' && path === '/technicians') return register(body, token);
+  if (method === 'GET' && path === '/technicians') {
+    // Carga de hoy de cada mecánico, como el backend: en curso / hechos, y el más libre recomendado.
+    const list = technicians.filter((item) => item.role === 'tecnico').map(({ id, name }) => {
+      const mine = Object.values(inspections).filter((item) => item.technician?.id === id);
+      return { id, name, busy: mine.filter((item) => item.status !== 'confirmed').length, done: mine.filter((item) => item.status === 'confirmed').length };
+    });
+    const best = [...list].sort((a, b) => a.busy - b.busy || a.done - b.done)[0];
+    return list.map((item) => ({ ...item, recommended: item === best }));
+  }
   if (method === 'GET' && path === '/inspections') {
-    // Solo las del técnico que pregunta; las de ejemplo son de Gaizka.
-    const created = Object.values(inspections).filter((item) => item.technician?.id === technician?.id).map((item) => ({
+    // Solo las del técnico que pregunta (recepción ve todas); las de ejemplo son de Gaizka.
+    const everyone = technicians.find((item) => item.id === technician?.id)?.role === 'recepcion';
+    const created = Object.values(inspections).filter((item) => everyone || item.technician?.id === technician?.id).map((item) => ({
       id: item.id, plate: item.vehicle.plate, country: item.vehicle.country, make: item.vehicle.make, model: item.vehicle.model,
       status: item.status, created_at: item.created_at, report_url: item.report?.public_url ?? null,
+      technician: item.technician, received: Boolean(item.received_by),
     }));
-    return [...created.reverse(), ...(technician?.id === 'tec_1' ? examples : [])];
+    return [...created.reverse(), ...(technician?.id === 'tec_1' || everyone ? examples : [])];
   }
   const report = path.match(/^\/reports\/([^/]+)$/);
   if (report) {

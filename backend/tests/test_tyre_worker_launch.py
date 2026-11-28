@@ -56,3 +56,19 @@ def test_si_cloud_run_falla_la_subida_sigue(monkeypatch, capsys):
     monkeypatch.setattr(config, "TYRE_JOB", "projects/p/locations/r/jobs/j")
     tyres.launch_tyre_worker()  # no lanza
     assert "No se pudo arrancar" in capsys.readouterr().out
+
+
+def test_cloud_worker_claims_only_its_unclaimed_reservation():
+    from unittest.mock import MagicMock
+    from ai.tyres.worker import claim_cloud_job
+
+    table = MagicMock()
+    client = MagicMock()
+    client.table.return_value = table
+    claim = table.update.return_value.eq.return_value.eq.return_value.is_.return_value.eq.return_value.lte.return_value
+    claim.execute.return_value.data = [{"id": "job-id"}]
+
+    assert claim_cloud_job(client, "job-id", 1) == {"id": "job-id"}
+    table.update.assert_called_once_with({"attempts": 2})
+    table.update.return_value.eq.assert_called_once_with("id", "job-id")
+    table.update.return_value.eq.return_value.eq.return_value.is_.assert_called_once_with("claimed_at", "null")

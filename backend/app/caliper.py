@@ -1,12 +1,6 @@
 """Pie de rey dictado: Gemini escucha el audio y devuelve los mm de cada zona (docs/CONTRATO.md)."""
 
-import json
-import re
-from base64 import b64encode
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
-
-from ai.vehicle360.gemini_review import settings
+from backend.app.gemini_json import ask_json
 
 ZONES = ("inner_mm", "center_mm", "outer_mm")
 AUDIO_TYPES = {"audio/webm", "audio/mp4", "audio/ogg", "audio/mpeg", "audio/wav", "audio/aac", "audio/x-m4a"}
@@ -45,33 +39,7 @@ def measurements(reply: dict) -> dict:
 
 
 def transcribe(audio: bytes, mime: str) -> dict:
-    key, model = settings()
-    if not key:
-        raise ValueError("Gemini no está configurado.")
-    if not re.fullmatch(r"gemini-[a-zA-Z0-9.-]+", model):
-        raise ValueError("GEMINI_MODEL no tiene un formato válido.")
-    payload = {
-        "contents": [{"parts": [
-            {"inline_data": {"mime_type": mime, "data": b64encode(audio).decode("ascii")}},
-            {"text": PROMPT},
-        ]}],
-        "generationConfig": {"responseMimeType": "application/json", "responseSchema": SCHEMA, "temperature": 0},
-    }
-    request = Request(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "x-goog-api-key": key},
-    )
-    try:
-        with urlopen(request, timeout=30) as response:
-            result = json.load(response)
-        candidate = result["candidates"][0]
-        text = "".join(part.get("text", "") for part in candidate["content"]["parts"] if not part.get("thought"))
-        return measurements(json.loads(text))
-    except HTTPError as error:
-        raise ValueError(f"Gemini ha respondido con HTTP {error.code}.") from None
-    except (URLError, TimeoutError, KeyError, IndexError, json.JSONDecodeError):
-        raise ValueError("No se ha podido transcribir el dictado.") from None
+    return measurements(ask_json(audio, mime, PROMPT, SCHEMA))
 
 
 if __name__ == "__main__":

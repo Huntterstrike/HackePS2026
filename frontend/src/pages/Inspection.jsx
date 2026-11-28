@@ -1,3 +1,4 @@
+import { localizedError } from '../localizedCopy';
 import { useEffect, useState } from 'react';
 import { request, uploadWalkaround } from '../api';
 import { useT } from '../i18n';
@@ -32,7 +33,21 @@ function remember(value) {
 }
 // Desde la lista de hoy: retoma la inspección de esa matrícula (la revisión si ya está lista).
 export function resumeInspection(item) {
-  remember({ plate: item.plate, country: item.country, step: item.status === 'ready_for_review' ? REVIEW_STEP : 1, briefed: true });
+  // El paso se calcula al cargar la inspección: donde se dejó, no siempre desde la primera rueda.
+  // Recién asignada por recepción: empieza por el aviso de las ruedas giradas.
+  remember({ plate: item.plate, country: item.country, step: 'auto', briefed: !(item.received && item.status === 'draft'),
+    confirmedId: item.report_url ? item.id : undefined, reportUrl: item.report_url ?? undefined });
+}
+
+// Primer paso pendiente: la primera rueda sin sus dos fotos o sin profundidad; si están las cuatro, el vídeo;
+// y la revisión si ya está lista.
+function pendingStep(inspection) {
+  if (inspection.status === 'ready_for_review') return REVIEW_STEP;
+  const missing = codes.findIndex((code) => {
+    const tyre = inspection.tyres.find((item) => item.code === code);
+    return !(tyre?.photos?.sidewall && tyre?.photos?.tread && tyre?.depth);
+  });
+  return missing === -1 ? VIDEO_STEP : missing + 1;
 }
 
 // Tras recargar no hay previsualizaciones: se marcan como hechas las fotos y el vídeo que ya tiene el backend.
@@ -53,7 +68,8 @@ function slotsFrom(inspection) {
 }
 
 // Página del mecánico: guarda el estado de la inspección y decide qué paso se ve.
-export default function Inspection() {
+// reception: recepción registra la entrada y la asigna a un mecánico (onAssigned con el aviso); no hace la revisión.
+export default function Inspection({ reception = false, onAssigned }) {
   const { t } = useT();
   const [inspection, setInspection] = useState(null);
   const [step, setStep] = useState(0);
@@ -62,6 +78,10 @@ export default function Inspection() {
   const [slots, setSlots] = useState({}); // archivo elegido por hueco: { tyre1: { preview, state }, video: … }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [mechanics, setMechanics] = useState(null); // recepción: a quién se puede asignar la entrada
+  useEffect(() => {
+    if (reception) request('/technicians').then(setMechanics, () => setMechanics([]));
+  }, [reception]);
   const [resuming, setResuming] = useState(() => Boolean(savedInspection()));
   const [country, setCountry] = useState(); // país de la matrícula elegido; el backend aún no lo devuelve
   // Contrato v2: todo cuelga de la matrícula (docs/CONTRATO.md).
@@ -72,15 +92,25 @@ export default function Inspection() {
   useEffect(() => {
     const saved = savedInspection();
     if (!saved) return;
-    request('/vehicles/' + encodeURIComponent(saved.plate) + '/inspection')
+    const read = saved.confirmedId
+      ? request('/inspections/' + encodeURIComponent(saved.confirmedId) + '/email').then((report) => ({
+          id: saved.confirmedId, status: 'confirmed', video: null, tyres: [], history: [],
+          vehicle: { plate: saved.plate, country: saved.country }, report, delivery: report.delivery,
+        }))
+      : request('/vehicles/' + encodeURIComponent(saved.plate) + '/inspection');
+    read
       .then((value) => {
         setInspection(value);
         setSlots(slotsFrom(value));
-        setStep(saved.step);
+        setStep(saved.step === 'auto' ? pendingStep(value) : saved.step);
         setBriefed(saved.briefed);
         setCountry(saved.country);
       })
-      .catch(forgetInspection)
+      .catch(() => {
+        forgetInspection();
+        // Una confirmada que no se puede cargar se abre en su informe, no en el formulario de matrícula.
+        if (saved.reportUrl) window.location.assign(saved.reportUrl);
+      })
       .finally(() => setResuming(false));
   }, []);
 
@@ -125,22 +155,21 @@ export default function Inspection() {
     try {
       await action();
     } catch (failure) {
-      setError(failure.message);
+      setError(failure);
     } finally {
       setBusy(false);
     }
   }
 
-  // ¿Está la matrícula en la base de datos? true / false; null si la consulta falla (el error ya se muestra).
+  // Ficha de la matrícula si está en la base de datos; false si no; null si la consulta falla (el error ya se muestra).
   async function lookup(plate) {
     setBusy(true);
     setError('');
     try {
-      await request('/vehicles/' + encodeURIComponent(plate));
-      return true;
+      return await request('/vehicles/' + encodeURIComponent(plate));
     } catch (failure) {
       if (failure.status === 404) return false;
-      setError(failure.message);
+      setError(failure);
       return null;
     } finally {
       setBusy(false);
@@ -149,7 +178,12 @@ export default function Inspection() {
 
   function create(body) {
     return run(async () => {
-      setInspection(await request('/inspections', { method: 'POST', body }));
+      const created = await request('/inspections', { method: 'POST', body });
+      if (reception) {
+        onAssigned(t('entry_assigned', { plate: created.vehicle.plate, name: created.technician?.name ?? '' }));
+        return;
+      }
+      setInspection(created);
       setCountry(body.country);
       setStep(1);
     });
@@ -180,7 +214,7 @@ export default function Inspection() {
       if (key === 'video') await reload();
     } catch (failure) {
       setSlot('error');
-      setError(failure.message);
+      setError(failure);
     }
   }
 
@@ -208,9 +242,9 @@ export default function Inspection() {
   if (resuming) {
     content = <TyreLoader label={t('resuming')} />;
   } else if (!inspection) {
-    content = <VehicleForm busy={busy} lookup={lookup} create={create} />;
+    content = <VehicleForm busy={busy} lookup={lookup} create={create} mechanics={reception ? mechanics ?? [] : null} />;
   } else if (inspection.status === 'confirmed') {
-    content = <ConfirmedStep reportUrl={inspection.report.public_url} />;
+    content = <ConfirmedStep inspectionId={inspection.id} reportUrl={inspection.report.public_url} initialDelivery={inspection.delivery} />;
   } else if (!briefed) {
     content = <SteeringNotice onContinue={() => { setStep(Math.max(step, 1)); setBriefed(true); }} />;
   } else if (step < VIDEO_STEP) {
@@ -236,7 +270,7 @@ export default function Inspection() {
         {inspection ? <VehicleSummary vehicle={inspection.vehicle} history={inspection.history} country={country} /> : <p>{t('subtitle')}</p>}
       </div>
       {inspection?.status !== 'confirmed' && <Progress step={step} total={TOTAL_STEPS} />}
-      {error && <p className="feedback error" role="alert">{error}</p>}
+      {error && <p className="feedback error" role="alert">{localizedError(error, t)}</p>}
       <div key={step + (briefed ? '' : '-aviso')} className={'step ' + direction}>{content}</div>
     </>
   );

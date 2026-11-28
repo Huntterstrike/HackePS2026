@@ -1,8 +1,10 @@
+import { localizedError, reportRecommendation } from '../localizedCopy';
 import { useEffect, useState } from 'react';
 import { request } from '../api';
 import { useT } from '../i18n';
 import BottomBar from '../components/common/BottomBar';
 import CarMap from '../components/inspection/CarMap';
+import EmailReport from '../components/common/EmailReport';
 import DamageList from '../components/report/DamageList';
 import TyreList from '../components/report/TyreList';
 
@@ -16,7 +18,7 @@ export default function Report({ token, home }) {
     let ignore = false;
     request('/reports/' + encodeURIComponent(token)).then(
       (report) => { if (!ignore) setState({ report }); },
-      (error) => { if (!ignore) setState({ error: error.message }); },
+      (error) => { if (!ignore) setState({ error }); },
     );
     return () => { ignore = true; };
   }, [token]);
@@ -29,7 +31,7 @@ export default function Report({ token, home }) {
         {report && <p>{report.vehicle.make} {report.vehicle.model}</p>}
         {report?.technician && <p className="hint">{t('inspected_by', { name: report.technician.name })}</p>}
       </div>
-      {error ? <p role="alert" className="feedback error">{error}</p> :
+      {error ? <p role="alert" className="feedback error">{localizedError(error, t)}</p> :
         !report ? (
           <section className="panel" role="status" aria-label={t('loading')}>
             <span className="skeleton skeleton-summary" />
@@ -42,7 +44,7 @@ export default function Report({ token, home }) {
                 <CarMap status={Object.fromEntries(report.tyres.map((tyre) => [tyre.code, tyre.depth?.status ?? 'unknown']))} />
                 <div>
                   <p className="intro-kicker">{t('recommendation')}</p>
-                  <p className={'headline ' + report.summary.worst_tyre_status}>{report.summary.headline}</p>
+                  <p className={'headline ' + report.summary.worst_tyre_status}>{reportRecommendation(report.tyres, t)}</p>
                   <a className="button" href={BOOKING_URL} target="_blank" rel="noopener noreferrer">{t('book_appointment')}</a>
                 </div>
               </div>
@@ -50,7 +52,14 @@ export default function Report({ token, home }) {
             <TyreList tyres={report.tyres} />
             {report.video_analysis_status === 'failed'
               ? <p className="hint">{t('video_failed_review')}</p>
-              : <DamageList damages={report.damages} />}
+              : <DamageList damages={report.damages} vehicle={report.vehicle} />}
+            {/* Solo el técnico con sesión: enviar el informe al correo del cliente, al final del resumen. */}
+            {home && report.inspection_id && (
+              <div className="report-send">
+                <h2>{t('report_send_title')}</h2>
+                <EmailReport inspectionId={report.inspection_id} />
+              </div>
+            )}
           </section>
         )}
       {home && <BottomBar><a className="button secondary" href="/">{t('back_home')}</a></BottomBar>}

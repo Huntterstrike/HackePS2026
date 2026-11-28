@@ -23,7 +23,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 | --- | --- | --- |
 | `GET /api/v1/inspections` | — | `200 [{id, plate, country, make, model, status, created_at, report_url}]`: las inspecciones de hoy del técnico de la cabecera `X-Technician-Id` (todas si no viene), para la pantalla de inicio |
 | `POST /api/v1/inspections` | `{plate, country?}` (+ cabecera `X-Technician-Id`); `country` es el código ISO del país de la matrícula (`ES` por defecto, cualquier país de la UE) | `201 Inspection` (abre la inspección de esa matrícula y la rellena con la ficha del cliente) |
-| `GET /api/v1/vehicles/{plate}/inspection` | — | `200 Inspection` abierta o, si ya se confirmó, la última confirmada (el frontend la consulta cada 2 s hasta `ready_for_review`) |
+| `GET /api/v1/vehicles/{plate}/inspection` | — (+ `If-None-Match` opcional) | `200 Inspection` abierta o, si ya se confirmó, la última confirmada (el frontend la consulta cada 2 s hasta `ready_for_review`). Lleva `ETag` y `Cache-Control: private, no-cache`; con `If-None-Match` igual responde `304` sin cuerpo (el navegador lo hace solo con `fetch`) |
 | `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/sidewall` y `…/tread` | multipart `file` (JPEG/PNG/WebP): flanco o banda | `202 {photo_id}`; el análisis es asíncrono y empieza al tener las dos vistas. `…/tyres/{code}` con el campo `view` sigue funcionando |
 | `POST /api/v1/vehicles/{plate}/video` | multipart `file` (`video/webm` o `video/mp4`, grabado en la app, ≤ 60 s) | `202 {video_id}` |
 | `PATCH /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}` | `{depth: {inner_mm, center_mm, outer_mm}, source?}`; `source` = `manual` (escrita) o `caliper_audio` (dictada), `manual` por defecto | `200 Tyre` |
@@ -32,7 +32,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 | `PATCH /api/v1/vehicles/{plate}/damages/{damage_id}` | `{confirmed: boolean}` | `200 Damage` |
 | `POST /api/v1/vehicles/{plate}/confirm` | `{send: boolean}` | `200 {public_url, pdf_url, delivery}`; idempotente. Con `send: true` envía el informe por n8n |
 | `POST /api/v1/vehicles/{plate}/send` | — | `202 {public_url, pdf_url, delivery}`: reenvía el informe por n8n |
-| `GET /api/v1/reports/{token}` | — | `200 {vehicle: {make, model}, summary, tyres: [{code, depth, spec: {raw_text, brand, model, dot} | null, sidewall_condition: {status, findings: [{type, severity, description}]} | null}], damages: [{part, type, severity, description}], technician: {name} \| null}` |
+| `GET /api/v1/reports/{token}` | — | `200 {vehicle: {make, model, color, year, body_type}, summary, tyres: [{code, depth, spec: {raw_text, brand, model, dot} | null, sidewall_condition: {status, findings: [{type, severity, description}]} | null}], damages: [{part, type, severity, description}], technician: {name} \| null}` |
 
 `Inspection` en v2:
 
@@ -60,7 +60,8 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
     "warnings": [],
     "sidewall_condition": { "status": "ok | warning | damaged | unknown", "findings": [{ "type": "crack", "severity": "medium", "description": "…", "bbox": [0.1, 0.2, 0.3, 0.1] }], "source": "gemini", "warnings": [] },
     "text_bbox": [0.3, 0.4, 0.2, 0.05],
-    "dot_bbox": null
+    "dot_bbox": null,
+    "simulated": false
   }],
   "video": { "id": "…", "analysis_status": "done" },
   "damages": [{ "id": "…", "part": "front_bumper", "type": "scratch", "severity": "low", "description": "…", "confidence": 0.81, "confirmed": false }],
@@ -97,7 +98,9 @@ Cómo lo resuelve el backend:
 - El vídeo sigue con el mock de `ai/vehicle360`: se analiza al momento y el archivo se descarta (ver la propuesta del vídeo 360° más abajo).
 - La inspección pasa a `ready_for_review` cuando las 4 ruedas y el vídeo están en `done`.
 - Crear una inspección para una matrícula con otra abierta descarta la anterior (`abandoned`).
-- `GET /inspections` lista las de hoy (hora local del servidor) sin las descartadas, la más reciente primero. Un borrador sale como `ready_for_review` si ya está listo.
+- `GET /inspections` lista las de hoy (día de `Europe/Madrid`) sin las descartadas, la más reciente primero. Un borrador sale como `ready_for_review` si ya está listo.
+- `tyres[].simulated`: `true` si el análisis lo hizo una copia antigua del worker falso (`result.worker = "fake"`, código `205/55 R16 91V DOT 3423` siempre). El front debería avisar ("Resultado simulado, repite las fotos") o el mecánico revisar la medida. Esas lecturas tampoco cuentan como `previous_code` de la siguiente visita (migración `14_last_code_ignores_fake.sql`, función `last_tyre_code`).
+- Rendimiento (migración `15_inspection_bundle.sql`): cada lectura de la inspección es **una** petición a Supabase (RPC `inspection_bundle` / `current_inspection_bundle`) y la lista de hoy otra (`today_inspections`). Las URLs firmadas de Storage se cachean en el proceso hasta 5 min antes de caducar (`backend/app/signing.py`), así que no cambian en cada GET.
 
 ### Identificación del técnico (v2)
 
@@ -128,7 +131,7 @@ Contrato D de [`rodi-vision-contexto.md`](../rodi-vision-contexto.md). Workflow 
 
 - `POST /vehicles/{plate}/confirm` con `{send: true}` congela el informe y lanza el envío. Con `send: false` solo confirma. Un segundo `confirm` no reenvía si ya está `sending` o `sent`. **El frontend todavía confirma con `send: false`**: hasta que lo cambie, el envío se lanza con `POST /vehicles/{plate}/send`.
 - `POST /vehicles/{plate}/send` reenvía siempre (botón "Reenviar").
-- `Inspection.delivery` = `null` o `{status: "sending" | "sent" | "send_failed", channel, message_id, error, updated_at}`. El `status` de la inspección sigue siendo `confirmed` (no pasa a `sent`, para no romper el front).
+- `Inspection.delivery` = `null` o `{status: "sending" | "sent" | "send_failed", channel, message_id, error, updated_at, attempt, attempts}`. `attempt` es el id del envío en curso y `attempts` los intentos del webhook. El webhook se reintenta ante error de red o 5xx (esperas de 2, 10 y 30 s, 4 intentos); un 4xx no se reintenta. Un `sending` de más de 10 min se devuelve como `send_failed` con `error: "timeout"` (la tarea se perdió) y se puede relanzar. El `status` de la inspección sigue siendo `confirmed` (no pasa a `sent`, para no romper el front).
 - El informe lleva `summary: {worst_tyre_status, damages_count, headline}`. `headline` es la recomendación por eje: `Cambiar el eje trasero`, `Cambiar los cuatro neumáticos`, `Planificar el cambio del eje delantero`, `Neumáticos en buen estado` o `Revisión de neumáticos incompleta` (alguna rueda sin profundidad), con `(por debajo del mínimo legal)` si alguna rueda es ilegal. `worst_tyre_status` es `illegal`, `replace`, `plan`, `unknown` u `ok`.
 
 Backend → n8n: `POST {N8N_WEBHOOK_URL}` con cabecera `X-Rodi-Secret: {N8N_SECRET}`:
@@ -145,7 +148,8 @@ Backend → n8n: `POST {N8N_WEBHOOK_URL}` con cabecera `X-Rodi-Secret: {N8N_SECR
   "damages": [{ "part": "front_bumper", "type": "scratch", "severity": "low", "description": "…" }],
   "pdf_url": null,
   "public_url": "{PUBLIC_BASE_URL}/r/{token}",
-  "callback_url": "{PUBLIC_BASE_URL}/api/v1/inspections/{id}/delivery"
+  "callback_url": "{PUBLIC_BASE_URL}/api/v1/inspections/{id}/delivery",
+  "delivery_attempt": "…uuid…"
 }
 ```
 
@@ -162,11 +166,12 @@ n8n → backend: `POST {callback_url}` con la misma cabecera, una sola vez tras 
   "channels": {
     "email":    { "status": "sent",    "message_id": "<…>", "error": null },
     "telegram": { "status": "failed" , "message_id": null,  "error": "chat not found" }
-  }
+  },
+  "delivery_attempt": "…el del webhook…"
 }
 ```
 
-`status` es `sent` si **algún** canal ha llegado; `channel` lista los que han llegado; `channels[x].status` es `sent`, `failed` o `skipped` (sin dato de contacto). Respuesta `200 delivery` (con `channels`), o `401` si el secreto no coincide. Si el cliente no tiene ni email ni Telegram, n8n no está configurado, el webhook falla o el backend tiene un error, el envío queda en `send_failed` con `error` (`no_customer_contact`, `n8n_not_configured`, `webhook: …`, `backend: …`).
+`delivery_attempt` es el que mandó el backend: si no coincide con el del envío en curso (por un «Reenviar» posterior), el backend responde `200` con el estado actual y `ignored: true` sin cambiarlo; sin el campo se acepta igual. `status` es `sent` si **algún** canal ha llegado; `channel` lista los que han llegado; `channels[x].status` es `sent`, `failed` o `skipped` (sin dato de contacto). Respuesta `200 delivery` (con `channels`), o `401` si el secreto no coincide. Si el cliente no tiene ni email ni Telegram, n8n no está configurado, el webhook falla o el backend tiene un error, el envío queda en `send_failed` con `error` (`no_customer_contact`, `n8n_not_configured`, `webhook: …`, `backend: …`).
 
 Los datos de contacto salen de `vehicles.owner_name`, `owner_email`, `owner_phone` y `owner_telegram_chat_id`.
 
@@ -265,7 +270,9 @@ El webhook añade `order_number`, `pdf_filename` (`Informe-RodiVision-{matrícul
 
 Esquema en [`supabase/migrations/`](../supabase/migrations/) (de `01_` a `10_`). Fotos en el bucket privado `tyre-images`; la cola es la tabla `tyre_jobs`.
 
-**Un solo worker contra HackEPS26 a la vez.** La cola es compartida por todo el equipo: el worker real es `ai/tyres/worker.py`. El `fake_worker` se ha borrado; si alguien tiene una copia antigua encendida, compite con el real y mete resultados simulados (`result.worker = "fake"`).
+**Un solo worker contra HackEPS26 a la vez.** La cola es compartida por todo el equipo: el worker real es `ai/tyres/worker.py`. El `fake_worker` se ha borrado; si alguien tiene una copia antigua encendida, compite con el real y mete resultados simulados (`result.worker = "fake"`). El 28/11 seguía uno encendido (último trabajo a las 22:21, `2479MFY`): sus ruedas salen con `simulated: true` y no se usan como código anterior.
+
+Propuesta pendiente de acordar con Eric (no aplicada): que `complete_tyre_job` rechace `p_result->>'worker' = 'fake'` con una excepción, para que el trabajo vuelva a la cola y lo coja el worker real. Texto en `14_last_code_ignores_fake.sql`.
 
 ### Front → backend (escaneo suelto, para pruebas)
 
@@ -320,3 +327,26 @@ Hoy el backend descarta el vídeo y pone un daño de ejemplo. Propuesta para int
 5. El backend deriva `video.analysis_status` y `damages` del último trabajo, como hace con las ruedas, y sirve los fotogramas con URL firmada en `evidence.frame_url`.
 
 Hasta que esté, el mock `mock_walkaround_damage()` define la forma del daño que espera el front.
+
+### Coche 3D del informe
+
+Al confirmar, el backend pasa a Gemini el fotograma de la primera captura de un daño del 360° y guarda en `report.vehicle.body_type` la carrocería (`hatchback`, `sedan` o `suv`) y, si la ficha no tiene color, el que ve (`color`). Sin capturas o si Gemini falla: `hatchback` y el color de la ficha. Cada daño del informe lleva `id`, `part`, `location` y `evidence: {url, bbox}` (la captura se firma al abrir el informe); el frontend pinta un punto por daño en su pieza.
+
+### Mapa de calor de la banda en el informe
+
+Cada rueda del informe lleva `depth.wear_map` (de `ai/tyres`, 4 × 6, columnas de interior a exterior, 0 = nuevo, 1 = mínimo legal) y `depth.wear_pattern`. Al confirmar se guarda también la ruta de la foto de banda; `GET /reports/{token}` la devuelve firmada en `tyres[].tread_photo_url` (sin la ruta interna). El frontend pinta la banda con el mapa y, al tocarla, la amplía sobre la foto (en `tyre_bbox`).
+
+### Ficha de una matrícula conocida
+
+`GET /vehicles/{plate}` devuelve `{plate, make, model, color, year, owner_email, owner_dni_hint}` (el DNI solo con sus 4 últimos caracteres: `•••••678Z`) para que el técnico compruebe la ficha. `POST /inspections` con una matrícula conocida guarda en `vehicles` los campos que lleguen (correo, marca, color, año, modelo y DNI válido); lo que no llega no se borra.
+
+### Recepción y mecánico
+
+Los técnicos tienen `role`: `recepcion` o `tecnico` (mecánico). Recepción registra la entrada y la asigna:
+
+| Método y ruta | Entrada | Salida |
+| --- | --- | --- |
+| `GET /api/v1/technicians` | — | `200 [{id, name, busy, done, recommended}]`: los mecánicos con su carga de hoy (`busy` = en curso o por revisar, `done` = confirmados); `recommended` = el más libre (empate: el que menos ha hecho) |
+| `POST /api/v1/inspections` | lo de siempre + `assigned_to` (id del mecánico) | `201 Inspection` con `technician` = el mecánico; se guarda `received_by` = quien la registró |
+
+`GET /inspections`: recepción ve todas las del taller; el mecánico, las suyas. Cada fila lleva `technician: {id, name}` y `received` (la registró recepción). El frontend muestra «Asignada» al mecánico y, al tocarla, empieza por las ruedas. Usuario de demo: «Marta (recepción)», PIN `5678` (migración `16_reception_assignment.sql`).

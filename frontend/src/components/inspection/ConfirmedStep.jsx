@@ -3,12 +3,13 @@ import QRCode from 'qrcode';
 import { NATIVE } from '../../auth0';
 import { useT } from '../../i18n';
 import BottomBar from '../common/BottomBar';
+import EmailReport from '../common/EmailReport';
 
 // Dónde abre el cliente el informe al escanear el QR. En la APK el origen es https://localhost, que en
 // otro móvil no lleva a ningún sitio: hace falta VITE_PUBLIC_URL (p. ej. http://<IP-del-PC>:5173) o no hay QR.
 const PUBLIC_BASE = import.meta.env.VITE_PUBLIC_URL || (NATIVE ? null : window.location.origin);
 
-export default function ConfirmedStep({ reportUrl }) {
+export default function ConfirmedStep({ inspectionId, reportUrl, initialDelivery }) {
   const { t } = useT();
   const [qr, setQr] = useState();
   useEffect(() => {
@@ -28,6 +29,7 @@ export default function ConfirmedStep({ reportUrl }) {
           <figcaption className="hint">{t('scan_report')}</figcaption>
         </figure>
       )}
+      <EmailReport inspectionId={inspectionId} initialDelivery={initialDelivery} />
       <BottomBar>
         <a className="button secondary" href="/">{t('back_home')}</a>
         <a className="button" href={reportUrl}>{t('open_report')}</a>

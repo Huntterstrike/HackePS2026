@@ -31,6 +31,7 @@ export async function request(path, options = {}) {
   if (!response.ok) {
     const error = new Error(result.error?.message ?? 'Comprueba los datos y vuelve a intentarlo.');
     error.status = response.status;
+    error.code = result.error?.code;
     throw error;
   }
   return result;
@@ -48,6 +49,6 @@ export async function uploadWalkaround(base, file) {
   const response = window.CapacitorWebFetch
     ? await window.CapacitorWebFetch(uploadUrl, options)
     : await fetch(uploadUrl, options);
-  if (!response.ok) throw new Error('No se pudo guardar el vídeo. Inténtalo otra vez.');
+  if (!response.ok) throw Object.assign(new Error('Video upload failed'), { code: 'video_upload' });
   return request(base + '/video/' + encodeURIComponent(videoId) + '/complete', { method: 'POST' });
 }

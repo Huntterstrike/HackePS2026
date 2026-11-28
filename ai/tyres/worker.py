@@ -12,11 +12,13 @@ Credenciales: SUPABASE_URL, SUPABASE_SERVICE_KEY y TYRE_BUCKET del `.env` local 
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 import time
 import traceback
 from pathlib import Path
+from uuid import UUID
 
 from .models import TyreSpec
 from .sidewall_ai import SidewallAnalysis, SidewallCondition, analyze_sidewall
@@ -168,6 +170,15 @@ def handle_job(client, bucket_name: str, job: dict) -> None:
             pass
 
 
+def claim_cloud_job(client, job_id: str, task_attempt: int):
+    jobs = (
+        client.table("tyre_jobs").update({"attempts": task_attempt + 1})
+        .eq("id", job_id).eq("status", "processing").is_("claimed_at", "null")
+        .eq("result->>queue", "cloud").lte("attempts", task_attempt).execute().data
+    )
+    return jobs[0] if jobs else None
+
+
 def run(client, bucket_name: str, *, interval: float = 2.0, once: bool = False, drain: bool = False,
         idle_polls: int = 2, max_seconds: float | None = None, reconnect=None) -> int:
     """Bucle de la cola. Devuelve cuántos trabajos ha procesado.
@@ -219,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-seconds", type=float, default=540,
                         help="con --drain: tiempo máximo antes de salir (el job corta a los 600 s)")
     parser.add_argument("--interval", type=float, default=2.0, help="segundos entre consultas a la cola")
+    parser.add_argument("--job-id", type=UUID, help="procesa una reserva de Cloud Run")
     parser.add_argument("--local", nargs="+", type=Path, metavar="FOTO",
                         help="flanco [banda]: procesa fotos locales y muestra el resultado, sin tocar la cola")
     parser.add_argument("--position", choices=("front_left", "front_right", "rear_left", "rear_right"),
@@ -233,6 +245,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     client, bucket_name = supabase_client()
+    if args.job_id:
+        job = claim_cloud_job(client, str(args.job_id), int(os.getenv("CLOUD_RUN_TASK_ATTEMPT", "0")))
+        if job:
+            handle_job(client, bucket_name, job)
+        return 0
     print(f"{WORKER_NAME} escuchando tyre_jobs…", flush=True)
     run(client, bucket_name, interval=args.interval, once=args.once, drain=args.drain,
         max_seconds=args.max_seconds if args.drain else None)
