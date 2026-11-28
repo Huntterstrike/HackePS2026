@@ -31,6 +31,7 @@ from reportlab.platypus import (
 
 from backend.app import config
 from backend.app.common import db, first
+from backend.app.signing import sign
 from backend.app.report_content import (
     COLOR_ES, DEPTH_ES, FINDING_ES, SIDEWALL_ES, STATUS_ES, TYRE_NAMES, bodywork_text, join_es, local_date, report_damages,
     undamaged_groups,
@@ -682,11 +683,10 @@ def signed_pdf_url(path: str | None) -> str | None:
     if not path:
         return None
     try:
-        result = reports_bucket().create_signed_url(path, config.PDF_URL_TTL)
+        return sign(config.REPORTS_BUCKET, path, config.PDF_URL_TTL)
     except Exception:  # noqa: BLE001
         log.warning("No se pudo firmar la URL de %s", path)
         return None
-    return result.get("signedURL") or result.get("signedUrl")
 
 
 def pdf_url(row: dict) -> str | None:

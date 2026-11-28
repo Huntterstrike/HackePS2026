@@ -23,7 +23,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 | --- | --- | --- |
 | `GET /api/v1/inspections` | — | `200 [{id, plate, country, make, model, status, created_at, report_url}]`: las inspecciones de hoy del técnico de la cabecera `X-Technician-Id` (todas si no viene), para la pantalla de inicio |
 | `POST /api/v1/inspections` | `{plate, country?}` (+ cabecera `X-Technician-Id`); `country` es el código ISO del país de la matrícula (`ES` por defecto, cualquier país de la UE) | `201 Inspection` (abre la inspección de esa matrícula y la rellena con la ficha del cliente) |
-| `GET /api/v1/vehicles/{plate}/inspection` | — | `200 Inspection` abierta o, si ya se confirmó, la última confirmada (el frontend la consulta cada 2 s hasta `ready_for_review`) |
+| `GET /api/v1/vehicles/{plate}/inspection` | — (+ `If-None-Match` opcional) | `200 Inspection` abierta o, si ya se confirmó, la última confirmada (el frontend la consulta cada 2 s hasta `ready_for_review`). Lleva `ETag` y `Cache-Control: private, no-cache`; con `If-None-Match` igual responde `304` sin cuerpo (el navegador lo hace solo con `fetch`) |
 | `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/sidewall` y `…/tread` | multipart `file` (JPEG/PNG/WebP): flanco o banda | `202 {photo_id}`; el análisis es asíncrono y empieza al tener las dos vistas. `…/tyres/{code}` con el campo `view` sigue funcionando |
 | `POST /api/v1/vehicles/{plate}/video` | multipart `file` (`video/webm` o `video/mp4`, grabado en la app, ≤ 60 s) | `202 {video_id}` |
 | `PATCH /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}` | `{depth: {inner_mm, center_mm, outer_mm}, source?}`; `source` = `manual` (escrita) o `caliper_audio` (dictada), `manual` por defecto | `200 Tyre` |
@@ -60,7 +60,8 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
     "warnings": [],
     "sidewall_condition": { "status": "ok | warning | damaged | unknown", "findings": [{ "type": "crack", "severity": "medium", "description": "…", "bbox": [0.1, 0.2, 0.3, 0.1] }], "source": "gemini", "warnings": [] },
     "text_bbox": [0.3, 0.4, 0.2, 0.05],
-    "dot_bbox": null
+    "dot_bbox": null,
+    "simulated": false
   }],
   "video": { "id": "…", "analysis_status": "done" },
   "damages": [{ "id": "…", "part": "front_bumper", "type": "scratch", "severity": "low", "description": "…", "confidence": 0.81, "confirmed": false }],
@@ -96,7 +97,9 @@ Cómo lo resuelve el backend:
 - El vídeo sigue con el mock de `ai/vehicle360`: se analiza al momento y el archivo se descarta (ver la propuesta del vídeo 360° más abajo).
 - La inspección pasa a `ready_for_review` cuando las 4 ruedas y el vídeo están en `done`.
 - Crear una inspección para una matrícula con otra abierta descarta la anterior (`abandoned`).
-- `GET /inspections` lista las de hoy (hora local del servidor) sin las descartadas, la más reciente primero. Un borrador sale como `ready_for_review` si ya está listo.
+- `GET /inspections` lista las de hoy (día de `Europe/Madrid`) sin las descartadas, la más reciente primero. Un borrador sale como `ready_for_review` si ya está listo.
+- `tyres[].simulated`: `true` si el análisis lo hizo una copia antigua del worker falso (`result.worker = "fake"`, código `205/55 R16 91V DOT 3423` siempre). El front debería avisar ("Resultado simulado, repite las fotos") o el mecánico revisar la medida. Esas lecturas tampoco cuentan como `previous_code` de la siguiente visita (migración `14_last_code_ignores_fake.sql`, función `last_tyre_code`).
+- Rendimiento (migración `15_inspection_bundle.sql`): cada lectura de la inspección es **una** petición a Supabase (RPC `inspection_bundle` / `current_inspection_bundle`) y la lista de hoy otra (`today_inspections`). Las URLs firmadas de Storage se cachean en el proceso hasta 5 min antes de caducar (`backend/app/signing.py`), así que no cambian en cada GET.
 
 ### Identificación del técnico (v2)
 
@@ -264,7 +267,9 @@ El webhook añade `order_number`, `pdf_filename` (`Informe-RodiVision-{matrícul
 
 Esquema en [`supabase/migrations/`](../supabase/migrations/) (de `01_` a `10_`). Fotos en el bucket privado `tyre-images`; la cola es la tabla `tyre_jobs`.
 
-**Un solo worker contra HackEPS26 a la vez.** La cola es compartida por todo el equipo: el worker real es `ai/tyres/worker.py`. El `fake_worker` se ha borrado; si alguien tiene una copia antigua encendida, compite con el real y mete resultados simulados (`result.worker = "fake"`).
+**Un solo worker contra HackEPS26 a la vez.** La cola es compartida por todo el equipo: el worker real es `ai/tyres/worker.py`. El `fake_worker` se ha borrado; si alguien tiene una copia antigua encendida, compite con el real y mete resultados simulados (`result.worker = "fake"`). El 28/11 seguía uno encendido (último trabajo a las 22:21, `2479MFY`): sus ruedas salen con `simulated: true` y no se usan como código anterior.
+
+Propuesta pendiente de acordar con Eric (no aplicada): que `complete_tyre_job` rechace `p_result->>'worker' = 'fake'` con una excepción, para que el trabajo vuelva a la cola y lo coja el worker real. Texto en `14_last_code_ignores_fake.sql`.
 
 ### Front → backend (escaneo suelto, para pruebas)
 
