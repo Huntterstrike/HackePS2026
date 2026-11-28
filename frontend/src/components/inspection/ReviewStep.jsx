@@ -26,7 +26,7 @@ export default function ReviewStep({ inspection, busy, update, back }) {
       ))}
       <BottomBar>
         <button type="button" className="secondary" onClick={back}>{t('back')}</button>
-        <button disabled={busy} onClick={() => update('/confirm', 'POST', { send: false })}>{t('confirm')}</button>
+        <button disabled={busy} onClick={() => { navigator.vibrate?.(80); update('/confirm', 'POST', { send: false }); }}>{t('confirm')}</button>
       </BottomBar>
     </section>
   );

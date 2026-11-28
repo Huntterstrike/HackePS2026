@@ -19,6 +19,7 @@ export default function NfcTap({ onUid, busy }) {
       const reader = new NDEFReader();
       reader.onreading = ({ serialNumber }) => {
         controller.current.abort();
+        navigator.vibrate?.([30, 60, 30]); // doble vibración: tarjeta leída
         setState('idle');
         onUid(serialNumber);
       };

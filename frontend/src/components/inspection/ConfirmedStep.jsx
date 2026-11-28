@@ -8,7 +8,7 @@ export default function ConfirmedStep({ reportUrl }) {
       <h2>{t('confirmed')}</h2>
       <p>{t('confirmed_hint')}</p>
       <BottomBar>
-        <a className="button secondary" href="/">{t('new_inspection')}</a>
+        <a className="button secondary" href="/">{t('back_home')}</a>
         <a className="button" href={reportUrl}>{t('open_report')}</a>
       </BottomBar>
     </section>

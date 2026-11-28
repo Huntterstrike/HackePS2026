@@ -25,6 +25,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 | Método y ruta | Entrada | Salida |
 | --- | --- | --- |
 | `POST /api/v1/inspections` | `{plate}` | `201 Inspection` (abre la inspección de esa matrícula y la rellena con la ficha del cliente) |
+| `GET /api/v1/inspections` | — | `200 [{id, plate, make, model, status, created_at, report_url}]`: las inspecciones de hoy del taller, para la pantalla de inicio |
 | `GET /api/v1/vehicles/{plate}/inspection` | — | `200 Inspection` abierta (el frontend la consulta cada 2 s hasta `ready_for_review`) |
 | `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}` | multipart `file` + `view` (`sidewall` = flanco, `tread` = banda) | `202 {photo_id}`; el análisis es asíncrono y empieza al tener las dos vistas |
 | `POST /api/v1/vehicles/{plate}/video` | multipart `file` | `202 {video_id}`; el análisis es asíncrono |

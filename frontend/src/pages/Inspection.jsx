@@ -22,6 +22,7 @@ export default function Inspection() {
   const [inspection, setInspection] = useState(null);
   const [step, setStep] = useState(0);
   const [briefed, setBriefed] = useState(false); // aviso del volante visto
+  const [direction, setDirection] = useState('forward'); // sentido de la animación entre pasos
   const [slots, setSlots] = useState({}); // archivo elegido por hueco: { tyre1: { preview, state }, video: … }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -82,8 +83,8 @@ export default function Inspection() {
     }
   }
 
-  const back = () => setStep(step - 1);
-  const next = () => setStep(step + 1);
+  const back = () => { setDirection('back'); setStep(step - 1); };
+  const next = () => { setDirection('forward'); setStep(step + 1); };
 
   let content;
   if (!inspection) {
@@ -110,7 +111,7 @@ export default function Inspection() {
       </div>
       {inspection?.status !== 'confirmed' && <Progress step={step} total={TOTAL_STEPS} />}
       {error && <p className="feedback error" role="alert">{error}</p>}
-      {content}
+      <div key={step + (briefed ? '' : '-aviso')} className={'step ' + direction}>{content}</div>
     </>
   );
 }

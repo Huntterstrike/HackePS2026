@@ -20,6 +20,7 @@ const reports = {
 };
 const ANALYSIS_MS = 1500;
 
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function tread([inner_mm, center_mm, outer_mm]) {
@@ -27,6 +28,20 @@ function tread([inner_mm, center_mm, outer_mm]) {
   const status = min_mm < 1.6 ? 'illegal' : min_mm < 3 ? 'replace' : min_mm < 4 ? 'plan' : 'ok';
   return { inner_mm, center_mm, outer_mm, min_mm, status };
 }
+
+// Inspecciones de ejemplo de esta mañana para que el inicio no salga vacío en la demo.
+const at = (hour, minute) => new Date(new Date().setHours(hour, minute, 0, 0)).toISOString();
+const examples = [
+  { id: 'demo-1', plate: '4821KLM', make: 'Renault', model: 'Clio', status: 'confirmed', created_at: at(9, 12), report_url: '/r/demo-4821KLM' },
+  { id: 'demo-2', plate: '7305JHB', make: 'Toyota', model: 'Corolla', status: 'ready_for_review', created_at: at(10, 47), report_url: null },
+];
+reports.set('demo-4821KLM', {
+  vehicle: { make: 'Renault', model: 'Clio' },
+  tyres: [['di', [5.1, 5.4, 5.2]], ['dd', [4.9, 5.2, 5.0]], ['ti', [2.4, 2.9, 2.6]], ['td', [2.6, 3.0, 2.8]]]
+    .map(([code, depth]) => ({ code, depth: tread(depth) })),
+  damages: [],
+  technician: { name: 'Gaizka' },
+});
 
 function refreshStatus(inspection) {
   const done = inspection.tyres.every((tyre) => tyre.analysis_status === 'done')
@@ -54,6 +69,7 @@ const routes = [
     inspections[plate] = {
       id: crypto.randomUUID(),
       status: 'draft',
+      created_at: new Date().toISOString(),
       vehicle: { plate, make: customer.make ?? null, model: customer.model ?? null },
       history: customer.history ?? [],
       tyres: codes.map((code) => ({
@@ -159,6 +175,13 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
     return token ? identifyWithAuth0(token, body.uid) : identify((item) => item.nfc_uid === body.uid.toLowerCase());
   }
   if (path === '/auth/pin') return identify((item) => item.pin === body.pin);
+  if (method === 'GET' && path === '/inspections') {
+    const created = Object.values(inspections).map((item) => ({
+      id: item.id, plate: item.vehicle.plate, make: item.vehicle.make, model: item.vehicle.model,
+      status: item.status, created_at: item.created_at, report_url: item.report?.public_url ?? null,
+    }));
+    return [...created.reverse(), ...examples];
+  }
   const report = path.match(/^\/reports\/([^/]+)$/);
   if (report) {
     return reports.get(decodeURIComponent(report[1])) ?? fail('Informe no encontrado.');

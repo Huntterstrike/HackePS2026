@@ -299,3 +299,48 @@ button.capture.error { border-color: var(--bad); }
   background: repeating-linear-gradient(90deg, var(--ink) 0 2px, transparent 2px 4px, var(--ink) 4px 5px, transparent 5px 8px, var(--ink) 8px 11px, transparent 11px 12px, var(--ink) 12px 13px, transparent 13px 17px);
 }
 .badge-foot { padding: 0 1.25rem 1.25rem; }
+
+/* Inicio del técnico. */
+.intro-kicker { color: var(--accent) !important; font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+.intro .intro-kicker + h1 { margin-top: .2rem; }
+.start-card {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  margin-bottom: 1rem;
+  padding: 1.1rem 1rem;
+  border: 0;
+  border-radius: calc(var(--radius) * 3);
+  background: var(--accent);
+  color: #000;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: normal;
+  box-shadow: 0 .5rem 1.25rem #0000002e;
+}
+.start-card:not(:disabled):hover { background: var(--accent-hover); color: #000; }
+.start-icon { display: grid; place-items: center; flex: 0 0 3.25rem; height: 3.25rem; border-radius: 50%; background: var(--bar); color: var(--accent); font-size: 2rem; font-weight: 400; line-height: 1; }
+.start-text { display: grid; gap: .15rem; flex: 1; }
+.start-text strong { font-size: 1.3rem; text-transform: uppercase; letter-spacing: .02em; }
+.start-text small { font-size: .9rem; font-weight: 500; }
+.start-arrow { font-size: 2.25rem; font-weight: 300; line-height: 1; }
+.count { color: var(--muted); font-weight: 400; }
+.inspection-list { list-style: none; margin: .75rem 0 0; padding: 0; }
+.inspection-list li + li { border-top: 1px solid var(--line); }
+.inspection-row { display: flex; align-items: center; gap: .75rem; min-height: 3.75rem; padding: .5rem 0; color: inherit; text-decoration: none; }
+a.inspection-row:hover .row-main strong { text-decoration: underline; }
+.inspection-row .plate-badge { font-size: .85rem; }
+.row-main { display: grid; flex: 1; min-width: 0; }
+.row-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-main small { color: var(--muted); }
+.status-chip { flex: 0 0 auto; padding: .2rem .5rem; border-radius: var(--radius); font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; background: var(--bg); color: var(--muted); }
+.status-chip.confirmed { background: var(--ok-bg); color: var(--ok); }
+.status-chip.ready_for_review { background: var(--plan-bg); color: var(--plan); }
+
+/* Transición entre pasos (la barra inferior es fija y no se anima). */
+.step.forward > .panel > :not(.bottombar) { animation: from-right .28s ease-out; }
+.step.back > .panel > :not(.bottombar) { animation: from-left .28s ease-out; }
+@keyframes from-right { from { opacity: 0; transform: translateX(2.5rem); } }
+@keyframes from-left { from { opacity: 0; transform: translateX(-2.5rem); } }
+@media (prefers-reduced-motion: reduce) { .step > .panel > * { animation: none !important; } }

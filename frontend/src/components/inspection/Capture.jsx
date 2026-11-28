@@ -31,7 +31,7 @@ export default function Capture({ label, type, guide, slot, onFile }) {
       className="sr-only" tabIndex={type === 'video' ? undefined : -1}
       onChange={(event) => {
         const file = event.currentTarget.files[0];
-        if (file) onFile(file);
+        if (file) { navigator.vibrate?.(40); onFile(file); } // vibración: confirmación táctil
         event.currentTarget.value = '';
       }} />
   );
@@ -45,7 +45,7 @@ export default function Capture({ label, type, guide, slot, onFile }) {
       {camera && (
         <CameraCapture label={label} guide={guide}
           onClose={() => setCamera(false)}
-          onPhoto={(file) => { setCamera(false); onFile(file); }}
+          onPhoto={(file) => { navigator.vibrate?.(40); setCamera(false); onFile(file); }}
           onFallback={() => { setCamera(false); input.current.click(); }} />
       )}
     </>

@@ -7,12 +7,20 @@ h1, h2, h3, p { margin: 0; }
 p { line-height: 1.5; }
 
 main { max-width: 40rem; margin: auto; padding: 0 var(--space) 7rem; }
-.intro { padding: 1.25rem 0 1rem; }
+/* Cabecera de sección: banda carbón con rayas y línea amarilla, como la tarjeta técnica. */
+.intro {
+  margin: 0 calc(-1 * var(--space)) 1rem;
+  padding: 1.25rem var(--space) 1.4rem;
+  background: var(--bar) repeating-linear-gradient(-45deg, transparent 0 14px, #ffffff08 14px 28px);
+  border-bottom: 5px solid var(--accent);
+  color: #fff;
+}
 h1 { font-size: 1.9rem; line-height: 1.1; }
 h2 { font-size: 1.3rem; }
 .panel > h2, .wheel-head h2 { border-left: 4px solid var(--accent); padding-left: .6rem; } /* franja amarilla de las tarjetas de rodi.es */
 h3 { font-size: 1.05rem; }
-.intro p, .hint { color: var(--muted); }
+.hint { color: var(--muted); }
+.intro p, .intro .hint { color: #ffffffb3; }
 .intro p, .panel > p, .panel > .fields + .hint { margin-top: .5rem; }
 .panel {
   background: var(--paper);
