@@ -21,5 +21,9 @@ insert into technicians (id, name, role, nfc_uid, pin) values
   ('tec_1', 'Gaizka', 'tecnico', '04:60:50:b0:8f:61:80', '1234')
 on conflict (id) do nothing;
 
+-- Cliente de prueba para el envío del informe por n8n. Cambia el email por uno tuyo para probar.
+update vehicles set owner_name = 'Laura P.', owner_email = 'cliente@example.com', owner_phone = '+34600000000'
+where plate = '1234ABC';
+
 insert into vehicle_history (vehicle_id, date, summary)
 select id, '2026-05-12', 'Cambio de neumáticos delanteros' from vehicles where plate = '1234ABC';

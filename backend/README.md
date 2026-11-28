@@ -10,7 +10,8 @@ Implementa el **contrato v2** de [`docs/CONTRATO.md`](../docs/CONTRATO.md): el t
 | Inspección por matrícula | Funciona. Marca, modelo e histórico salen de Supabase |
 | Análisis de neumáticos | Cola en Supabase. Probado con el worker falso; falta el modelo real de Eric |
 | Vídeo 360° | Mock de `ai/vehicle360` (un daño de ejemplo al momento) |
-| Informe público | Funciona (`/r/{token}`). PDF pendiente |
+| Informe público | Funciona (`/r/{token}`), con resumen y recomendación por eje. PDF pendiente |
+| Envío por n8n | Backend listo (webhook + callback). Workflow en `infra/n8n/`, sin importar aún en un n8n real |
 
 **Estado de Supabase:** la base de datos funciona, con tablas, cola, bucket y datos de prueba. El backend solo la usa si tienes un `.env` con la service key (ver [Variables de entorno](#variables-de-entorno)); sin él, todo responde `503 supabase_not_configured` salvo `/health`.
 
@@ -27,6 +28,7 @@ backend/
 │   ├── rules.py         # Semáforo de profundidad
 │   ├── auth.py          # /auth/nfc y /auth/pin
 │   ├── inspections.py   # Contrato v2: inspección por matrícula, fotos, vídeo, revisión, informe
+│   ├── delivery.py      # Envío del informe por n8n: webhook de salida y callback
 │   └── tyres.py         # Cola de neumáticos: subir foto + encolar, /tyres/scans
 └── tools/
     └── fake_worker.py   # Worker falso: simula el de Eric contra la cola real
@@ -35,8 +37,12 @@ supabase/
 │   ├── 01_tyres_schema.sql            # vehicles, tyre_readings, tyre_jobs, bucket, funciones de la cola
 │   ├── 02_tyres_secure_functions.sql  # Fija search_path en las funciones (aviso de seguridad)
 │   ├── 03_tyres_grants.sql            # Permisos de service_role (sin esto: "permission denied")
-│   └── 04_inspections_v2.sql          # inspections, technicians, vehicle_history, tyre_jobs.inspection_id
-└── seed.sql             # Coches, códigos, técnico tec_1 e histórico de prueba
+│   ├── 04_inspections_v2.sql          # inspections, technicians, vehicle_history, tyre_jobs.inspection_id
+│   └── 05_report_delivery.sql         # Contacto del cliente (vehicles.owner_*) e inspections.delivery
+└── seed.sql             # Coches, códigos, cliente, técnico tec_1 e histórico de prueba
+infra/n8n/
+├── rodi-report.workflow.json  # Workflow importable: webhook → correo → callback
+└── README.md                  # Cómo importarlo y configurarlo
 ```
 
 ## Arranque
@@ -69,6 +75,10 @@ SUPABASE_SERVICE_KEY=<service_role key, pídesela a Arnau por privado>
 # Opcionales
 TYRE_BUCKET=tyre-images
 SIGNED_URL_TTL=3600
+# Envío por n8n (ver infra/n8n/README.md)
+N8N_WEBHOOK_URL=http://localhost:5678/webhook/rodi-report
+N8N_SECRET=<valor largo aleatorio, el mismo en la credencial de n8n>
+PUBLIC_BASE_URL=http://localhost:5173
 ```
 
 | Variable | Para qué | Por defecto |
@@ -77,6 +87,9 @@ SIGNED_URL_TTL=3600
 | `SUPABASE_SERVICE_KEY` | Clave `service_role` (Supabase → Project Settings → API Keys → Legacy API Keys). Salta RLS: solo backend y workers, **nunca en el front ni en el repo** | — |
 | `TYRE_BUCKET` | Bucket de las fotos | `tyre-images` |
 | `SIGNED_URL_TTL` | Validez en segundos de la URL de la foto en `/tyres/scans` | `3600` |
+| `N8N_WEBHOOK_URL` | Webhook de n8n que envía el correo. Sin él, el envío queda en `send_failed` | — |
+| `N8N_SECRET` | Cabecera `X-Rodi-Secret` en los dos sentidos | — |
+| `PUBLIC_BASE_URL` | URL pública del front: enlace del correo y `callback_url` | `http://localhost:5173` |
 
 ## Endpoints
 
@@ -94,8 +107,10 @@ Base `/api/v1`. Errores: `{"error": {"code", "message", "retryable"}}`. Ruedas: 
 | `POST /vehicles/{plate}/video` | multipart `file` (vídeo) | `202 {video_id}` |
 | `PATCH /vehicles/{plate}/tyres/{code}` | `{depth: {inner_mm, center_mm, outer_mm}}` | `200 Tyre` |
 | `PATCH /vehicles/{plate}/damages/{id}` | `{confirmed}` | `200 Damage` |
-| `POST /vehicles/{plate}/confirm` | `{send: false}` | `200 {public_url, pdf_url}` (idempotente) |
-| `GET /reports/{token}` | — | `200 {vehicle: {make, model}, tyres: [{code, depth}], damages, technician: {name}}` |
+| `POST /vehicles/{plate}/confirm` | `{send: true\|false}` | `200 {public_url, pdf_url, delivery}` (idempotente; `send: true` envía por n8n) |
+| `POST /vehicles/{plate}/send` | — | `202 {public_url, pdf_url, delivery}` (reenvía) |
+| `GET /reports/{token}` | — | `200 {vehicle: {make, model}, summary, tyres: [{code, depth}], damages, technician: {name}}` |
+| `POST /inspections/{id}/delivery` | Callback de n8n con `X-Rodi-Secret` | `200 delivery` |
 
 Estado de la inspección: `draft` → `ready_for_review` (las 4 ruedas y el vídeo en `done`) → `confirmed`. Semáforo de la profundidad mínima: `< 1.6 mm` ilegal, `< 3` cambiar, `< 4` planificar, resto ok.
 
@@ -185,5 +200,6 @@ El backend llama a `mock_walkaround_damage()` de `ai/vehicle360/mock.py` al subi
 
 - Validar el JWT de Auth0.
 - Vídeo real (Storage + cola para Josep).
-- Reglas: recomendación por eje y edad DOT > 5 años. PDF con QR. n8n y email.
+- Importar y probar el workflow de n8n con SMTP real; túnel HTTPS para el enlace del cliente.
+- Reglas: edad DOT > 5 años. PDF con QR (y adjuntarlo en n8n).
 - Atajos tomados: [`docs/DEUDA.md`](../docs/DEUDA.md).

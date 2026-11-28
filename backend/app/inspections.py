@@ -10,13 +10,14 @@ from datetime import datetime, timezone
 from secrets import token_urlsafe
 from typing import Literal
 
-from fastapi import APIRouter, File, Header, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Header, UploadFile
 from pydantic import BaseModel, Field
 
 from ai.vehicle360.mock import mock_walkaround_damage
 from backend.app.auth import technician_by_id
 from backend.app.common import db, fail, first, normalize_plate
-from backend.app.rules import tread_result
+from backend.app.delivery import request_delivery
+from backend.app.rules import report_summary, tread_result
 from backend.app.tyres import CODES, POSITION_CODES, enqueue_photo, find_vehicle
 
 router = APIRouter(prefix="/api/v1", tags=["inspections"])
@@ -134,6 +135,7 @@ def inspection_view(row: dict) -> dict:
         "video": video,
         "damages": row["damages"],
         "report": {"public_url": f"/r/{row['report_token']}", "pdf_url": None} if row["report_token"] else None,
+        "delivery": row.get("delivery"),
     }
 
 
@@ -203,27 +205,45 @@ def revise_damage(plate: str, damage_id: str, payload: ReviseDamage):
     return damage
 
 
+def confirm_response(row: dict) -> dict:
+    return {"public_url": f"/r/{row['report_token']}", "pdf_url": None, "delivery": row.get("delivery")}
+
+
 @router.post("/vehicles/{plate}/confirm")
-def confirm(plate: str, _payload: ConfirmInspection):
+def confirm(plate: str, payload: ConfirmInspection, background_tasks: BackgroundTasks):
+    """Congela el informe. Con `send: true` además lo envía al cliente por n8n."""
     row = current_inspection(plate)
-    view = inspection_view(row)
-    if view["status"] == "confirmed":
-        return view["report"]
-    if view["status"] != "ready_for_review":
-        fail(409, "inspection_incomplete", "Completa las cuatro ruedas y el vídeo.")
-    token = token_urlsafe(24)
-    report = {
-        "vehicle": {key: view["vehicle"][key] for key in ("make", "model")},
-        "tyres": [{"code": tyre["code"], "depth": tyre["depth"]} for tyre in view["tyres"]],
-        "damages": [
+    if row["status"] != "confirmed":
+        view = inspection_view(row)
+        if view["status"] != "ready_for_review":
+            fail(409, "inspection_incomplete", "Completa las cuatro ruedas y el vídeo.")
+        damages = [
             {key: damage.get(key) for key in ("part", "type", "severity", "description")}
             for damage in view["damages"] if damage.get("confirmed")
-        ],
-        "technician": {"name": view["technician"]["name"]} if view["technician"] else None,
-    }
-    save(row, status="confirmed", report_token=token, report=report,
-         confirmed_at=datetime.now(timezone.utc).isoformat())
-    return {"public_url": f"/r/{token}", "pdf_url": None}
+        ]
+        tyres = [{"code": tyre["code"], "depth": tyre["depth"]} for tyre in view["tyres"]]
+        report = {
+            "vehicle": {key: view["vehicle"][key] for key in ("make", "model")},
+            "summary": report_summary(tyres, damages),
+            "tyres": tyres,
+            "damages": damages,
+            "technician": {"name": view["technician"]["name"]} if view["technician"] else None,
+        }
+        row = save(row, status="confirmed", report_token=token_urlsafe(24), report=report,
+                   confirmed_at=datetime.now(timezone.utc).isoformat())
+    if payload.send:
+        row["delivery"] = request_delivery(row, background_tasks)
+    return confirm_response(row)
+
+
+@router.post("/vehicles/{plate}/send", status_code=202)
+def resend(plate: str, background_tasks: BackgroundTasks):
+    """Vuelve a enviar el informe confirmado por n8n (aunque ya se hubiera enviado)."""
+    row = current_inspection(plate)
+    if row["status"] != "confirmed":
+        fail(409, "inspection_not_confirmed", "Confirma la inspección antes de enviarla.")
+    row["delivery"] = request_delivery(row, background_tasks, force=True)
+    return confirm_response(row)
 
 
 @router.get("/reports/{token}")

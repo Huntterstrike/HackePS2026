@@ -4,12 +4,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from backend.app.auth import router as auth_router
+from backend.app.delivery import router as delivery_router
 from backend.app.inspections import router as inspections_router
 from backend.app.tyres import router as tyres_router
 
 app = FastAPI(title="Rodi Vision · API")
 app.include_router(auth_router)
 app.include_router(inspections_router)
+app.include_router(delivery_router)
 app.include_router(tyres_router)
 
 

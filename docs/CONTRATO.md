@@ -65,6 +65,37 @@ Los técnicos están en la tabla `technicians` (seed: `tec_1`, Gaizka, PIN `1234
 
 **Con Auth0 (premio del patrocinador, pendiente en el backend: todavía no valida el JWT):** el técnico inicia sesión con Auth0 Universal Login y cada petición lleva `Authorization: Bearer <access token>`. El backend valida el JWT (issuer `https://{AUTH0_DOMAIN}/`, audience `AUTH0_AUDIENCE`). Después, `POST /auth/nfc` comprueba que el UID coincide con el `app_metadata.nfc_uid` del usuario autenticado: Auth0 autentica y el NFC demuestra que el técnico está delante del coche.
 
+## Envío del informe por n8n (implementado en el backend)
+
+Contrato D de [`rodi-vision-contexto.md`](../rodi-vision-contexto.md). Workflow importable en [`infra/n8n/rodi-report.workflow.json`](../infra/n8n/rodi-report.workflow.json).
+
+- `POST /vehicles/{plate}/confirm` con `{send: true}` congela el informe y lanza el envío. Con `send: false` solo confirma. Responde `{public_url, pdf_url, delivery}`. Un segundo `confirm` no reenvía si ya está `sending` o `sent`.
+- `POST /vehicles/{plate}/send` → `202 {public_url, pdf_url, delivery}`: reenvía siempre (botón "Reenviar").
+- `Inspection.delivery` = `null` o `{status: "sending" | "sent" | "send_failed", channel, message_id, error, updated_at}`. El `status` de la inspección sigue siendo `confirmed` (no pasa a `sent`, para no romper el front).
+- El informe (`GET /reports/{token}`) lleva además `summary: {worst_tyre_status, damages_count, headline}`. `headline` es la recomendación por eje (`Cambiar el eje trasero`, `Planificar el cambio de los cuatro neumáticos`, ...).
+
+Backend → n8n: `POST {N8N_WEBHOOK_URL}` con cabecera `X-Rodi-Secret: {N8N_SECRET}`:
+
+```json
+{
+  "event": "report.confirmed",
+  "inspection_id": "…",
+  "customer": { "name": "Laura P.", "email": "cliente@example.com", "phone": "+34600000000" },
+  "vehicle": { "plate": "1234ABC", "make": "SEAT", "model": "Ibiza" },
+  "technician": { "name": "Gaizka" },
+  "summary": { "worst_tyre_status": "replace", "damages_count": 1, "headline": "Cambiar el eje trasero" },
+  "tyres": [{ "code": "di", "depth": { "min_mm": 4.5, "status": "ok", "...": "…" } }],
+  "damages": [{ "part": "front_bumper", "type": "scratch", "severity": "low", "description": "…" }],
+  "pdf_url": null,
+  "public_url": "{PUBLIC_BASE_URL}/r/{token}",
+  "callback_url": "{PUBLIC_BASE_URL}/api/v1/inspections/{id}/delivery"
+}
+```
+
+n8n → backend: `POST {callback_url}` con la misma cabecera y `{status: "sent" | "failed", channel: "email", message_id?, error?}` → `200 delivery`, o `401` si el secreto no coincide. Si el cliente no tiene email, n8n no está configurado o el webhook falla, el backend pone `send_failed` con `error` (`no_customer_email`, `n8n_not_configured`, `webhook: …`).
+
+Los datos de contacto salen de `vehicles.owner_name`, `owner_email` y `owner_phone`.
+
 ## Cola de neumáticos (Supabase)
 
 Esquema en [`supabase/migrations/`](../supabase/migrations/) (`01_tyres_schema.sql`, `02_tyres_secure_functions.sql`, `03_tyres_grants.sql`). Fotos en el bucket privado `tyre-images`; la cola es la tabla `tyre_jobs`.
