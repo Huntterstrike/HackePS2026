@@ -132,6 +132,30 @@ mapa = anchor_wear_map(result["wear_map"], inner_mm, center_mm, outer_mm)
 Orientación: se supone la foto de banda hecha desde delante de la rueda (izquierdas: el
 interior queda a la izquierda de la foto; derechas, a la derecha).
 
+### Profundidad con el vídeo de la banda (`tread_video.py`, revisión automática)
+
+En la revisión automática el operario graba 5–15 s de la banda con la linterna encendida, moviendo el
+móvil de lado a lado, y los mm de interior, centro y exterior salen del vídeo (aproximados):
+
+1. Se quedan los 8 fotogramas más nítidos y bien expuestos, separados en el tiempo.
+2. Perfil con el flash: se quita la caída de luz, se enderezan las ranuras longitudinales y en el perfil
+   transversal cada valle es una ranura (contraste respecto a los tacos, anchura y posición). Al mover
+   el móvil asoma más pared en las ranuras profundas: esa variación de anchura (paralaje) suma un poco.
+3. Gemini mira los 4 mejores fotogramas con las referencias del neumático (testigos de 1,6 mm,
+   laminillas, dibujo nuevo de ~8 mm) y da el nivel en mm; el perfil del flash ajusta qué zona está más
+   gastada. Sin Gemini se usa la recta calibrada (o una por defecto, con confianza baja).
+
+```powershell
+.venv\Scripts\python.exe -m ai.tyres.tread_video measure banda.webm --position di --debug out\
+.venv\Scripts\python.exe -m ai.tyres.tread_video calibrate --input videos\ --truth medidas.csv --write
+```
+
+`calibrate` empareja `R1.webm` (o `R1_dd.mp4`, con la rueda) con las filas de `R1` del CSV (formato de
+`data/depth_gt.csv`) y guarda la recta en `data/tread_video_calibration.json`. Sin vídeos reales todavía:
+probado con una banda sintética (`tests/test_tread_video.py`). De los repos públicos revisados solo
+`Ishan-Bhargava/nsd_tbr_depth` saca mm de un vídeo, pero es de camión (7–21 mm) y sus pesos son
+privados: se tomó la idea de quedarse con los fotogramas más nítidos y usar la dispersión como confianza.
+
 Lectura del flanco (`sidewall_ai.py`): Gemini lee el código y revisa el flanco en una llamada (~4 s).
 El DOT de Gemini no es fiable (se inventa o cambia cifras), así que Gemini solo lo localiza y
 PaddleOCR lee las cifras en el recorte. PaddleOCR completo solo si Gemini no responde.
