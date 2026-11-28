@@ -1,0 +1,16 @@
+{
+  "projects": {},
+  "targets": {
+    "gen-lang-client-0696158655": {
+      "hosting": {
+        "short": [
+          "rodi-vision"
+        ],
+        "original": [
+          "gen-lang-client-0696158655"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}

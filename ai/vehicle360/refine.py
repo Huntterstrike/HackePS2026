@@ -1,0 +1,162 @@
+import argparse
+from functools import lru_cache
+import json
+from pathlib import Path
+import shutil
+
+import cv2
+import numpy as np
+
+from ai.vehicle360.detector import Box
+from ai.vehicle360.evidence import review_sort_key, select_views, views_for
+
+
+def pixel_box(observation, size):
+    width, height = size
+    x, y, w, h = observation["evidence"]["bbox"]
+    return Box(x * width, y * height, (x + w) * width, (y + h) * height)
+
+
+def motion_overlap(previous, current, features, matcher):
+    first_points, first_desc, first_size = features(previous["evidence"]["frame_url"])
+    next_points, next_desc, next_size = features(current["evidence"]["frame_url"])
+    if first_desc is None or next_desc is None or len(next_desc) < 2:
+        return None
+    box = pixel_box(previous, first_size)
+    _, _, width, height = box.xywh()
+    margin_x, margin_y = width * 0.65, height * 0.65
+    local = np.flatnonzero(
+        (first_points[:, 0] >= box.x1 - margin_x) & (first_points[:, 0] <= box.x2 + margin_x)
+        & (first_points[:, 1] >= box.y1 - margin_y) & (first_points[:, 1] <= box.y2 + margin_y)
+    )
+    if len(local) < 6:
+        return None
+    pairs = matcher.knnMatch(first_desc[local], next_desc, k=2)
+    matches = []
+    for pair in pairs:
+        if len(pair) != 2:
+            continue
+        best, alternative = pair
+        if best.distance < 0.8 * alternative.distance:
+            matches.append(best)
+    if len(matches) < 6:
+        return None
+    before = np.float32([first_points[local[match.queryIdx]] for match in matches])
+    after = np.float32([next_points[match.trainIdx] for match in matches])
+    transform, inliers = cv2.estimateAffinePartial2D(before, after, ransacReprojThreshold=4)
+    if transform is None or inliers.sum() < 6 or inliers.mean() < 0.35:
+        return None
+    if not 0.55 <= np.linalg.norm(transform[:, 0]) <= 1.65:
+        return None
+
+    corners = np.float32([[(box.x1, box.y1), (box.x2, box.y1), (box.x1, box.y2), (box.x2, box.y2)]])
+    projected = cv2.transform(corners, transform)[0]
+    left, top = projected.min(axis=0)
+    right, bottom = projected.max(axis=0)
+    return Box(left, top, right, bottom).iou(pixel_box(current, next_size))
+
+
+def group_candidates(candidates, features):
+    groups = []
+    matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
+    for current in sorted(candidates, key=lambda item: item["evidence"]["timestamp_s"]):
+        best_score, best_group = 0.0, None
+        for group in groups:
+            previous = group[-1]
+            gap = current["evidence"]["timestamp_s"] - previous["evidence"]["timestamp_s"]
+            if not 0 < gap <= 1.05 or current["type"] != previous["type"]:
+                continue
+            if previous["part"] and current["part"] and previous["part"] != current["part"]:
+                continue
+            overlap = motion_overlap(previous, current, features, matcher)
+            if overlap is None:
+                overlap = pixel_box(previous, (1, 1)).iou(pixel_box(current, (1, 1)))
+                minimum = 0.60
+            else:
+                minimum = 0.20
+            if overlap >= minimum and overlap > best_score:
+                best_score, best_group = overlap, group
+        if best_group is None:
+            groups.append([current])
+        else:
+            best_group.append(current)
+    return groups
+
+
+def refine_run(source: Path, output: Path):
+    previous = json.loads((source / "result.json").read_text(encoding="utf-8"))
+    if "refinement" in previous:
+        raise ValueError("Fes servir el resultat original del detector o del mode combinat.")
+    candidates = previous["damages"]
+    geometric, review = [], []
+    for item in candidates:
+        model_class = item.get("model_class", "").replace("_", " ")
+        if model_class in {"glass shatter", "lamp broken"}:
+            review.append({**item, "evidence_views": views_for(item),
+                           "review_reason": "glass_or_light_needs_confirmation"})
+        else:
+            geometric.append(item)
+
+    orb = cv2.ORB_create(nfeatures=2400)
+
+    @lru_cache(maxsize=24)
+    def features(reference):
+        path = source / "frames" / Path(reference).name
+        data = np.frombuffer(path.read_bytes(), dtype=np.uint8)
+        image = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+        if image is None:
+            raise ValueError(f"No es pot llegir el fotograma {path.name}.")
+        scale = min(1, 896 / max(image.shape))
+        reduced = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        points, descriptors = orb.detectAndCompute(reduced, None)
+        height, width = reduced.shape
+        return np.float32([point.pt for point in points]), descriptors, (width, height)
+
+    refined = []
+    for group in group_candidates(geometric, features):
+        best = max(group, key=lambda item: (item["part"] is not None, item["confidence"]))
+        refined.append({
+            **best,
+            "evidence_views": select_views(best["evidence"], [view for item in group for view in views_for(item)]),
+            "supporting_observations": [
+                {"candidate_id": item["id"], "confidence": item["confidence"], **item["evidence"]}
+                for item in group
+            ],
+        })
+    refined.sort(key=review_sort_key)
+    review.sort(key=review_sort_key)
+    result = {
+        **previous,
+        "damages": refined,
+        "review_only": review,
+        "refinement": {
+            "input_candidates": len(candidates),
+            "merged_duplicates": len(geometric) - len(refined),
+            "separate_review_count": len(review),
+        },
+    }
+    assets = output / "frames"
+    output.mkdir(parents=True, exist_ok=False)
+    assets.mkdir()
+    references = {Path(view["frame_url"]).name for item in candidates for view in views_for(item)}
+    for name in sorted(references):
+        shutil.copyfile(source / "frames" / name, assets / name)
+    (output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Agrupa danys repetits i separa els avisos de vidre i fars.")
+    parser.add_argument("source", type=Path, help="Carpeta d'un resultat amb JSON i fotogrames.")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    cv2.setNumThreads(2)
+    try:
+        result = refine_run(args.source, args.output)
+    except (KeyError, OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+    print(f"{len(result['damages'])} candidats principals, {len(result['review_only'])} per revisar a part.")
+
+
+if __name__ == "__main__":
+    main()

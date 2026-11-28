@@ -1,0 +1,215 @@
+from unittest import TestCase
+
+import numpy as np
+
+from ai.vehicle360.detector import Box, Detection, Observation, Segmenter, Track, assign_part, merge
+
+
+class VideoDetectionTests(TestCase):
+    def test_assignment_uses_the_mask_and_leaves_ambiguous_side_unassigned(self):
+        damage = Detection("scratch", 0.9, Box(10, 10, 20, 20))
+        panel_box = Box(0, 0, 40, 40)
+        left_door = Detection("front_left_door", 0.75, panel_box, np.array([1]))
+        another_panel = Detection("hood", 0.95, panel_box, np.array([-1]))
+        proto = np.ones((1, 10, 10))
+        self.assertEqual(assign_part(damage.box, [another_panel, left_door], proto, (40, 40)),
+                         "front_left_door")
+        unnamed_side = Detection("front_door", 0.75, panel_box, np.array([1]))
+        self.assertIsNone(assign_part(damage.box, [unnamed_side], proto, (40, 40)))
+
+    def test_merging_keeps_best_evidence_and_allows_distinct_marks_on_a_part(self):
+        first = Observation(1.0, Detection("scratch", 0.45, Box(0, 0, 10, 10)), "hood", "one.jpg")
+        second = Observation(1.5, Detection("scratch", 0.76, Box(1, 1, 11, 11)), "hood", "two.jpg")
+        separate = Observation(2.0, Detection("scratch", 0.8, Box(20, 20, 30, 30)), "hood", "three.jpg")
+        tracks = [Track(first, first)]
+        merge(tracks, second)
+        merge(tracks, separate)
+        self.assertEqual([track.best.frame for track in tracks], ["two.jpg", "three.jpg"])
+
+    def test_boxes_are_unpadded_clipped_and_normalized(self):
+        frame = np.zeros((400, 190, 3), dtype=np.uint8)
+        _, transform = Segmenter.prepare(frame, 640)
+        nx, ny, nw, nh = transform.normalized(Box(-5, 64, 84, 700))
+        self.assertAlmostEqual(nx, 0)
+        self.assertAlmostEqual(ny, 0.1)
+        self.assertAlmostEqual(nw, 0.25)
+        self.assertAlmostEqual(nh, 0.9)
+
+    def test_overlapping_crops_map_detection_to_the_original_frame(self):
+        from ai.vehicle360.scan import detect_in_crops
+
+        class MockSegmenter:
+            prepare_input = staticmethod(Segmenter.prepare)
+
+            def detect(self, inputs, confidence):
+                self.calls = getattr(self, "calls", 0) + 1
+                # The same box at y=288 in the original 640px frame.
+                top = 288 if self.calls == 1 else 32
+                return [Detection("scratch", 0.8, Box(120, top, 200, top + 70))], None
+
+        frame = np.zeros((640, 384, 3), dtype=np.uint8)
+        detections = detect_in_crops(frame, MockSegmenter(), 384, 0.35)
+        self.assertEqual(len(detections), 1)
+        self.assertAlmostEqual(detections[0].box.y1, 0.45)
+        self.assertAlmostEqual(detections[0].box.y2, 358 / 640)
+        self.assertAlmostEqual(detections[0].box.x1, 120 / 384)
+
+    def test_benchmark_counts_one_match_per_mark_and_checks_part_separately(self):
+        from ai.vehicle360.benchmark import evaluate
+
+        references = [
+            {"id": "mark-1", "type": ["scratch"], "windows": [[1, 3]], "parts": ["hood"]},
+            {"id": "mark-2", "type": ["scratch"], "windows": [[2, 5]], "parts": ["front_bumper"]},
+            {"id": "maybe", "type": ["scratch"], "windows": [[3, 4]], "uncertain": True},
+        ]
+        candidates = [
+            {"id": "a", "type": "scratch", "part": None, "confidence": 0.9, "evidence": {"timestamp_s": 2.5}},
+            {"id": "b", "type": "scratch", "part": "hood", "confidence": 0.7, "evidence": {"timestamp_s": 1.5}},
+            {"id": "c", "type": "crack", "part": "hood", "confidence": 0.8, "evidence": {"timestamp_s": 1.5}},
+        ]
+        report = evaluate(references, candidates)
+        self.assertEqual(report["matched_type_time"], 2)
+        self.assertEqual(report["matched_part"], 1)
+        self.assertEqual(report["matched_uncertain"], 0)
+        self.assertEqual(report["unmatched_candidates"], 1)
+        self.assertEqual(report["matches"], {"mark-1": "b", "mark-2": "a"})
+
+    def test_alternative_model_uses_a_square_input_and_maps_its_own_labels(self):
+        from ai.vehicle360.detector import damage_type
+
+        frame = np.zeros((640, 320, 3), dtype=np.uint8)
+        tensor, transform = Segmenter.prepare(frame, 640, square=True)
+        self.assertEqual(tensor.shape, (1, 3, 640, 640))
+        self.assertEqual(transform.normalized(Box(160, 0, 480, 640)), (0, 0, 1, 1))
+        self.assertEqual(damage_type("glass_shatter"), "broken_part")
+        self.assertEqual(damage_type("scratch"), "scratch")
+
+    def test_hybrid_keeps_cardd_scratches_and_only_colcar_dents_with_a_part(self):
+        from ai.vehicle360.hybrid import select_candidates
+
+        scratch = {"id": "a", "type": "scratch", "part": None}
+        old_dent = {"id": "b", "type": "dent", "part": "hood"}
+        new_dent = {"id": "c", "type": "dent", "part": "rear_bumper"}
+        uncertain_dent = {"id": "d", "type": "dent", "part": None}
+        unrelated = {"id": "e", "type": "scratch", "part": "hood"}
+        selected = select_candidates([scratch, old_dent], [new_dent, uncertain_dent, unrelated])
+        self.assertEqual([(source, item["id"]) for source, item in selected], [
+            ("cardd", "a"), ("colcar", "c"),
+        ])
+
+    def test_refinement_follows_camera_movement_and_keeps_glass_for_review(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        import cv2
+
+        from ai.vehicle360.refine import refine_run
+
+        def candidate(key, seconds, box, kind="scratch", confidence=0.8):
+            return {
+                "id": key, "type": kind, "part": "rear_bumper", "confidence": confidence,
+                "model_class": "glass_shatter" if kind == "broken_part" else kind,
+                "evidence": {"timestamp_s": seconds, "bbox": box, "frame_url": f"frames/{seconds}.jpg"},
+            }
+
+        with TemporaryDirectory() as dirname:
+            base = Path(dirname)
+            previous = base / "previous"
+            (previous / "frames").mkdir(parents=True)
+            frame = np.random.default_rng(920).integers(0, 256, (640, 416), dtype=np.uint8)
+            shifted = cv2.warpAffine(frame, np.float32([[1, 0, -104], [0, 1, 0]]), (416, 640))
+            for seconds, pixels in [(1.0, frame), (1.5, shifted)]:
+                ok, encoded = cv2.imencode(".jpg", pixels)
+                self.assertTrue(ok)
+                (previous / "frames" / f"{seconds}.jpg").write_bytes(encoded.tobytes())
+            damages = [
+                candidate("a", 1.0, [0.58, 0.52, 0.14, 0.2]),
+                candidate("b", 1.5, [0.33, 0.52, 0.14, 0.2], confidence=0.91),
+                candidate("c", 1.5, [0.64, 0.52, 0.14, 0.2]),
+                candidate("d", 1.5, [0.04, 0.10, 0.84, 0.2], kind="broken_part"),
+            ]
+            (previous / "result.json").write_text(json.dumps({"damages": damages}), encoding="utf-8")
+            output = base / "review"
+            result = refine_run(previous, output)
+            self.assertEqual([item["id"] for item in result["damages"]], ["b", "c"])
+            self.assertEqual([item["id"] for item in result["review_only"]], ["d"])
+            self.assertEqual([e["timestamp_s"] for e in result["damages"][0]["supporting_observations"]], [1.0, 1.5])
+            self.assertTrue((output / "frames" / "1.0.jpg").is_file())
+            self.assertEqual([view["timestamp_s"] for view in result["damages"][0]["evidence_views"]], [1.5, 1.0])
+            self.assertEqual([view["timestamp_s"] for view in result["review_only"][0]["evidence_views"]], [1.5])
+
+    def test_evidence_selection_prefers_sharp_spaced_views_and_keeps_primary(self):
+        from ai.vehicle360.evidence import select_views
+
+        def view(seconds, sharpness):
+            return {"timestamp_s": seconds, "sharpness": sharpness, "frame_url": f"frames/{seconds}.jpg"}
+
+        primary = view(1.0, 5)
+        choices = [view(1.1, 100), view(1.5, 40), view(1.7, 80), view(2.3, 30)]
+        result = select_views(primary, choices)
+        self.assertEqual([item["timestamp_s"] for item in result], [1.0, 1.7, 2.3])
+
+    def test_scan_saves_supporting_frame_even_when_the_best_view_stays_the_same(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from ai.vehicle360.scan import infer_video
+
+        class MockSegmenter:
+            fixed_size = None
+            prepare_input = staticmethod(Segmenter.prepare)
+
+            def __init__(self, damage):
+                self.damage = damage
+                self.scores = iter((0.9, 0.8))
+
+            def detect(self, inputs, confidence):
+                detections = [Detection("scratch", next(self.scores), Box(32, 32, 64, 64))] if self.damage else []
+                return detections, np.ones((1, 8, 8))
+
+        frame = np.random.default_rng(20).integers(0, 256, (320, 320, 3), dtype=np.uint8)
+        frames = [(0, 0.0, frame), (15, 0.5, frame)]
+        with TemporaryDirectory() as temp, patch("ai.vehicle360.scan.iter_frames", return_value=iter(frames)):
+            output = Path(temp) / "result"
+            result = infer_video("mock", output, MockSegmenter(True), MockSegmenter(False), 2, 0.35, 0.3, 320)
+            self.assertEqual(len(result["damages"]), 1)
+            damage = result["damages"][0]
+            self.assertEqual(damage["evidence"]["timestamp_s"], 0.0)
+            self.assertEqual([view["timestamp_s"] for view in damage["evidence_views"]], [0.0, 0.5])
+            self.assertEqual(len(list((output / "frames").glob("*.jpg"))), 2)
+
+    def test_gemini_response_requires_each_candidate_and_its_own_views(self):
+        from ai.vehicle360.gemini_review import validate_reply
+
+        candidates = {"scratch-a": {"a1", "a2"}, "scratch-b": {"b1"}}
+        reply = {"reviews": [
+            {"candidate_id": "scratch-a", "decision": "visible", "part": "rear_bumper",
+             "type": "scratch", "location": "near_wheel_arch", "view_ids": ["a2"]},
+            {"candidate_id": "scratch-b", "decision": "uncertain", "part": "unknown", "type": "unknown",
+             "location": "unknown", "view_ids": ["b1"]},
+        ]}
+        result = validate_reply(reply, candidates)
+        self.assertEqual(result["reviews"][0]["description"],
+                         "Ratllada visible al para-xocs posterior, prop del pas de roda.")
+        self.assertEqual(result["reviews"][1]["description"], "Cal revisar aquesta zona manualment.")
+        reply["reviews"][0]["type"] = "perforació"
+        with self.assertRaises(ValueError):
+            validate_reply(reply, candidates)
+        reply["reviews"][0]["type"] = "scratch"
+        reply["reviews"][0]["view_ids"] = ["b1"]
+        with self.assertRaises(ValueError):
+            validate_reply(reply, candidates)
+
+    def test_gemini_discard_needs_two_cited_views(self):
+        from ai.vehicle360.gemini_review import validate_reply
+
+        row = {"candidate_id": "mark", "decision": "discarded", "part": "rear_window",
+               "type": "unknown", "location": "unknown", "view_ids": ["one"]}
+        result = validate_reply({"reviews": [row]}, {"mark": {"one", "two"}})["reviews"][0]
+        self.assertEqual(result["decision"], "uncertain")
+        self.assertEqual(result["gemini_decision"], "discarded")
+        row["view_ids"] = ["one", "two"]
+        result = validate_reply({"reviews": [row]}, {"mark": {"one", "two"}})["reviews"][0]
+        self.assertEqual(result["decision"], "discarded")

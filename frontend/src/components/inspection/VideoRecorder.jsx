@@ -49,7 +49,10 @@ export default function VideoRecorder({ label, onVideo, onClose, onFallback }) {
   function start() {
     const type = TYPES.find((value) => MediaRecorder.isTypeSupported(value)) ?? '';
     const chunks = [];
-    const rec = new MediaRecorder(video.current.srcObject, type ? { mimeType: type } : undefined);
+    const rec = new MediaRecorder(video.current.srcObject, {
+      videoBitsPerSecond: 4_000_000,
+      ...(type ? { mimeType: type } : {}),
+    });
     rec.ondataavailable = (event) => event.data.size && chunks.push(event.data);
     rec.onstop = () => {
       const mime = rec.mimeType.split(';')[0] || 'video/webm';

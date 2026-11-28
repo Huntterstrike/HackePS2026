@@ -47,7 +47,9 @@ export default function Report({ token }) {
               </div>
             )}
             <TyreList tyres={report.tyres} />
-            <DamageList damages={report.damages} />
+            {report.video_analysis_status === 'failed'
+              ? <p className="hint">{t('video_failed_review')}</p>
+              : <DamageList damages={report.damages} />}
           </section>
         )}
     </>

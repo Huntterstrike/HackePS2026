@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { request } from '../api';
+import { request, uploadWalkaround } from '../api';
 import { useT } from '../i18n';
 import TyreLoader from '../components/common/TyreLoader';
 import ConfirmedStep from '../components/inspection/ConfirmedStep';
@@ -41,7 +41,9 @@ function slotsFrom(inspection) {
   for (const tyre of inspection.tyres) {
     for (const { zone } of tyre.evidence ?? []) slots['evidence-' + tyre.code + '-' + zone] = { state: 'done' };
   }
-  if (inspection.video) slots.video = { state: 'done' };
+  if (inspection.video && inspection.video.analysis_status !== 'uploading') {
+    slots.video = { state: inspection.video.analysis_status === 'failed' ? 'error' : 'done' };
+  }
   return slots;
 }
 
@@ -84,11 +86,32 @@ export default function Inspection() {
     else remember({ plate: inspection.vehicle.plate, country, step, briefed });
   }, [inspection?.vehicle.plate, inspection?.status, step, briefed, resuming, country]);
 
-  // El backend analiza en segundo plano: consultamos hasta que la inspección esté lista para revisar.
+  // El móvil puede pausar los temporizadores en segundo plano.
   useEffect(() => {
-    if (!inspection || step < VIDEO_STEP || inspection.status !== 'draft') return;
-    const timer = setInterval(() => reload().catch(() => {}), 2000);
-    return () => clearInterval(timer);
+    if (!base || step < VIDEO_STEP || inspection.status !== 'draft') return;
+    let stopped = false;
+    let pending = false;
+    const refresh = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const current = await request(base + '/inspection');
+        if (!stopped) setInspection(current);
+      } catch {
+        // La próxima consulta recupera los fallos de conexión puntuales.
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = setInterval(refresh, 2000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+    };
   }, [inspection?.status, step, base]);
 
   async function run(action) {
@@ -131,7 +154,8 @@ export default function Inspection() {
     for (const [name, value] of Object.entries(fields)) data.set(name, value);
     try {
       try {
-        await request(base + suffix, { method: 'POST', body: data });
+        if (key === 'video' && import.meta.env.MODE !== 'mock') await uploadWalkaround(base, file);
+        else await request(base + suffix, { method: 'POST', body: data });
       } catch (failure) {
         // shortcut: el backend aún no tiene …/evidence; la foto cuenta como hecha para no bloquear la rueda. Quitar cuando la tenga.
         if (failure.status === 404 && suffix.endsWith('/evidence')) { setSlot('done'); return; }
@@ -142,6 +166,7 @@ export default function Inspection() {
         await request(base + suffix.replace('/' + view, ''), { method: 'POST', body: data });
       }
       setSlot('done');
+      if (key === 'video') await reload();
     } catch (failure) {
       setSlot('error');
       setError(failure.message);
@@ -183,7 +208,10 @@ export default function Inspection() {
       dictate={(file) => dictate(code, file)} save={(depth, source) => saveWheel(code, depth, source)}
       goTo={(code) => { const target = codes.indexOf(code) + 1; setDirection(target < step ? 'back' : 'forward'); setStep(target); }} />;
   } else if (step === VIDEO_STEP) {
-    content = <VideoStep slot={slots.video} ready={inspection.status === 'ready_for_review'}
+    const videoStatus = inspection.video?.analysis_status;
+    const canReview = ['done', 'failed'].includes(videoStatus);
+    content = <VideoStep slot={slots.video} failed={videoStatus === 'failed'} canReview={canReview}
+      ready={inspection.status === 'ready_for_review'}
       upload={upload} back={back} next={next} />;
   } else {
     content = <ReviewStep inspection={inspection} busy={busy} update={update} back={back} />;
