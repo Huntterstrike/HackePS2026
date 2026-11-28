@@ -116,7 +116,7 @@ def build_depth(inner: float, center: float, outer: float, *, confidence: float,
 
 def measure_tread(image_paths: list[str | Path]) -> TreadDepth:
     from .coin import measure_coin
-    from .sidewall import load_image
+    from .images import load_image
 
     paths = [Path(p) for p in image_paths][:3]
     if not paths:

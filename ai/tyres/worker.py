@@ -65,7 +65,7 @@ RECONNECT_AFTER_ERRORS = 3
 def image_problem(path: Path) -> str | None:
     """None si la foto se puede analizar; si no, el motivo. Evita fallar el trabajo entero con
     fotos rotas o de prueba (p. ej. un JPEG de 4 bytes)."""
-    from .sidewall import open_pil
+    from .images import open_pil
 
     try:
         width, height = open_pil(path).size
@@ -92,7 +92,7 @@ def analyze_tread_photo(tread_path: Path | None, position: str | None) -> tuple[
     if problem:
         return None, [problem]
     from . import gemini
-    from .sidewall import open_pil
+    from .images import open_pil
     from .tread_ai import analyze_tread
 
     if not gemini.available():

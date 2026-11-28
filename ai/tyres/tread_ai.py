@@ -147,7 +147,7 @@ def wear_map_from_reply(reply: dict, position: str | None, photo_id: str | None)
 def analyze_tread(image, position: str | None = None, photo_id: str | None = None) -> tuple[dict | None, list[str]]:
     from . import gemini
 
-    reply = gemini.ask([{"text": PROMPT}, gemini.jpeg_part(image, max_side=2048)], SCHEMA)
+    reply = gemini.ask([{"text": PROMPT}, gemini.jpeg_part(image, max_side=2048)], SCHEMA, model=gemini.tyre_model())
     return wear_map_from_reply(reply, position, photo_id)
 
 

@@ -14,10 +14,11 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 DEFAULT_MODEL = "gemini-3.1-flash-lite"
-# Flanco (código + DOT + daños): en las 6 fotos con DOT conocido (28/11), gemini-pro-latest acertó
-# 10/12 DOT sin inventar ninguno y repitió respuesta; flash-lite 4/12 e inventó uno. ~4,6 s por foto.
-DEFAULT_TYRE_MODEL = "gemini-pro-latest"
-TRUSTED_DOT_MODELS = ("pro",)  # modelos cuyo DOT se acepta sin confirmar por OCR (con aviso)
+# Neumáticos (flanco y banda). Comparativa del 28/11 con las 15 fotos de rueda entera validadas a
+# mano (ai/tyres/data/labels_parking.csv), 2 intentos = 30 lecturas por modelo, DOT bien / mal / no visto:
+#   3.5-flash-lite 12/11/7 · 3.8-flash 10/12/8 · pro-latest 16/4/10 · gemini-4-argon 21/8/1 ·
+#   gemini-4-hydrogen 27/0/3 y 30/30 medidas. Se elige hydrogen: el mejor y más barato que el pro.
+DEFAULT_TYRE_MODEL = "gemini-4-hydrogen"
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 MAX_SIDE = 2560  # el texto del flanco es pequeño: no bajar mucho la resolución
 
@@ -45,13 +46,9 @@ def settings() -> tuple[str, str]:
 
 
 def tyre_model() -> str:
-    """Modelo para el flanco. Variable propia: GEMINI_MODEL lo comparte el 360."""
+    """Modelo para los neumáticos. Variable propia: GEMINI_MODEL lo comparte el 360."""
     local = _local_env()
     return os.environ.get("GEMINI_TYRE_MODEL") or local.get("GEMINI_TYRE_MODEL") or DEFAULT_TYRE_MODEL
-
-
-def trusted_for_dot(model: str) -> bool:
-    return any(tag in model for tag in TRUSTED_DOT_MODELS)
 
 
 def available() -> bool:

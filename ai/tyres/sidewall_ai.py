@@ -1,8 +1,10 @@
-"""Flanco con Gemini: código de la rueda + estado del flanco en una sola llamada.
+"""Flanco con Gemini: código de la rueda, DOT y estado del flanco en una sola llamada.
 
+- Modelo: `gemini.tyre_model()` (por defecto gemini-4-hydrogen, ver gemini.py).
 - El código que devuelve Gemini pasa por el parser del nivel 1 (validación y campos).
-- Si Gemini falla o su lectura no es válida, respaldo con PaddleOCR (sidewall.py, ~2 min/foto).
-- El estado del flanco nunca se inventa: sin respuesta de la IA sale `unknown` con aviso.
+- El DOT sale con el aviso `dot_from_ai` (sin OCR que lo confirme; PaddleOCR se quitó el 28/11:
+  con los modelos buenos solo confirmaba lo que ya estaba bien y costaba >1 GB y ~10 s por rueda).
+- Nada se inventa: sin respuesta de la IA, medida sin leer y flanco `unknown`.
 """
 
 from dataclasses import dataclass, field
@@ -147,117 +149,32 @@ def analyze_with_gemini(image, today: date | None = None, model: str | None = No
     )
 
 
-DOT_CROP_MARGIN = 1.0  # la caja de Gemini es aproximada: se amplía un 100 % por cada lado
+def mark_ai_dot(spec: TyreSpec) -> None:
+    """El DOT lo lee la IA sin confirmación de OCR: se marca para que el mecánico lo vea.
+    (Con gemini-4-hydrogen: 27/30 DOT bien y ninguno erróneo en las fotos validadas a mano.)"""
+    if spec.dot is not None and "dot_from_ai" not in spec.warnings:
+        spec.warnings.append("dot_from_ai")
 
 
-def crop_box(image, bbox: list[float], margin: float = DOT_CROP_MARGIN):
-    width, height = image.size
-    x, y, w, h = bbox[0] * width, bbox[1] * height, bbox[2] * width, bbox[3] * height
-    pad = max(w, h) * margin
-    return image.crop((int(max(x - pad, 0)), int(max(y - pad, 0)),
-                       int(min(x + w + pad, width)), int(min(y + h + pad, height))))
-
-
-def dot_codes_in_texts(texts: list[str], today: date) -> list[str]:
-    """Códigos de fecha DOT válidos (4 cifras) en los textos de un OCR, en orden de aparición."""
-    import re
-
-    from .code_parser import parse_dot
-    from .sidewall import TO_DIGIT
-
-    codes = []
-    for text in texts:
-        for token in text.upper().split():
-            core = re.sub(r"[^A-Z0-9]", "", token).removeprefix("DOT")
-            # Exactamente 4 caracteres y al menos 3 ya eran cifras: "4617)" o "(I510" sí,
-            # palabras como "SILICA" (→ 5111CA, IMG_5499) no.
-            if len(core) != 4 or sum(ch.isdigit() for ch in core) < 3:
-                continue
-            code = core.translate(TO_DIGIT)
-            if code.isdigit() and parse_dot(code, today, []) and code not in codes:
-                codes.append(code)
-    return codes
-
-
-def verify_dot(analysis: SidewallAnalysis, image, ocr_texts=None, today: date | None = None,
-               trust_ai_dot: bool = False) -> None:
-    """Gemini localiza el DOT; PaddleOCR lee el recorte y confirma o corrige la fecha.
-
-    Sin confirmación del OCR (no instalado, como en la nube, o no lee nada):
-    - modelo de confianza (`trust_ai_dot`, gemini-pro-latest: 10/12 DOT sin inventar ninguno):
-      se queda el DOT de la IA con el aviso `dot_from_ai`.
-    - modelo ligero (flash-lite se inventaba cifras, IMG_5499, o las cambiaba, IMG_5509):
-      el DOT va a null con `dot_unverified` y la propuesta en `notes`.
-    Si el OCR lee otra fecha válida, manda el OCR (`dot_read_by_ocr`).
-
-    `ocr_texts(imagen) -> list[str]` se inyecta en los tests; por defecto, PaddleOCR."""
-    today = today or date.today()
-    spec = analysis.spec
-    suggestion = f"{spec.dot.week:02d}{spec.dot.year % 100:02d}" if spec.dot else None
-    if suggestion is None and analysis.dot_bbox is None:
-        return
-    if ocr_texts is None:
-        from .sidewall import ocr_texts_pil as ocr_texts
-    codes = []
-    if analysis.dot_bbox:
-        crop = crop_box(image, analysis.dot_bbox)
-        try:
-            for angle in (0, 90, 270):
-                codes = dot_codes_in_texts(ocr_texts(crop.rotate(angle, expand=True)), today)
-                if codes:
-                    break
-        except Exception as error:  # noqa: BLE001 — sin PaddleOCR instalado: DOT sin verificar
-            analysis.notes.append(f"dot_ocr_unavailable: {type(error).__name__}")
-            codes = []
-    if suggestion and suggestion in codes:
-        return  # confirmado por el OCR
-    if suggestion and not codes and trust_ai_dot:
-        spec.warnings = [w for w in spec.warnings if not w.startswith("dot_")] + ["dot_from_ai"]
-        return
-    from .code_parser import parse_dot
-
-    spec.warnings = [w for w in spec.warnings if not w.startswith("dot_")]
-    if codes:
-        spec.dot = parse_dot(codes[0], today, [])
-        spec.warnings.append("dot_read_by_ocr")
-    else:
-        spec.dot = None
-        spec.warnings.append("dot_unverified")
-        if suggestion:
-            analysis.notes.append(f"dot_suggestion: {suggestion}")
-    if spec.raw_text:
-        base = spec.raw_text.split(" DOT ")[0]
-        spec.raw_text = f"{base} DOT {codes[0]}" if codes else base
-
-
-def analyze_sidewall(image_path, use_paddle_fallback: bool = True) -> SidewallAnalysis:
-    """Gemini primero; PaddleOCR solo si Gemini no responde (sin clave, error o sin red)."""
-    from .sidewall import open_pil
+def analyze_sidewall(image_path) -> SidewallAnalysis:
+    """Código, DOT y estado del flanco con Gemini. Sin IA (sin clave, error o sin red) no se
+    inventa nada: medida sin leer y flanco `unknown`, para meterlo a mano en la revisión."""
+    from .images import open_pil
 
     image = open_pil(image_path)
-    analysis, notes = None, []
-    if gemini.available():
-        try:
-            analysis = analyze_with_gemini(image)
-            verify_dot(analysis, image, trust_ai_dot=gemini.trusted_for_dot(analysis.reader))
-        except gemini.GeminiError as error:
-            notes.append(f"gemini: {error}")
-    else:
-        notes.append("gemini: sin clave")
-
-    if analysis is None:
-        analysis = SidewallAnalysis(
-            spec=TyreSpec(warnings=["size_not_read"]),
-            condition=SidewallCondition(status="unknown", warnings=["sidewall_not_analyzed"]),
-            reader="none",
-        )
-    # Respaldo solo si Gemini no respondió (sin clave, error, sin red). Si respondió y no vio la
-    # medida, PaddleOCR tampoco la ha leído nunca en nuestras pruebas y cuesta ~2 min por foto.
-    if use_paddle_fallback and analysis.reader == "none":
-        from .sidewall import read_sidewall
-
-        paddle = read_sidewall(image_path)
-        if paddle.confidence > analysis.spec.confidence:
-            analysis.spec, analysis.reader = paddle, f"paddleocr (respaldo de {analysis.reader})"
-    analysis.notes = notes + analysis.notes
+    if not gemini.available():
+        return no_ai_analysis("gemini: sin clave")
+    try:
+        analysis = analyze_with_gemini(image)
+    except gemini.GeminiError as error:
+        return no_ai_analysis(f"gemini: {error}")
+    mark_ai_dot(analysis.spec)
     return analysis
+
+
+def no_ai_analysis(note: str) -> SidewallAnalysis:
+    return SidewallAnalysis(
+        spec=TyreSpec(warnings=["size_not_read"]),
+        condition=SidewallCondition(status="unknown", warnings=["sidewall_not_analyzed"]),
+        reader="none", notes=[note],
+    )

@@ -23,19 +23,18 @@ def test_nivel_1_json(tmp_path):
     assert json.loads(out.read_text(encoding="utf-8"))[0]["speed_kmh"] == 270
 
 
-def test_nivel_2_elige_lector(monkeypatch, tmp_path):
+def test_nivel_2_usa_la_lectura_del_worker(monkeypatch, tmp_path):
     from ai.tyres import grade as grade_module
-    from ai.tyres import sidewall, sidewall_ai
+    from ai.tyres import sidewall_ai
     from ai.tyres.models import TyreSpec
     from ai.tyres.sidewall_ai import SidewallAnalysis, SidewallCondition
 
     image = tmp_path / "rueda.jpg"
     image.write_bytes(b"x")
     monkeypatch.setattr(sidewall_ai, "analyze_sidewall", lambda p: SidewallAnalysis(
-        spec=TyreSpec(raw_text="205/55R16 91V", width_mm=205), condition=SidewallCondition(), reader="gemini"))
-    monkeypatch.setattr(sidewall, "read_sidewall", lambda p: TyreSpec(raw_text="185/60R15 88H", width_mm=185))
+        spec=TyreSpec(raw_text="205/55R16 91V", width_mm=205), condition=SidewallCondition(),
+        reader="gemini-3.5-flash-lite"))
     assert grade_module.read_level2(image).width_mm == 205
-    assert grade_module.read_level2(image, "paddleocr").width_mm == 185
 
 
 def test_niveles_2_y_3_no_abortan(tmp_path):
