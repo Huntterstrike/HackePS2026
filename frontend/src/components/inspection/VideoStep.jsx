@@ -9,6 +9,7 @@ export default function VideoStep({ slot, failed, canReview, ready, upload, back
     <section className="panel">
       <h2>{t('video')}</h2>
       <p className="hint">{t('video_hint')}</p>
+      {import.meta.env.MODE !== 'mock' && <p className="hint">{t('video_gemini_notice')}</p>}
       <div className="captures">
         <Capture label={t('video')} type="video" slot={slot} onFile={(file) => upload('video', '/video', file)} />
       </div>

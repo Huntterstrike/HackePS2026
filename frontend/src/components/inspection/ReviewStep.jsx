@@ -14,7 +14,9 @@ export default function ReviewStep({ inspection, busy, update, back }) {
   const mainDamages = [];
   const secondaryDamages = [];
   for (const damage of inspection.damages) {
-    (damage.review_only ? secondaryDamages : mainDamages).push(damage);
+    const decision = damage.gemini_review?.decision;
+    const needsSecondaryReview = !damage.confirmed && (decision === 'discarded' || (damage.review_only && decision !== 'visible'));
+    (needsSecondaryReview ? secondaryDamages : mainDamages).push(damage);
   }
   const renderDamage = (damage) => (
     <DamageReview key={damage.id} damage={damage} busy={busy}
@@ -43,6 +45,9 @@ export default function ReviewStep({ inspection, busy, update, back }) {
         ))}
       </div>
       <h3>{t('damages')}</h3>
+      {['partial', 'unavailable'].includes(inspection.video?.gemini_status) && (
+        <p className="hint" role="status">{t('video_gemini_partial')}</p>
+      )}
       {inspection.damages.length === 0 && <p className="hint">
         {t(inspection.video?.analysis_status === 'failed' ? 'video_failed_review' : 'no_damages')}
       </p>}
