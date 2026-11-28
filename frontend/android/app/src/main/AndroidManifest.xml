@@ -49,6 +49,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Cámara guiada y grabación de la vuelta 360° (getUserMedia dentro del WebView) -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Dictado del pie de rey (getUserMedia de audio dentro del WebView) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Lectura de la tarjeta del técnico (plugin NfcReader) -->
     <uses-permission android:name="android.permission.NFC" />
     <!-- navigator.vibrate al hacer fotos, leer la tarjeta y confirmar -->

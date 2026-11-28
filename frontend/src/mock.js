@@ -5,7 +5,8 @@
 const codes = ['di', 'dd', 'ti', 'td'];
 const depths = { di: [4.5, 4.8, 4.7], dd: [4.2, 4.5, 4.4], ti: [2.7, 3.3, 3.1], td: [2.9, 3.3, 3.2] };
 const customers = {
-  '1234ABC': { make: 'SEAT', model: 'León', history: [{ date: '2026-05-12', summary: 'Cambio de neumáticos delanteros' }] },
+  // threshold_mm: umbral de cambio de la ficha del cliente (una flota que cambia a 3 mm); sin ficha, 1,6 mm.
+  '1234ABC': { make: 'SEAT', model: 'León', threshold_mm: 3, history: [{ date: '2026-05-12', summary: 'Cambio de neumáticos delanteros' }] },
 };
 // Técnicos de la demo. El UID es el número de serie de la tarjeta NFC tal como lo da Web NFC.
 const technicians = [
@@ -80,8 +81,7 @@ function analyse(target) {
 function settle(inspection) {
   const due = (target) => target?.analysis_status === 'analysing' && target.ready_at <= Date.now();
   for (const tyre of inspection.tyres.filter(due)) {
-    tyre.spec = { raw_text: '205/55 R16 91V DOT 3423' };
-    tyre.depth = tread(depths[tyre.code]);
+    tyre.spec = { raw_text: '205/55 R16 91V DOT 3423' }; // los mm ya no salen de la foto: los mide el pie de rey
     tyre.analysis_status = 'done';
   }
   if (due(inspection.video)) {
@@ -107,8 +107,9 @@ const routes = [
       created_at: new Date().toISOString(),
       vehicle: { plate, country, make: customer.make ?? null, model: customer.model ?? null },
       history: customer.history ?? [],
+      threshold_mm: customer.threshold_mm ?? 1.6,
       tyres: codes.map((code) => ({
-        code, photos: { sidewall: null, tread: null }, analysis_status: 'pending', spec: null, depth: null,
+        code, photos: { sidewall: null, tread: null }, analysis_status: 'pending', spec: null, depth: null, evidence: [],
       })),
       video: null,
       damages: [],
@@ -125,14 +126,27 @@ const routes = [
     if (tyre.photos.sidewall && tyre.photos.tread) analyse(tyre);
     return { photo_id: photo.id };
   }],
+  // Transcripción simulada del dictado: devuelve las medidas de ejemplo de esa rueda.
+  ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/caliper$/, async (_, __, code) => {
+    await wait(1200);
+    const [inner_mm, center_mm, outer_mm] = depths[code];
+    return { inner_mm, center_mm, outer_mm, transcript: `interior ${inner_mm}, centro ${center_mm}, exterior ${outer_mm}` };
+  }],
+  ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/evidence$/, (inspection, data, code) => {
+    const tyre = inspection.tyres.find((item) => item.code === code);
+    const zone = data.get('zone');
+    const photo = { zone, photo_id: crypto.randomUUID() };
+    tyre.evidence = [...(tyre.evidence ?? []).filter((item) => item.zone !== zone), photo];
+    return { photo_id: photo.photo_id };
+  }],
   ['POST', /^\/vehicles\/([^/]+)\/video$/, (inspection) => {
     inspection.video = { id: crypto.randomUUID(), analysis_status: 'pending' };
     analyse(inspection.video);
     return { video_id: inspection.video.id };
   }],
-  ['PATCH', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)$/, (inspection, { depth }, code) => {
+  ['PATCH', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)$/, (inspection, { depth, source = 'manual' }, code) => {
     const tyre = inspection.tyres.find((item) => item.code === code);
-    tyre.depth = tread([depth.inner_mm, depth.center_mm, depth.outer_mm]);
+    tyre.depth = { ...tread([depth.inner_mm, depth.center_mm, depth.outer_mm]), source };
     return tyre;
   }],
   ['PATCH', /^\/vehicles\/([^/]+)\/damages\/([^/]+)$/, (inspection, { confirmed }, id) => {
@@ -220,7 +234,7 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
     }
     const inspection = inspections[decodeURIComponent(match[1])] ?? fail('No hay inspección abierta para esa matrícula.');
     settle(inspection);
-    const result = handler(inspection, body, match[2], match[3]);
+    const result = await handler(inspection, body, match[2], match[3]);
     settle(inspection);
     persist();
     return structuredClone(result);

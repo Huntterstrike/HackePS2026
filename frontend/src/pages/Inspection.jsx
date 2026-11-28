@@ -38,6 +38,9 @@ function slotsFrom(inspection) {
       if (tyre.photos?.[view] || tyre.analysis_status !== 'pending') slots['tyre-' + tyre.code + '-' + view] = { state: 'done' };
     }
   }
+  for (const tyre of inspection.tyres) {
+    for (const { zone } of tyre.evidence ?? []) slots['evidence-' + tyre.code + '-' + zone] = { state: 'done' };
+  }
   if (inspection.video) slots.video = { state: 'done' };
   return slots;
 }
@@ -116,7 +119,7 @@ export default function Inspection() {
   }
 
   // Cada archivo se sube al momento sin bloquear la pantalla; el análisis llega después por polling.
-  async function upload(key, suffix, file) {
+  async function upload(key, suffix, file, fields = {}) {
     const preview = URL.createObjectURL(file);
     const setSlot = (state) => setSlots((current) => ({ ...current, [key]: { preview, state } }));
     setSlots((current) => {
@@ -125,10 +128,13 @@ export default function Inspection() {
     });
     const data = new FormData();
     data.set('file', file);
+    for (const [name, value] of Object.entries(fields)) data.set(name, value);
     try {
       try {
         await request(base + suffix, { method: 'POST', body: data });
       } catch (failure) {
+        // shortcut: el backend aún no tiene …/evidence; la foto cuenta como hecha para no bloquear la rueda. Quitar cuando la tenga.
+        if (failure.status === 404 && suffix.endsWith('/evidence')) { setSlot('done'); return; }
         // shortcut: el backend aún no tiene …/tyres/{rueda}/sidewall|tread; se reenvía a …/tyres/{rueda} con `view`. Quitar cuando las tenga.
         const view = suffix.match(/\/tyres\/\w+\/(sidewall|tread)$/)?.[1];
         if (failure.status !== 404 || !view) throw failure;
@@ -140,6 +146,22 @@ export default function Inspection() {
       setSlot('error');
       setError(failure.message);
     }
+  }
+
+  // Pie de rey dictado: el backend transcribe el audio y devuelve los mm de cada zona.
+  function dictate(code, file) {
+    const data = new FormData();
+    data.set('file', file);
+    return request(base + '/tyres/' + code + '/caliper', { method: 'POST', body: data });
+  }
+
+  // Guarda la profundidad de la rueda (a mano o dictada) y pasa a la siguiente.
+  function saveWheel(code, depth, source) {
+    return run(async () => {
+      await request(base + '/tyres/' + code, { method: 'PATCH', body: { depth, source } });
+      await reload();
+      next();
+    });
   }
 
   const back = () => { setDirection('back'); setStep(step - 1); };
@@ -155,7 +177,10 @@ export default function Inspection() {
   } else if (!briefed) {
     content = <SteeringNotice onContinue={() => setBriefed(true)} />;
   } else if (step < VIDEO_STEP) {
-    content = <WheelStep key={step} code={codes[step - 1]} slots={slots} upload={upload} back={back} next={next}
+    const code = codes[step - 1];
+    content = <WheelStep key={step} code={code} depth={inspection.tyres.find((tyre) => tyre.code === code)?.depth}
+      threshold={inspection.threshold_mm ?? 1.6} slots={slots} upload={upload} busy={busy} back={back}
+      dictate={(file) => dictate(code, file)} save={(depth, source) => saveWheel(code, depth, source)}
       goTo={(code) => { const target = codes.indexOf(code) + 1; setDirection(target < step ? 'back' : 'forward'); setStep(target); }} />;
   } else if (step === VIDEO_STEP) {
     content = <VideoStep slot={slots.video} ready={inspection.status === 'ready_for_review'}
