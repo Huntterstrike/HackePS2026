@@ -357,11 +357,11 @@ La cuenta de Auth0 identifica al **taller**, no a la persona: el jefe de taller 
 
 ### Varios centros
 
-Tabla `workshops` (`lleida` = RODI Lleida, `tarragona` = RODI Tarragona) con `auth0_sub` = la cuenta de Auth0 de cada centro. Técnicos e inspecciones llevan `workshop_id`; clientes, vehículos e historial se comparten en toda la red. El centro de cada petición (`backend/app/workshops.py`): el de la cuenta de Auth0 si está vinculada; si no, la cabecera `X-Workshop-Id` (el que se elige en el dispositivo, en la pantalla de la tarjeta); si no, Lleida.
+Tabla `workshops` (`lleida` = RODI Lleida, `tarragona` = RODI Tarragona) con `auth0_sub` = la cuenta de Auth0 de cada centro. Técnicos e inspecciones llevan `workshop_id`; clientes, vehículos e historial se comparten en toda la red. El centro de cada petición (`backend/app/workshops.py`): el de la cuenta de Auth0 del dispositivo, vinculada a mano (`auth0_sub`) o **por su correo**, que lleva el centro antes de la @ (`taller+rodilleida@gmail.com` → Lleida, `taller+roditarragona@gmail.com` → Tarragona; el correo sale del claim `https://rodi-vision/name` de la Action o de `/userinfo`); si no, la cabecera `X-Workshop-Id` (el que se elige en el dispositivo, en la pantalla de la tarjeta); si no, Lleida.
 
 | Método y ruta | Salida |
 | --- | --- |
 | `GET /api/v1/workshops` | `200 [{id, name}]` |
 | `GET /api/v1/workshops/current` | `200 {id, name, source}`; `source` = `account`, `device` o `default` |
 
-Una tarjeta o PIN de otro centro da `403 other_workshop`. `GET /technicians`, `GET /inspections` y la asignación solo ven el propio centro; asignar a un mecánico de otro centro da `422 other_workshop`. Personal de demo de Tarragona: Laura (recepción, PIN `6789`) y los mecánicos Jordi Vidal (`4321`), Núria Puig (`4322`) y Sergi Ferrer (`4323`). Lleida: Marta (recepción, `5678`) y los mecánicos del equipo. Para vincular la cuenta de un centro: `update workshops set auth0_sub = 'auth0|…' where id = 'lleida';` (y añadir ese `sub` a `AUTH0_OPERATOR_SUBJECTS` en producción).
+Una tarjeta o PIN de otro centro da `403 other_workshop`. `GET /technicians`, `GET /inspections` y la asignación solo ven el propio centro; asignar a un mecánico de otro centro da `422 other_workshop`. Personal de demo de Tarragona: Laura (recepción, PIN `6789`) y los mecánicos Jordi Vidal (`4321`), Núria Puig (`4322`) y Sergi Ferrer (`4323`). Lleida: Marta (recepción, `5678`) y los mecánicos del equipo. Con el correo no hace falta vincular nada (si un correo no lleva el centro: `update workshops set auth0_sub = 'auth0|…' where id = 'lleida';`). En producción, el `sub` de cada cuenta de centro tiene que estar en `AUTH0_OPERATOR_SUBJECTS`.

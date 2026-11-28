@@ -14,6 +14,11 @@ def keys(issuer):
 
 
 def verified_subject(token):
+    return verified_claims(token)["sub"]
+
+
+def verified_claims(token):
+    """Claims del access token de Auth0, con la firma, el emisor y la audiencia verificados."""
     domain = config.AUTH0_DOMAIN
     parsed = urlparse("https://" + domain)
     if not domain or parsed.netloc != domain or parsed.path or not config.AUTH0_AUDIENCE:
@@ -23,7 +28,7 @@ def verified_subject(token):
     return jwt.decode(
         token, signing_key.key, algorithms=["RS256"], audience=config.AUTH0_AUDIENCE, issuer=issuer,
         options={"require": ["exp", "sub"]},
-    )["sub"]
+    )
 
 
 _registered = set()  # sub de Auth0 de técnicos dados de alta desde la app (solo crece: no se dan de baja)
