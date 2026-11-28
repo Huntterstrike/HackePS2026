@@ -502,3 +502,6 @@ button.inspection-row:not(:disabled):hover { background: none; color: inherit; }
 button.inspection-row:hover .row-main strong { text-decoration: underline; }
 /* Botón «Inicio» de la cabecera (casita). */
 .home-button svg { width: 1.35rem; height: 1.35rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.damage-secondary { margin: 1rem 0; }
+.damage-secondary summary { cursor: pointer; padding: .65rem 0; font-weight: 700; }
