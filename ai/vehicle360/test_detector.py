@@ -96,3 +96,43 @@ class VideoDetectionTests(TestCase):
         self.assertEqual([(source, item["id"]) for source, item in selected], [
             ("cardd", "a"), ("colcar", "c"),
         ])
+
+    def test_refinement_follows_camera_movement_and_keeps_glass_for_review(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        import cv2
+
+        from ai.vehicle360.refine import refine_run
+
+        def candidate(key, seconds, box, kind="scratch", confidence=0.8):
+            return {
+                "id": key, "type": kind, "part": "rear_bumper", "confidence": confidence,
+                "model_class": "glass_shatter" if kind == "broken_part" else kind,
+                "evidence": {"timestamp_s": seconds, "bbox": box, "frame_url": f"frames/{seconds}.jpg"},
+            }
+
+        with TemporaryDirectory() as dirname:
+            base = Path(dirname)
+            previous = base / "previous"
+            (previous / "frames").mkdir(parents=True)
+            frame = np.random.default_rng(920).integers(0, 256, (640, 416), dtype=np.uint8)
+            shifted = cv2.warpAffine(frame, np.float32([[1, 0, -104], [0, 1, 0]]), (416, 640))
+            for seconds, pixels in [(1.0, frame), (1.5, shifted)]:
+                ok, encoded = cv2.imencode(".jpg", pixels)
+                self.assertTrue(ok)
+                (previous / "frames" / f"{seconds}.jpg").write_bytes(encoded.tobytes())
+            damages = [
+                candidate("a", 1.0, [0.58, 0.52, 0.14, 0.2]),
+                candidate("b", 1.5, [0.33, 0.52, 0.14, 0.2], confidence=0.91),
+                candidate("c", 1.5, [0.64, 0.52, 0.14, 0.2]),
+                candidate("d", 1.5, [0.04, 0.10, 0.84, 0.2], kind="broken_part"),
+            ]
+            (previous / "result.json").write_text(json.dumps({"damages": damages}), encoding="utf-8")
+            output = base / "review"
+            result = refine_run(previous, output)
+            self.assertEqual([item["id"] for item in result["damages"]], ["b", "c"])
+            self.assertEqual([item["id"] for item in result["review_only"]], ["d"])
+            self.assertEqual([e["timestamp_s"] for e in result["damages"][0]["supporting_observations"]], [1.0, 1.5])
+            self.assertTrue((output / "frames" / "1.0.jpg").is_file())

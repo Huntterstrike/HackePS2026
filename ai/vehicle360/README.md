@@ -83,6 +83,28 @@ i temps entre 7 anotacions clares, amb 19 candidats. ColCar va obtenir
 de combinació es va triar amb la mateixa mostra i cal validar-lo amb vídeos
 nous.
 
+## Refinament dels candidats
+
+```powershell
+python -m ai.vehicle360.refine data/raw/vehicle360/hybrid/angel --output data/raw/vehicle360/refined/angel
+```
+
+Aquest pas reutilitza el JSON i els fotogrames desats. Compara punts visuals
+en fotogrames propers per compensar el moviment de la càmera. Si les caixes
+d'un mateix tipus i una peça compatible se solapen després d'alinear-les,
+el resultat conserva una detecció amb un fotograma principal i les altres
+vistes a `supporting_observations`.
+
+El JSON separa les deteccions principals a `damages` i els avisos de vidre o
+far possiblement trencat a `review_only`. Les dues llistes conserven els JPG
+d'evidència. La cua separada és per a una revisió addicional i pot contenir
+trencaments reals.
+
+A les nou gravacions noves de prova, els 167 candidats originals es van
+reduir a 108 candidats principals i 47 avisos de revisió separada. Es van
+agrupar 12 observacions repetides. Les ratllades revisades dels para-xocs
+davanter i posterior van conservar les seves captures d'evidència.
+
 ## Resultats
 
 `result.json` conté el nombre de fotogrames analitzats i els candidats amb tipus, confiança, segon del vídeo i rectangle normalitzat `[x, y, amplada, alçada]`. Els JPG d'evidència són a `frames/`, al costat del JSON. Si el model no permet identificar una peça concreta, `part` queda a `null`. La gravetat queda pendent de revisió. La branca conté el detector executable i el MVP encara crida el mock.
