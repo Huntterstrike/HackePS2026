@@ -1,33 +1,5 @@
-tyre,position,groove,zone,protrusion_mm_1,protrusion_mm_2,protrusion_mm_3,depth_mm,photo_tread,photo_coin,notes
-R1,A,1,exterior,,,,,,,
-R1,A,2,centro,,,,,,,
-R1,A,3,centro,,,,,,,
-R1,A,4,interior,,,,,,,
-R1,B,1,exterior,,,,,,,
-R1,B,2,centro,,,,,,,
-R1,B,3,centro,,,,,,,
-R1,B,4,interior,,,,,,,
-R1,C,1,exterior,,,,,,,
-R1,C,2,centro,,,,,,,
-R1,C,3,centro,,,,,,,
-R1,C,4,interior,,,,,,,
-R1,D,1,exterior,,,,,,,
-R1,D,2,centro,,,,,,,
-R1,D,3,centro,,,,,,,
-R1,D,4,interior,,,,,,,
-R2,A,1,exterior,,,,,,,
-R2,A,2,centro,,,,,,,
-R2,A,3,centro,,,,,,,
-R2,A,4,interior,,,,,,,
-R2,B,1,exterior,,,,,,,
-R2,B,2,centro,,,,,,,
-R2,B,3,centro,,,,,,,
-R2,B,4,interior,,,,,,,
-R2,C,1,exterior,,,,,,,
-R2,C,2,centro,,,,,,,
-R2,C,3,centro,,,,,,,
-R2,C,4,interior,,,,,,,
-R2,D,1,exterior,,,,,,,
-R2,D,2,centro,,,,,,,
-R2,D,3,centro,,,,,,,
-R2,D,4,interior,,,,,,,
+tyre,position,zone,depth_mm,method,photos_tread,photo_coin,notes
+R1,A,exterior,2.0,moneda+regla,IMG_1212;IMG_1213,,medida manual 28/11; precisión ~0.5 mm
+R1,A,centro,3.0,moneda+regla,IMG_1212;IMG_1213,,medida manual 28/11; precisión ~0.5 mm
+R1,A,interior,2.0,moneda+regla,IMG_1212;IMG_1213,,medida manual 28/11; precisión ~0.5 mm
+R2,A,?,2.7,moneda en foto (círculo ajustado),,IMG_1208,una sola ranura (¿cuál?); probable 2.7-3.2 porque la cámara mira algo desde arriba
