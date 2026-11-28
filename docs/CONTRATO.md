@@ -8,16 +8,13 @@ El contrato v1 (inspección por `id` con dos fotos por rueda) se retiró al impl
 
 Flujo acordado por el equipo: el mecánico solo introduce la matrícula, porque marca, modelo e histórico salen de la base de datos de clientes. Después hace dos fotos por rueda, una del flanco (la rueda entera de frente) y otra de la banda de rodadura, que el backend analiza en segundo plano, y por último el vídeo 360°. El frontend lo usa con `npm --prefix frontend run dev` (backend real) o `dev:mock` (mock del navegador, `frontend/src/mock.js`).
 
-**Pendiente en el backend** (el frontend y el mock ya lo usan):
-
-- Dos fotos por rueda: el campo `view` (`sidewall` o `tread`) de `POST /vehicles/{plate}/tyres/{code}`. Ahora el backend acepta una foto por rueda e ignora `view`, así que la segunda sustituye a la primera.
-- `GET /inspections`: la lista de las inspecciones de hoy para la pantalla de inicio.
-- `username`, `employee_id` y `workshop` en la respuesta de `/auth/nfc` y `/auth/pin`, para la tarjeta técnica.
+Implementado también en el backend: las dos fotos por rueda (`view` obligatorio; sin él, `422`), `GET /inspections` y los campos `username`, `employee_id` y `workshop` del técnico.
 
 Cómo lo resuelve el backend:
 
 - La inspección vive en la tabla `inspections` de Supabase; `make`, `model` e `history` salen de `vehicles` y `vehicle_history`.
-- Cada foto crea un trabajo en `tyre_jobs` (ver Cola de neumáticos). La rueda está en `analysing` mientras el trabajo está `pending` o `processing`, y en `done` cuando termina. Si el worker falla, la rueda pasa igualmente a `done` con `spec` y `depth` a `null` y `error` relleno, para que el mecánico la complete a mano.
+- Las fotos se guardan en `inspection_photos` (una por rueda y vista; repetir una vista la sustituye y conserva su `id`). Cuando la rueda tiene las dos, se crea un trabajo en `tyre_jobs` con `image_path` = flanco y `tread_image_path` = banda (ver Cola de neumáticos). Repetir una foto con las dos ya subidas crea otro trabajo y manda el último.
+- `GET /inspections` lista las de hoy (hora local del servidor) sin las descartadas, la más reciente primero. Un borrador sale como `ready_for_review` si ya está listo. La rueda está en `analysing` mientras el trabajo está `pending` o `processing`, y en `done` cuando termina. Si el worker falla, la rueda pasa igualmente a `done` con `spec` y `depth` a `null` y `error` relleno, para que el mecánico la complete a mano.
 - Cada rueda lleva además `previous_code`, `new_code`, `matches` y `error` (comparación con la última visita).
 - Una profundidad corregida con `PATCH` gana a la del worker y lleva `source: "manual"`.
 - El vídeo sigue con el mock de `ai/vehicle360`: se analiza al momento y el archivo se descarta.
@@ -124,7 +121,7 @@ Posiciones: el front puede mandar `DD` (`front_right`), `DI` (`front_left`), `TD
 El worker usa el cliente de Supabase con la service key y llama a tres funciones RPC:
 
 1. `claim_tyre_job()` → lista con 0 o 1 trabajo, que pasa a `processing`. Es atómico: varios workers no cogen el mismo. Un trabajo en `processing` más de 5 min vuelve a estar disponible.
-2. Descarga `image_path` del bucket `tyre-images` y ejecuta el modelo. `previous_code` viene en el trabajo.
+2. Descarga `image_path` (flanco) y, si viene, `tread_image_path` (banda) del bucket `tyre-images` y ejecuta el modelo. `previous_code` viene en el trabajo. Los trabajos de `/tyres/scans` solo tienen `image_path`.
 3. `complete_tyre_job(p_id, p_new_code, p_matches?, p_confidence?, p_result?)` → `done`. Si `p_matches` no se pasa, la BD compara `p_new_code` con `previous_code` ignorando espacios y mayúsculas. `p_result` es JSON libre (por ejemplo, el `TyreSpec`).
    O bien `fail_tyre_job(p_id, p_error)` → `failed`.
 

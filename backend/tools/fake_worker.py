@@ -15,7 +15,9 @@ from backend.app.db import get_client
 
 
 def process(job, mismatch):
-    image = get_client().storage.from_(config.TYRE_BUCKET).download(job["image_path"])
+    bucket = get_client().storage.from_(config.TYRE_BUCKET)
+    image = bucket.download(job["image_path"])  # flanco (o la foto única de /tyres/scans)
+    tread = bucket.download(job["tread_image_path"]) if job.get("tread_image_path") else b""  # banda
     spec = mock_tyre_spec()
     new_code = spec["raw_text"] if mismatch or not job["previous_code"] else job["previous_code"]
     spec["raw_text"] = new_code
@@ -27,6 +29,7 @@ def process(job, mismatch):
             "spec": spec,
             "depth": mock_tread_measurements(job["position"]),
             "image_bytes": len(image),
+            "tread_bytes": len(tread),
             "worker": "fake",
         },
     }

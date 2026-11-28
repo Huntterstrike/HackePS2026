@@ -48,29 +48,37 @@ def signed_url(path: str):
     return result.get("signedURL") or result.get("signedUrl")
 
 
-def enqueue_photo(plate: str, position: str, file: UploadFile, vehicle=None, inspection_id=None) -> dict:
-    """Sube la foto al bucket y crea un trabajo 'pending' para el worker. Devuelve la fila creada."""
+def upload_image(folder: str, name: str, file: UploadFile) -> str:
+    """Sube una foto al bucket en `{folder}/{name}.{ext}` y devuelve la ruta."""
     extension = EXTENSIONS.get(file.content_type or "")
     if not extension:
         fail(415, "invalid_media_type", "La foto debe ser JPEG, PNG o WebP.")
     content = file.file.read()
     if not content:
         fail(422, "empty_upload", "El archivo está vacío.")
+    path = f"{folder}/{name}.{extension}"
+    db().storage.from_(config.TYRE_BUCKET).upload(path, content, {"content-type": file.content_type, "upsert": "true"})
+    return path
 
-    job_id = str(uuid4())
-    image_path = f"{plate}/{job_id}/{position}.{extension}"
-    db().storage.from_(config.TYRE_BUCKET).upload(
-        image_path, content, {"content-type": file.content_type, "upsert": "true"}
-    )
+
+def create_job(plate: str, position: str, image_path: str, tread_image_path=None,
+               vehicle=None, inspection_id=None) -> dict:
+    """Crea un trabajo 'pending' para el worker. image_path = flanco (o foto única), tread_image_path = banda."""
     return db().table("tyre_jobs").insert({
-        "id": job_id,
         "plate": plate,
         "vehicle_id": vehicle["id"] if vehicle else None,
         "position": position,
         "image_path": image_path,
+        "tread_image_path": tread_image_path,
         "previous_code": last_code(vehicle["id"], position) if vehicle else None,
         "inspection_id": inspection_id,
     }).execute().data[0]
+
+
+def enqueue_photo(plate: str, position: str, file: UploadFile, vehicle=None) -> dict:
+    """Escaneo suelto de una foto (/tyres/scans): la sube y crea el trabajo."""
+    path = upload_image(f"{plate}/scans/{uuid4()}", position, file)
+    return create_job(plate, position, path, vehicle=vehicle)
 
 
 def scan_view(job: dict) -> dict:

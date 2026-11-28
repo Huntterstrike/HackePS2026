@@ -2,7 +2,7 @@
 
 API en FastAPI que conecta el front (Gaizka), el worker de neumáticos (Eric) y la inspección 360° (Josep). Responsable: Arnau.
 
-Implementa el **contrato v2** de [`docs/CONTRATO.md`](../docs/CONTRATO.md): el técnico se identifica (NFC o PIN), abre una inspección con solo la matrícula, sube una foto por rueda y el vídeo, revisa y confirma. Todo se guarda en Supabase (proyecto **HackEPS26**).
+Implementa el **contrato v2** de [`docs/CONTRATO.md`](../docs/CONTRATO.md): el técnico se identifica (NFC o PIN), abre una inspección con solo la matrícula, sube dos fotos por rueda (flanco y banda) y el vídeo, revisa y confirma. Todo se guarda en Supabase (proyecto **HackEPS26**).
 
 | Parte | Estado |
 | --- | --- |
@@ -38,7 +38,8 @@ supabase/
 │   ├── 02_tyres_secure_functions.sql  # Fija search_path en las funciones (aviso de seguridad)
 │   ├── 03_tyres_grants.sql            # Permisos de service_role (sin esto: "permission denied")
 │   ├── 04_inspections_v2.sql          # inspections, technicians, vehicle_history, tyre_jobs.inspection_id
-│   └── 05_report_delivery.sql         # Contacto del cliente (vehicles.owner_*) e inspections.delivery
+│   ├── 05_report_delivery.sql         # Contacto del cliente (vehicles.owner_*) e inspections.delivery
+│   └── 06_two_photos_and_technician_card.sql  # inspection_photos, tyre_jobs.tread_image_path, tarjeta técnica
 └── seed.sql             # Coches, códigos, cliente, técnico tec_1 e histórico de prueba
 infra/n8n/
 ├── rodi-report.workflow.json  # Workflow importable: webhook → correo → callback
@@ -99,11 +100,12 @@ Base `/api/v1`. Errores: `{"error": {"code", "message", "retryable"}}`. Ruedas: 
 
 | Método y ruta | Entrada | Salida |
 | --- | --- | --- |
-| `POST /auth/nfc` | `{uid}` | `200 {technician: {id, name, role}}` o `401` |
+| `POST /auth/nfc` | `{uid}` | `200 {technician: {id, name, username, employee_id, role, workshop}}` o `401` |
 | `POST /auth/pin` | `{pin}` | `200 {technician}` o `401` |
+| `GET /inspections` | — | `200 [{id, plate, make, model, status, created_at, report_url}]` (las de hoy) |
 | `POST /inspections` | `{plate}` + cabecera `X-Technician-Id` opcional | `201 Inspection` |
 | `GET /vehicles/{plate}/inspection` | — | `200 Inspection` (abierta o última confirmada) |
-| `POST /vehicles/{plate}/tyres/{code}` | multipart `file` (JPEG/PNG/WebP) | `202 {photo_id}`; encola el análisis |
+| `POST /vehicles/{plate}/tyres/{code}` | multipart `file` (JPEG/PNG/WebP) + `view` (`sidewall` \| `tread`) | `202 {photo_id}`; con las dos vistas encola el análisis |
 | `POST /vehicles/{plate}/video` | multipart `file` (vídeo) | `202 {video_id}` |
 | `PATCH /vehicles/{plate}/tyres/{code}` | `{depth: {inner_mm, center_mm, outer_mm}}` | `200 Tyre` |
 | `PATCH /vehicles/{plate}/damages/{id}` | `{confirmed}` | `200 Damage` |
@@ -129,10 +131,11 @@ Estado de la inspección: `draft` → `ready_for_review` (las 4 ruedas y el víd
 | `vehicles` | Un coche por matrícula (`make`, `model`) |
 | `vehicle_history` | Visitas anteriores (`date`, `summary`) |
 | `tyre_readings` | Histórico de códigos leídos por rueda |
-| `tyre_jobs` | Cola de análisis de fotos (`pending` / `processing` / `done` / `failed`), con `inspection_id` |
+| `tyre_jobs` | Cola de análisis (`pending` / `processing` / `done` / `failed`): `image_path` = flanco, `tread_image_path` = banda, `inspection_id` |
+| `inspection_photos` | Las dos fotos (`sidewall`, `tread`) de cada rueda de una inspección |
 | `inspections` | Inspección v2: estado, técnico, profundidades manuales, vídeo, daños e informe congelado |
-| `technicians` | Técnicos con `nfc_uid` y `pin` |
-| Bucket `tyre-images` (privado) | Fotos, en `{matrícula}/{job_id}/{posición}.{ext}` |
+| `technicians` | Técnicos con `nfc_uid`, `pin` y los datos de la tarjeta (`username`, `employee_id`, `workshop`) |
+| Bucket `tyre-images` (privado) | Fotos, en `{matrícula}/{inspección}/{rueda}/{vista}-{aleatorio}.{ext}` (o `{matrícula}/scans/...`) |
 | `claim_tyre_job()` / `complete_tyre_job(...)` / `fail_tyre_job(...)` | Funciones de la cola para el worker |
 | Trigger `tyre_jobs_done` | Al terminar un trabajo: crea el vehículo si no existía y guarda la lectura en `tyre_readings` |
 
@@ -144,7 +147,7 @@ Datos de prueba (`seed.sql`):
 | --- | --- |
 | `1234ABC` | SEAT Ibiza, códigos en las 4 ruedas, una visita el 2026-05-12 |
 | `5678DEF` | Renault Clio, códigos en las delanteras |
-| Técnico | `tec_1` Gaizka · PIN `1234` · NFC `04:60:50:b0:8f:61:80` |
+| Técnico | `tec_1` Gaizka (`@gaizka`, `RV-0427`, RODI Lleida) · PIN `1234` · NFC `04:60:50:b0:8f:61:80` |
 
 Cualquier otra matrícula sirve para probar un coche nuevo (sin marca, modelo ni histórico).
 
@@ -174,7 +177,7 @@ Para probar: PIN `1234`, matrícula `1234ABC` (coche conocido con histórico) o 
 **No necesitas mi API.** Tu worker habla con Supabase con la service key:
 
 1. `claim_tyre_job()` → 0 o 1 trabajo. Si no hay, espera 1–2 s.
-2. Descarga `job["image_path"]` del bucket `tyre-images`. El trabajo trae `plate`, `position` y `previous_code`.
+2. Descarga `job["image_path"]` (flanco, para el código) y `job["tread_image_path"]` (banda, para la profundidad) del bucket `tyre-images`. El trabajo trae `plate`, `position` y `previous_code`. Los de `/tyres/scans` solo traen `image_path`.
 3. `complete_tyre_job` con el código y, en `p_result`, `spec` y `depth`; o `fail_tyre_job` con el error.
 
 ```python

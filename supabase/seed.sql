@@ -17,8 +17,8 @@ join (values
 ) as p (plate, position, code) on p.plate = v.plate;
 
 -- v2: técnicos de la demo (mismos datos que frontend/src/mock.js) e histórico de visitas.
-insert into technicians (id, name, role, nfc_uid, pin) values
-  ('tec_1', 'Gaizka', 'tecnico', '04:60:50:b0:8f:61:80', '1234')
+insert into technicians (id, name, role, nfc_uid, pin, username, employee_id, workshop) values
+  ('tec_1', 'Gaizka', 'tecnico', '04:60:50:b0:8f:61:80', '1234', 'gaizka', 'RV-0427', 'RODI Lleida')
 on conflict (id) do nothing;
 
 -- Cliente de prueba para el envío del informe por n8n. Cambia el email por uno tuyo para probar.
