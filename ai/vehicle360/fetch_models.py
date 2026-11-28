@@ -15,14 +15,23 @@ MODEL_HASHES = {
 }
 
 
+COLCAR_SOURCE = "https://huggingface.co/beaunix/colcar-vision/resolve/e7339008e63e60891ad7d030735561072439a362"
+DETECTORS = {"cardd": "car_damage_seg.onnx", "colcar": "car_defects_model.onnx"}
+COLCAR_HASH = "8cd9bd96c22491ce5f09b7f5124259e11dd53cf52f8e8665f50d53584578042a"
+
+
 def sha256(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def fetch_models(directory):
+def fetch_models(directory, detector="cardd"):
     directory.mkdir(parents=True, exist_ok=True)
-    for filename, expected_digest in MODEL_HASHES.items():
+    filenames = ("car_parts_seg.onnx", DETECTORS[detector])
+    for filename in filenames:
+        url, expected_digest = (COLCAR_SOURCE, COLCAR_HASH) if filename == DETECTORS["colcar"] else (
+            MODEL_SOURCE, MODEL_HASHES[filename]
+        )
         target = directory / filename
         if target.is_file() and sha256(target) == expected_digest:
             print(f"{filename}: verificat.")
@@ -30,7 +39,7 @@ def fetch_models(directory):
         print(f"{filename}: descarregant...", flush=True)
         with tempfile.TemporaryDirectory(dir=directory) as temporary:
             download = Path(temporary) / filename
-            with urlopen(f"{MODEL_SOURCE}/{filename}", timeout=60) as response, download.open("wb") as stream:
+            with urlopen(f"{url}/{filename}", timeout=60) as response, download.open("wb") as stream:
                 shutil.copyfileobj(response, stream)
             if sha256(download) != expected_digest:
                 raise ValueError(f"El SHA-256 de {filename} no coincideix.")
@@ -41,9 +50,10 @@ def fetch_models(directory):
 def main():
     parser = argparse.ArgumentParser(description="Descarrega i verifica els models ONNX del detector 360°.")
     parser.add_argument("--models", type=Path, default=DEFAULT_MODELS)
+    parser.add_argument("--detector", choices=DETECTORS, default="cardd")
     args = parser.parse_args()
     try:
-        fetch_models(args.models)
+        fetch_models(args.models, args.detector)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 

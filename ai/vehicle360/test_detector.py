@@ -39,6 +39,8 @@ class VideoDetectionTests(TestCase):
         from ai.vehicle360.scan import detect_in_crops
 
         class MockSegmenter:
+            prepare_input = staticmethod(Segmenter.prepare)
+
             def detect(self, inputs, confidence):
                 self.calls = getattr(self, "calls", 0) + 1
                 # The same box at y=288 in the original 640px frame.
@@ -71,3 +73,26 @@ class VideoDetectionTests(TestCase):
         self.assertEqual(report["matched_uncertain"], 0)
         self.assertEqual(report["unmatched_candidates"], 1)
         self.assertEqual(report["matches"], {"mark-1": "b", "mark-2": "a"})
+
+    def test_alternative_model_uses_a_square_input_and_maps_its_own_labels(self):
+        from ai.vehicle360.detector import damage_type
+
+        frame = np.zeros((640, 320, 3), dtype=np.uint8)
+        tensor, transform = Segmenter.prepare(frame, 640, square=True)
+        self.assertEqual(tensor.shape, (1, 3, 640, 640))
+        self.assertEqual(transform.normalized(Box(160, 0, 480, 640)), (0, 0, 1, 1))
+        self.assertEqual(damage_type("glass_shatter"), "broken_part")
+        self.assertEqual(damage_type("scratch"), "scratch")
+
+    def test_hybrid_keeps_cardd_scratches_and_only_colcar_dents_with_a_part(self):
+        from ai.vehicle360.hybrid import select_candidates
+
+        scratch = {"id": "a", "type": "scratch", "part": None}
+        old_dent = {"id": "b", "type": "dent", "part": "hood"}
+        new_dent = {"id": "c", "type": "dent", "part": "rear_bumper"}
+        uncertain_dent = {"id": "d", "type": "dent", "part": None}
+        unrelated = {"id": "e", "type": "scratch", "part": "hood"}
+        selected = select_candidates([scratch, old_dent], [new_dent, uncertain_dent, unrelated])
+        self.assertEqual([(source, item["id"]) for source, item in selected], [
+            ("cardd", "a"), ("colcar", "c"),
+        ])

@@ -87,24 +87,38 @@ class FrameTransform:
         return tuple(map(float, (x1, y1, x2 - x1, y2 - y1)))
 
 
+def damage_type(model_label):
+    return DAMAGE_TYPES[model_label.replace("_", " ")]
+
+
 class Segmenter:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, preoptimized=True):
         options = ort.SessionOptions()
-        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+        if preoptimized:
+            options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
         options.intra_op_num_threads = min(4, os.cpu_count() or 1)
         self.session = ort.InferenceSession(
             str(path), sess_options=options, providers=["CPUExecutionProvider"]
         )
-        self.input_name = self.session.get_inputs()[0].name
+        input_spec = self.session.get_inputs()[0]
+        self.input_name = input_spec.name
+        height, width = input_spec.shape[2:]
+        self.fixed_size = height if isinstance(height, int) and height == width else None
         self.labels = ast.literal_eval(self.session.get_modelmeta().custom_metadata_map["names"])
 
+    def prepare_input(self, frame, size):
+        return self.prepare(frame, self.fixed_size or size, square=self.fixed_size is not None)
+
     @staticmethod
-    def prepare(frame, size):
+    def prepare(frame, size, *, square=False):
         height, width = frame.shape[:2]
         ratio = size / max(height, width)
         resized_w = max(1, round(width * ratio))
         resized_h = max(1, round(height * ratio))
-        pad_w, pad_h = -resized_w % 32, -resized_h % 32
+        if square:
+            pad_w, pad_h = size - resized_w, size - resized_h
+        else:
+            pad_w, pad_h = -resized_w % 32, -resized_h % 32
         left, top = pad_w // 2, pad_h // 2
         resized = cv2.resize(frame, (resized_w, resized_h), interpolation=cv2.INTER_LINEAR)
         padded = cv2.copyMakeBorder(

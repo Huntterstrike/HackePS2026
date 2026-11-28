@@ -53,6 +53,36 @@ complet va obtenir 1 coincidència de tipus i temps de 7 anotacions clares i
 encertar la peça en aquest grup d'anotacions. La mostra és petita i les
 coincidències temporals encara requereixen comprovació visual.
 
+## Detector alternatiu
+
+`--detector colcar` selecciona ColCar, un detector YOLO11m-seg amb entrada fixa
+de 640 × 640. Manté el mateix segmentador de peces que el detector CarDD per
+poder comparar la detecció per separat. [Model ColCar](https://huggingface.co/beaunix/colcar-vision)
+
+```powershell
+python -m ai.vehicle360.fetch_models --detector colcar
+python -m ai.vehicle360.scan ../info/videos-360/angel.mp4 --detector colcar --output data/raw/vehicle360/colcar/angel
+python -m ai.vehicle360.benchmark data/raw/vehicle360/annotations.json --full data/raw/vehicle360/full --alternate data/raw/vehicle360/colcar --output data/raw/vehicle360/comparison-colcar.json
+```
+
+Es poden combinar dues passades equivalents. El mode combinat conserva les
+deteccions de CarDD de tipus diferents d'abonyegadura i utilitza ColCar per a les abonyegadures amb peça assignada.
+La carpeta de sortida del combinador conté el JSON i tots els fotogrames
+referenciats, juntament amb el detector d'origen de cada candidat.
+
+```powershell
+python -m ai.vehicle360.scan ../info/videos-360/angel.mp4 --output data/raw/vehicle360/full/angel
+python -m ai.vehicle360.hybrid --cardd data/raw/vehicle360/full/angel --colcar data/raw/vehicle360/colcar/angel --output data/raw/vehicle360/hybrid/angel
+python -m ai.vehicle360.benchmark data/raw/vehicle360/annotations.json --full data/raw/vehicle360/full --hybrid data/raw/vehicle360/hybrid --output data/raw/vehicle360/comparison-hybrid.json
+```
+
+A la mostra local de cinc vídeos, CarDD va obtenir 1 coincidència de tipus
+i temps entre 7 anotacions clares, amb 19 candidats. ColCar va obtenir
+1 coincidència amb la peça i 66 candidats. El mode combinat va obtenir
+2 coincidències de tipus i temps, una amb la peça, i 28 candidats. El criteri
+de combinació es va triar amb la mateixa mostra i cal validar-lo amb vídeos
+nous.
+
 ## Resultats
 
 `result.json` conté el nombre de fotogrames analitzats i els candidats amb tipus, confiança, segon del vídeo i rectangle normalitzat `[x, y, amplada, alçada]`. Els JPG d'evidència són a `frames/`, al costat del JSON. Si el model no permet identificar una peça concreta, `part` queda a `null`. La gravetat queda pendent de revisió. La branca conté el detector executable i el MVP encara crida el mock.

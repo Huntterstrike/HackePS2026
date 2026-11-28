@@ -6,8 +6,8 @@ from pathlib import Path
 
 import cv2
 
-from ai.vehicle360.detector import DAMAGE_TYPES, Box, Observation, Segmenter, assign_part, merge
-from ai.vehicle360.fetch_models import DEFAULT_MODELS
+from ai.vehicle360.detector import Box, Observation, Segmenter, assign_part, damage_type, merge
+from ai.vehicle360.fetch_models import DEFAULT_MODELS, DETECTORS
 
 
 def iter_frames(video_path, sample_fps):
@@ -48,7 +48,7 @@ def detect_in_crops(frame, model, size, confidence):
     candidates = []
     for x1, y1, x2, y2 in crop_windows(width, height):
         tile = frame[y1:y2, x1:x2]
-        inputs, transform = Segmenter.prepare(tile, size)
+        inputs, transform = model.prepare_input(tile, size)
         detections, _ = model.detect(inputs, confidence)
         tile_h, tile_w = tile.shape[:2]
         for damage in detections:
@@ -83,24 +83,28 @@ def infer_video(
         frames_analyzed += 1
         if crops:
             candidates = detect_in_crops(frame, damage_model, size, confidence)
-            if not candidates:
-                continue
-            inputs, transform = Segmenter.prepare(frame, size)
         else:
-            inputs, transform = Segmenter.prepare(frame, size)
-            candidates, _ = damage_model.detect(inputs, confidence)
-            if not candidates:
-                continue
+            damage_input, damage_transform = damage_model.prepare_input(frame, size)
+            candidates, _ = damage_model.detect(damage_input, confidence)
+        if not candidates:
+            continue
 
-        panels, prototypes = part_model.detect(inputs, part_confidence)
+        same_input = not crops and damage_model.fixed_size == part_model.fixed_size
+        if same_input:
+            part_input, part_transform = damage_input, damage_transform
+        else:
+            part_input, part_transform = part_model.prepare_input(frame, size)
+        panels, prototypes = part_model.detect(part_input, part_confidence)
         frame_name = f"{index:06d}.jpg"
         observations = []
         for damage in candidates:
-            bbox = damage.box.xywh() if crops else transform.normalized(damage.box)
-            if bbox[2] <= 0 or bbox[3] <= 0:
+            bbox = damage.box.xywh() if crops else damage_transform.normalized(damage.box)
+            x, y, w, h = bbox
+            if w <= 0 or h <= 0:
                 continue
-            part_box = transform.pixel_box(damage.box) if crops else damage.box
-            part = assign_part(part_box, panels, prototypes, inputs.shape[2:])
+            original_box = damage.box if crops else Box(x, y, x + w, y + h)
+            part_box = damage.box if same_input else part_transform.pixel_box(original_box)
+            part = assign_part(part_box, panels, prototypes, part_input.shape[2:])
             observations.append(Observation(seconds, damage, part, frame_name, bbox))
         for observation in observations:
             merge(tracks, observation)
@@ -124,7 +128,7 @@ def infer_video(
         damage = observation.damage
         damages.append({
             "id": f"dmg_{index:03d}",
-            "type": DAMAGE_TYPES[damage.label],
+            "type": damage_type(damage.label),
             "model_class": damage.label,
             "part": observation.part,
             "severity": None,
@@ -145,6 +149,7 @@ def main():
     parser.add_argument("video", type=Path)
     parser.add_argument("--output", type=Path, required=True, help="Directori nou per al JSON i els fotogrames.")
     parser.add_argument("--models", type=Path, default=DEFAULT_MODELS)
+    parser.add_argument("--detector", choices=DETECTORS, default="cardd")
     parser.add_argument("--fps", type=float, default=2)
     parser.add_argument("--size", type=int, default=640, help="Mida del costat més llarg en píxels.")
     parser.add_argument("--crops", action="store_true", help="Analitza dos retalls solapats.")
@@ -161,18 +166,21 @@ def main():
     if args.size < 320 or args.size > 1280 or args.size % 32:
         parser.error("--size ha de ser múltiple de 32 entre 320 i 1280.")
 
-    for name in ("car_damage_seg.onnx", "car_parts_seg.onnx"):
+    damage_filename = DETECTORS[args.detector]
+    for name in (damage_filename, "car_parts_seg.onnx"):
         if not (args.models / name).is_file():
-            parser.error("Falten els models. Executa python -m ai.vehicle360.fetch_models.")
+            parser.error(f"Falten els models. Executa python -m ai.vehicle360.fetch_models --detector {args.detector}.")
 
     try:
-        damage = Segmenter(args.models / "car_damage_seg.onnx")
+        damage = Segmenter(args.models / damage_filename, preoptimized=args.detector == "cardd")
+        if damage.fixed_size is not None and args.size != damage.fixed_size:
+            parser.error(f"El detector {args.detector} requereix --size {damage.fixed_size}.")
         parts = Segmenter(args.models / "car_parts_seg.onnx")
         result = infer_video(args.video, args.output, damage, parts, args.fps,
                              args.confidence, args.part_confidence, args.size, args.crops)
         result["settings"] = {
             "fps": args.fps, "size": args.size, "confidence": args.confidence,
-            "part_confidence": args.part_confidence, "crops": args.crops,
+            "part_confidence": args.part_confidence, "crops": args.crops, "detector": args.detector,
         }
         (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     except (OSError, RuntimeError, ValueError) as error:
