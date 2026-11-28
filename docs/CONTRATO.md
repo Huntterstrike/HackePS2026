@@ -18,7 +18,7 @@ El backend importa las funciones de ejemplo de `ai/tyres/mock.py` y `ai/vehicle3
 
 ## Propuesta v2: flujo por matrícula (pendiente en el backend)
 
-Flujo acordado por el equipo: el mecánico solo introduce la matrícula, porque marca, modelo e histórico salen de la base de datos de clientes. Después hace una foto por rueda, que el backend analiza en segundo plano, y por último el vídeo 360°. El frontend de `feat/front-gaizka` ya usa este contrato. Mientras el backend no lo implemente, se prueba con el mock del navegador: `npm --prefix frontend run dev:mock` (`frontend/src/mock.js`).
+Flujo acordado por el equipo: el mecánico solo introduce la matrícula, porque marca, modelo e histórico salen de la base de datos de clientes. Después hace dos fotos por rueda, una del flanco (la rueda entera de frente) y otra de la banda de rodadura, que el backend analiza en segundo plano, y por último el vídeo 360°. El frontend de `feat/front-gaizka` ya usa este contrato. Mientras el backend no lo implemente, se prueba con el mock del navegador: `npm --prefix frontend run dev:mock` (`frontend/src/mock.js`).
 
 Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera izquierda), `td` (trasera derecha) y `ti` (trasera izquierda). El frontend las captura en el orden `di` → `dd` → `ti` → `td`, dando la vuelta al coche. La matrícula viaja normalizada: en mayúsculas y sin espacios ni guiones (`1234ABC`).
 
@@ -26,7 +26,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 | --- | --- | --- |
 | `POST /api/v1/inspections` | `{plate}` | `201 Inspection` (abre la inspección de esa matrícula y la rellena con la ficha del cliente) |
 | `GET /api/v1/vehicles/{plate}/inspection` | — | `200 Inspection` abierta (el frontend la consulta cada 2 s hasta `ready_for_review`) |
-| `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}` | multipart `file` (1 foto) | `202 {photo_id}`; el análisis es asíncrono |
+| `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}` | multipart `file` + `view` (`sidewall` = flanco, `tread` = banda) | `202 {photo_id}`; el análisis es asíncrono y empieza al tener las dos vistas |
 | `POST /api/v1/vehicles/{plate}/video` | multipart `file` | `202 {video_id}`; el análisis es asíncrono |
 | `PATCH /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}` | `{depth: {inner_mm, center_mm, outer_mm}}` | `200 Tyre` |
 | `PATCH /api/v1/vehicles/{plate}/damages/{damage_id}` | `{confirmed: boolean}` | `200 Damage` |
@@ -42,7 +42,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
   "vehicle": { "plate": "1234ABC", "make": "SEAT", "model": "León" },
   "history": [{ "date": "2026-05-12", "summary": "Cambio de neumáticos delanteros" }],
   "tyres": [{
-    "code": "di", "photo": { "id": "…", "url": null },
+    "code": "di", "photos": { "sidewall": { "id": "…", "url": null }, "tread": { "id": "…", "url": null } },
     "analysis_status": "pending | analysing | done",
     "spec": { "raw_text": "205/55 R16 91V DOT 3423" },
     "depth": { "inner_mm": 4.5, "center_mm": 4.8, "outer_mm": 4.7, "min_mm": 4.5, "status": "ok" }

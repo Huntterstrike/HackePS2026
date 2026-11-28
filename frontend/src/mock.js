@@ -57,7 +57,7 @@ const routes = [
       vehicle: { plate, make: customer.make ?? null, model: customer.model ?? null },
       history: customer.history ?? [],
       tyres: codes.map((code) => ({
-        code, photo: null, analysis_status: 'pending', spec: null, depth: null,
+        code, photos: { sidewall: null, tread: null }, analysis_status: 'pending', spec: null, depth: null,
       })),
       video: null,
       damages: [],
@@ -67,14 +67,19 @@ const routes = [
     return inspections[plate];
   }],
   ['GET', /^\/vehicles\/([^/]+)\/inspection$/, (inspection) => inspection],
-  ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)$/, (inspection, _, code) => {
+  ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)$/, (inspection, body, code) => {
+    const view = body.get('view');
+    if (!['sidewall', 'tread'].includes(view)) fail('Falta indicar la vista de la foto (sidewall o tread).');
     const tyre = inspection.tyres.find((item) => item.code === code);
-    tyre.photo = { id: crypto.randomUUID(), url: null };
-    analyse(inspection, tyre, () => {
-      tyre.spec = { raw_text: '205/55 R16 91V DOT 3423' };
-      tyre.depth = tread(depths[code]);
-    });
-    return { photo_id: tyre.photo.id };
+    const photo = { id: crypto.randomUUID(), url: null };
+    tyre.photos[view] = photo;
+    if (tyre.photos.sidewall && tyre.photos.tread) {
+      analyse(inspection, tyre, () => {
+        tyre.spec = { raw_text: '205/55 R16 91V DOT 3423' };
+        tyre.depth = tread(depths[code]);
+      });
+    }
+    return { photo_id: photo.id };
   }],
   ['POST', /^\/vehicles\/([^/]+)\/video$/, (inspection) => {
     inspection.video = { id: crypto.randomUUID(), analysis_status: 'pending' };

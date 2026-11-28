@@ -203,3 +203,6 @@ button.capture.error { border-color: var(--bad); }
 .camera-error { display: grid; gap: 1rem; margin: auto; padding: var(--space); color: #fff; text-align: center; }
 /* Círculo interior: la llanta, para que la guía se lea como una rueda. */
 .camera-guide::after { content: ''; position: absolute; inset: 22%; border: 2px dashed #ffffffb3; border-radius: 50%; }
+/* Guía de la banda: la banda de rodadura vista de frente es una franja vertical. */
+.camera-guide.tread { width: min(46vw, 30dvh); aspect-ratio: 1 / 2; border-radius: 2.5rem; }
+.camera-guide.tread::after { inset: 5% 32%; border-radius: 1rem; }

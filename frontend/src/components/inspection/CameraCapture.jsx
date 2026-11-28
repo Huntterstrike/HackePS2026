@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 
-// Cámara trasera a pantalla completa con un círculo guía para encuadrar la rueda.
+// Cámara trasera a pantalla completa con una guía para encuadrar la rueda:
+// guide = 'sidewall' (círculo: el flanco, la rueda entera) o 'tread' (franja vertical: la banda de rodadura).
 // getUserMedia necesita HTTPS (o localhost); si falla, se ofrece elegir la foto con el selector del sistema.
-export default function CameraCapture({ label, onPhoto, onClose, onFallback }) {
+export default function CameraCapture({ label, guide = 'sidewall', onPhoto, onClose, onFallback }) {
   const { t } = useT();
   const video = useRef(null);
   const [ready, setReady] = useState(false);
@@ -30,7 +31,7 @@ export default function CameraCapture({ label, onPhoto, onClose, onFallback }) {
     };
   }, []);
 
-  // Se envía el fotograma completo; el círculo solo ayuda a encuadrar.
+  // Se envía el fotograma completo; la guía solo ayuda a encuadrar.
   function shoot() {
     const { videoWidth, videoHeight } = video.current;
     const canvas = document.createElement('canvas');
@@ -50,7 +51,7 @@ export default function CameraCapture({ label, onPhoto, onClose, onFallback }) {
       ) : (
         <>
           <video ref={video} autoPlay muted playsInline onLoadedMetadata={() => setReady(true)} />
-          <div className="camera-guide" aria-hidden="true"><span>{t('camera_hint')}</span></div>
+          <div className={'camera-guide ' + guide} aria-hidden="true"><span>{t('camera_hint_' + guide)}</span></div>
         </>
       )}
       <div className="camera-bar">

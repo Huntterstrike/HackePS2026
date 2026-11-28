@@ -61,7 +61,7 @@ export default function Inspection() {
   }
 
   // Cada archivo se sube al momento sin bloquear la pantalla; el análisis llega después por polling.
-  async function upload(key, suffix, file) {
+  async function upload(key, suffix, file, fields = {}) {
     const preview = URL.createObjectURL(file);
     const setSlot = (state) => setSlots((current) => ({ ...current, [key]: { preview, state } }));
     setSlots((current) => {
@@ -70,6 +70,7 @@ export default function Inspection() {
     });
     const data = new FormData();
     data.set('file', file);
+    for (const [name, value] of Object.entries(fields)) data.set(name, value);
     try {
       await request(base + suffix, { method: 'POST', body: data });
       setSlot('done');
@@ -88,7 +89,7 @@ export default function Inspection() {
   } else if (inspection.status === 'confirmed') {
     content = <ConfirmedStep reportUrl={inspection.report.public_url} />;
   } else if (step < VIDEO_STEP) {
-    content = <WheelStep key={step} code={codes[step - 1]} slot={slots['tyre-' + codes[step - 1]]}
+    content = <WheelStep key={step} code={codes[step - 1]} slots={slots}
       upload={upload} back={back} next={next} />;
   } else if (step === VIDEO_STEP) {
     content = <VideoStep slot={slots.video} ready={inspection.status === 'ready_for_review'}

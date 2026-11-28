@@ -7,7 +7,7 @@ const stateLabel = { uploading: 'uploading', done: 'received', error: 'retry' };
 // Botón grande de captura: muestra la previsualización local y el estado de la subida.
 // Las fotos se hacen con la cámara guiada de la app; el vídeo, con la cámara del sistema.
 // slot = { preview, state: 'uploading' | 'done' | 'error' } o undefined si aún no hay archivo.
-export default function Capture({ label, type, slot, onFile }) {
+export default function Capture({ label, type, guide, slot, onFile }) {
   const { t } = useT();
   const [camera, setCamera] = useState(false);
   const input = useRef(null);
@@ -43,7 +43,7 @@ export default function Capture({ label, type, slot, onFile }) {
       <button type="button" className={className} onClick={() => setCamera(true)}>{content}</button>
       {fileInput}
       {camera && (
-        <CameraCapture label={label}
+        <CameraCapture label={label} guide={guide}
           onClose={() => setCamera(false)}
           onPhoto={(file) => { setCamera(false); onFile(file); }}
           onFallback={() => { setCamera(false); input.current.click(); }} />
