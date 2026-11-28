@@ -12,8 +12,9 @@ def tread_result(measurements: dict, source: str) -> dict:
     return {**values, "min_mm": minimum, "status": status, "source": source}
 
 
-# De peor a mejor. "unknown" = rueda sin profundidad.
-SEVERITY = ["illegal", "replace", "plan", "ok", "unknown"]
+# De peor a mejor. "unknown" = rueda sin profundidad: cuenta como peor que "ok" para que una
+# revisión incompleta no salga como "Neumáticos en buen estado".
+SEVERITY = ["illegal", "replace", "plan", "unknown", "ok"]
 AXLES = {"front": ("dd", "di"), "rear": ("td", "ti")}
 AXLE_NAMES = {"front": "delantero", "rear": "trasero"}
 
@@ -34,8 +35,8 @@ def report_summary(tyres: list[dict], damages: list[dict]) -> dict:
     elif change:
         headline = f"Cambiar el eje {AXLE_NAMES[change[0]]}"
     elif plan:
-        headline = "Planificar el cambio de " + (
-            "los cuatro neumáticos" if len(plan) == 2 else f"el eje {AXLE_NAMES[plan[0]]}"
+        headline = "Planificar el cambio " + (
+            "de los cuatro neumáticos" if len(plan) == 2 else f"del eje {AXLE_NAMES[plan[0]]}"
         )
     elif all(value == "ok" for value in by_axle.values()):
         headline = "Neumáticos en buen estado"

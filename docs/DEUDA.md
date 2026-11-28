@@ -2,11 +2,16 @@
 
 | Dónde | Atajo | Cómo se haría bien |
 |-------|-------|--------------------|
-| `tyre_jobs` | Cola por polling de una tabla con `FOR UPDATE SKIP LOCKED` | Supabase Queues (pgmq) o Realtime para no hacer polling |
-| `backend/app/tyres.py` | Endpoints síncronos con el cliente de Supabase con la service key | Cliente async y claves por servicio con permisos mínimos |
+| Toda la API | Sin autenticación: cualquiera con la URL (p. ej. la del túnel) ve la lista de hoy y puede crear o tocar inspecciones | Validar el JWT de Auth0 en cada petición y abrir el túnel solo durante la demo |
 | `backend/app/auth.py` | El técnico viaja en `X-Technician-Id` sin firmar y el JWT de Auth0 no se valida | Validar el JWT (issuer + audience) y cruzar `app_metadata.nfc_uid` |
 | `technicians.pin` | PIN guardado en claro | Hash (bcrypt/argon2) y límite de intentos |
-| `backend/app/inspections.py` | El vídeo se descarta y los daños salen del mock al momento | Subir el vídeo a Storage y encolarlo para el servicio 360 de Josep |
+| `tyre_jobs` | Cola por polling de una tabla con `FOR UPDATE SKIP LOCKED`, compartida por todo el equipo (un `fake_worker` olvidado compite con el real) | Supabase Queues (pgmq) o Realtime, y una cola por entorno |
+| `tyre_jobs` | Repetir una foto anula los trabajos aún `pending`, pero uno ya en `processing` se termina igual (y deja su lectura en el histórico) | Cancelación cooperativa: el worker comprueba si su trabajo sigue vigente antes de completarlo |
+| Bucket `tyre-images` | Las fotos sustituidas no se borran | Borrar la anterior al sustituirla, o una limpieza periódica |
+| `backend/app/tyres.py` | Endpoints síncronos con el cliente de Supabase con la service key | Cliente async y claves por servicio con permisos mínimos |
+| `backend/app/inspections.py` | El vídeo se descarta y los daños salen del mock al momento | Subir el vídeo a Storage y encolarlo para el servicio 360 de Josep (propuesta en `docs/CONTRATO.md`) |
+| `inspection_view` | Cada GET hace 5 consultas a Supabase (el front lo llama cada 2 s) y `GET /inspections` repite la vista por cada borrador | Una vista o RPC en la BD que devuelva la inspección entera |
+| `GET /inspections` | "Hoy" es la fecha local del servidor (el portátil) | Zona horaria del taller (`Europe/Madrid`) explícita |
 | `backend/app/delivery.py` | El webhook a n8n va en un BackgroundTask del proceso de la API, sin reintentos | Cola de salida (outbox) con reintentos |
 | `vehicles.owner_*` | El cliente es una columna del vehículo | Tabla `customers` (un cliente puede tener varios coches) |
-| `inspection_view` | Cada GET hace 4 consultas a Supabase (el front lo llama cada 2 s) | Una vista o RPC en la BD que devuelva la inspección entera |
+| Migraciones | Aplicadas en HackEPS26 por MCP: el historial de Supabase no coincide con los nombres `01_`…`07_` del repo | Supabase CLI (`supabase migration new` + `db push`) desde el principio |

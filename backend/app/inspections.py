@@ -77,7 +77,7 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
         "code": code,
         "photos": {view: (photos or {}).get(view) for view in VIEWS},
         "analysis_status": "pending", "spec": None, "depth": None,
-        "previous_code": None, "new_code": None, "matches": None, "error": None,
+        "previous_code": None, "new_code": None, "matches": None, "error": None, "warnings": [],
     }
     if job:
         tyre["previous_code"] = job["previous_code"]
@@ -92,7 +92,12 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
             if spec and job["confidence"] is not None:
                 spec = {"confidence": job["confidence"], **spec}
             tyre["spec"] = spec
+            # Avisos del worker para que el front pida repetir la foto (p. ej. "low_quality_image").
+            for part in (result.get("spec"), result.get("depth")):
+                if isinstance(part, dict) and isinstance(part.get("warnings"), list):
+                    tyre["warnings"] += [w for w in part["warnings"] if w not in tyre["warnings"]]
             try:
+                # Si el worker no midió (zonas a null), la profundidad queda a null y se mete a mano.
                 tyre["depth"] = tread_result(result["depth"], "auto") if result.get("depth") else None
             except (KeyError, TypeError, ValueError):
                 tyre["depth"] = None

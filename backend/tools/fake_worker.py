@@ -43,7 +43,12 @@ def main():
     client = get_client()
     print("fake_worker escuchando tyre_jobs…")
     while True:
-        jobs = client.rpc("claim_tyre_job").execute().data
+        try:
+            jobs = client.rpc("claim_tyre_job").execute().data
+        except Exception as exc:  # noqa: BLE001 — sin red o Supabase caído: reintenta, no se cae en plena demo
+            print(f"  sin conexión con la cola ({exc}); reintento en {args.interval} s")
+            time.sleep(args.interval)
+            continue
         if not jobs:
             time.sleep(args.interval)
             continue
@@ -53,8 +58,11 @@ def main():
             done = client.rpc("complete_tyre_job", {"p_id": job["id"], **process(job, args.mismatch)}).execute().data
             print(f"  done: {done[0]['new_code']} matches={done[0]['matches']}")
         except Exception as exc:  # noqa: BLE001 — cualquier fallo marca el trabajo como failed
-            client.rpc("fail_tyre_job", {"p_id": job["id"], "p_error": str(exc)}).execute()
             print(f"  failed: {exc}")
+            try:
+                client.rpc("fail_tyre_job", {"p_id": job["id"], "p_error": str(exc)}).execute()
+            except Exception:  # noqa: BLE001 — si tampoco se puede marcar, la cola lo recupera a los 5 min
+                pass
 
 
 if __name__ == "__main__":

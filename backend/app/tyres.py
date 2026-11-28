@@ -1,7 +1,7 @@
 """Escaneo de neumáticos: el backend sube la foto a Supabase y la encola en tyre_jobs;
 el worker de visión (Eric) la procesa. Ver docs/CONTRATO.md, sección Cola de neumáticos."""
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Form, UploadFile
 
@@ -63,8 +63,12 @@ def upload_image(folder: str, name: str, file: UploadFile) -> str:
 
 def create_job(plate: str, position: str, image_path: str, tread_image_path=None,
                vehicle=None, inspection_id=None) -> dict:
-    """Crea un trabajo 'pending' para el worker. image_path = flanco (o foto única), tread_image_path = banda."""
-    return db().table("tyre_jobs").insert({
+    """Crea un trabajo 'pending' para el worker. image_path = flanco (o foto única), tread_image_path = banda.
+
+    En una inspección, los trabajos anteriores de esa rueda que aún no ha cogido el worker se marcan
+    como 'superseded' (failed): así no se analizan fotos viejas ni se duplican lecturas en el histórico.
+    """
+    job = db().table("tyre_jobs").insert({
         "plate": plate,
         "vehicle_id": vehicle["id"] if vehicle else None,
         "position": position,
@@ -73,6 +77,15 @@ def create_job(plate: str, position: str, image_path: str, tread_image_path=None
         "previous_code": last_code(vehicle["id"], position) if vehicle else None,
         "inspection_id": inspection_id,
     }).execute().data[0]
+    if inspection_id:
+        # Solo los anteriores a este: dos subidas a la vez no se anulan entre ellas.
+        (
+            db().table("tyre_jobs")
+            .update({"status": "failed", "error": "superseded", "finished_at": job["created_at"]})
+            .eq("inspection_id", inspection_id).eq("position", position).eq("status", "pending")
+            .lt("created_at", job["created_at"]).execute()
+        )
+    return job
 
 
 def enqueue_photo(plate: str, position: str, file: UploadFile, vehicle=None) -> dict:
@@ -121,8 +134,8 @@ def create_scan(
 
 
 @router.get("/tyres/scans/{scan_id}")
-def read_scan(scan_id: str):
-    job = first(db().table("tyre_jobs").select("*").eq("id", scan_id).limit(1).execute().data)
+def read_scan(scan_id: UUID):
+    job = first(db().table("tyre_jobs").select("*").eq("id", str(scan_id)).limit(1).execute().data)
     if not job:
         fail(404, "scan_not_found", "Escaneo no encontrado.")
     return scan_view(job)
