@@ -103,15 +103,22 @@ def analyze_tread_photo(tread_path: Path | None, position: str | None) -> tuple[
 
 def process_files(sidewall_path: Path, tread_path: Path | None,
                   position: str | None = None) -> tuple[str | None, float, dict]:
+    """Flanco y banda a la vez: son dos llamadas a Gemini independientes (red), así la rueda
+    tarda lo que la más lenta y no la suma de las dos."""
+    from concurrent.futures import ThreadPoolExecutor
+
     start = time.time()
-    wear_map, tread_warnings = analyze_tread_photo(tread_path, position)
-    tread_ok = tread_path is not None and "invalid_image" not in tread_warnings
     problem = image_problem(sidewall_path)
-    if problem:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        tread_future = pool.submit(analyze_tread_photo, tread_path, position)
+        sidewall_future = None if problem else pool.submit(analyze_sidewall, sidewall_path)
+        wear_map, tread_warnings = tread_future.result()
+        analysis = sidewall_future.result() if sidewall_future else None
+    tread_ok = tread_path is not None and "invalid_image" not in tread_warnings
+    if analysis is None:
         result = invalid_photo_result(problem, tread_ok)
         result["wear_map"], result["tread"]["warnings"] = wear_map, tread_warnings
         return None, 0.0, result
-    analysis = analyze_sidewall(sidewall_path)
     result = build_result(analysis, tread_ok, time.time() - start, wear_map, tread_warnings)
     return code_from_spec(analysis.spec), analysis.spec.confidence, result
 
