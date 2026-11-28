@@ -1,12 +1,13 @@
 import { useT } from '../../i18n';
+import PlateBadge from '../common/PlateBadge';
 
 // Lo que sabemos del coche por la base de datos de clientes: marca, modelo y última visita.
-export default function VehicleSummary({ vehicle, history }) {
+export default function VehicleSummary({ vehicle, history, country }) {
   const { t, lang } = useT();
   const last = history?.at(-1);
   return (
     <div className="vehicle-summary">
-      <span className="plate-badge">{vehicle.plate}</span>
+      <PlateBadge plate={vehicle.plate} country={vehicle.country ?? country} />
       <div>
         <strong>{vehicle.make ? vehicle.make + ' ' + vehicle.model : t('unknown_vehicle')}</strong>
         <p className="hint">{last

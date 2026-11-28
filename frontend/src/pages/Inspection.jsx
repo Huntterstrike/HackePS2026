@@ -53,6 +53,7 @@ export default function Inspection() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [resuming, setResuming] = useState(() => Boolean(savedInspection()));
+  const [country, setCountry] = useState(); // país de la matrícula elegido; el backend aún no lo devuelve
   // Contrato v2: todo cuelga de la matrícula (docs/CONTRATO.md).
   const base = inspection && '/vehicles/' + encodeURIComponent(inspection.vehicle.plate);
   const reload = async () => setInspection(await request(base + '/inspection'));
@@ -67,6 +68,7 @@ export default function Inspection() {
         setSlots(slotsFrom(value));
         setStep(saved.step);
         setBriefed(saved.briefed);
+        setCountry(saved.country);
       })
       .catch(forgetInspection)
       .finally(() => setResuming(false));
@@ -76,8 +78,8 @@ export default function Inspection() {
   useEffect(() => {
     if (resuming) return;
     if (!inspection || inspection.status === 'confirmed') forgetInspection();
-    else remember({ plate: inspection.vehicle.plate, step, briefed });
-  }, [inspection?.vehicle.plate, inspection?.status, step, briefed, resuming]);
+    else remember({ plate: inspection.vehicle.plate, country, step, briefed });
+  }, [inspection?.vehicle.plate, inspection?.status, step, briefed, resuming, country]);
 
   // El backend analiza en segundo plano: consultamos hasta que la inspección esté lista para revisar.
   useEffect(() => {
@@ -101,6 +103,7 @@ export default function Inspection() {
   function create(body) {
     return run(async () => {
       setInspection(await request('/inspections', { method: 'POST', body }));
+      setCountry(body.country);
       setStep(1);
     });
   }
@@ -165,7 +168,7 @@ export default function Inspection() {
     <>
       <div className="intro">
         <h1>{t('title')}</h1>
-        {inspection ? <VehicleSummary vehicle={inspection.vehicle} history={inspection.history} /> : <p>{t('subtitle')}</p>}
+        {inspection ? <VehicleSummary vehicle={inspection.vehicle} history={inspection.history} country={country} /> : <p>{t('subtitle')}</p>}
       </div>
       {inspection?.status !== 'confirmed' && <Progress step={step} total={TOTAL_STEPS} />}
       {error && <p className="feedback error" role="alert">{error}</p>}

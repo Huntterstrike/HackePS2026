@@ -13,6 +13,7 @@ Flujo acordado por el equipo: el mecánico solo introduce la matrícula, porque 
 **Pendiente en el backend:**
 
 - **Rutas separadas para las dos fotos:** `POST /vehicles/{plate}/tyres/{code}/sidewall` y `…/tread` (acordado con Gaizka). Hoy el backend usa `…/tyres/{code}` con el campo `view`; el frontend prueba primero la ruta separada y, si da 404, reenvía con `view`. Funciona, pero cada foto hace una petición de más.
+- **País de la matrícula:** guardar `country` (ISO, `ES` por defecto) al crear la inspección y devolverlo en `Inspection.vehicle.country` y en cada fila de `GET /inspections`. Hoy se ignora; el frontend lo recuerda por su cuenta mientras tanto.
 - **Validar el JWT de Auth0** (ver «Identificación del técnico»): hoy el técnico se identifica solo con la cabecera `X-Technician-Id`.
 
 Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera izquierda), `td` (trasera derecha) y `ti` (trasera izquierda). El frontend las captura en el orden `di` → `dd` → `ti` → `td`, dando la vuelta al coche. La matrícula viaja normalizada: en mayúsculas y sin espacios ni guiones (`1234ABC`); el backend la normaliza igualmente.
@@ -20,7 +21,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 | Método y ruta | Entrada | Salida |
 | --- | --- | --- |
 | `GET /api/v1/inspections` | — | `200 [{id, plate, make, model, status, created_at, report_url}]`: las inspecciones de hoy, para la pantalla de inicio |
-| `POST /api/v1/inspections` | `{plate}` (+ cabecera `X-Technician-Id`) | `201 Inspection` (abre la inspección de esa matrícula y la rellena con la ficha del cliente) |
+| `POST /api/v1/inspections` | `{plate, country?}` (+ cabecera `X-Technician-Id`); `country` es el código ISO del país de la matrícula (`ES` por defecto, cualquier país de la UE) | `201 Inspection` (abre la inspección de esa matrícula y la rellena con la ficha del cliente) |
 | `GET /api/v1/vehicles/{plate}/inspection` | — | `200 Inspection` abierta o, si ya se confirmó, la última confirmada (el frontend la consulta cada 2 s hasta `ready_for_review`) |
 | `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}` | multipart `file` (JPEG/PNG/WebP) + `view` (`sidewall` = flanco, `tread` = banda) | `202 {photo_id}`; el análisis es asíncrono y empieza al tener las dos vistas |
 | `POST /api/v1/vehicles/{plate}/video` | multipart `file` (`video/webm` o `video/mp4`, grabado en la app, ≤ 60 s) | `202 {video_id}` |

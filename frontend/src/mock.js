@@ -80,13 +80,13 @@ function fail(message) {
 }
 
 const routes = [
-  ['POST', /^\/inspections$/, (_, { plate }) => {
+  ['POST', /^\/inspections$/, (_, { plate, country = 'ES' }) => {
     const customer = customers[plate] ?? {};
     inspections[plate] = {
       id: crypto.randomUUID(),
       status: 'draft',
       created_at: new Date().toISOString(),
-      vehicle: { plate, make: customer.make ?? null, model: customer.model ?? null },
+      vehicle: { plate, country, make: customer.make ?? null, model: customer.model ?? null },
       history: customer.history ?? [],
       tyres: codes.map((code) => ({
         code, photos: { sidewall: null, tread: null }, analysis_status: 'pending', spec: null, depth: null,
@@ -181,7 +181,7 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
   if (path === '/auth/pin') return identify((item) => item.pin === body.pin);
   if (method === 'GET' && path === '/inspections') {
     const created = Object.values(inspections).map((item) => ({
-      id: item.id, plate: item.vehicle.plate, make: item.vehicle.make, model: item.vehicle.model,
+      id: item.id, plate: item.vehicle.plate, country: item.vehicle.country, make: item.vehicle.make, model: item.vehicle.model,
       status: item.status, created_at: item.created_at, report_url: item.report?.public_url ?? null,
     }));
     return [...created.reverse(), ...examples];
