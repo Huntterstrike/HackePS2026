@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react';
+import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
+import { NATIVE } from '../../auth0';
 import { useT } from '../../i18n';
 import CameraCapture from './CameraCapture';
 import CaptureArt from './CaptureArt';
@@ -26,7 +28,20 @@ export default function Capture({ label, type, guide, slot, onFile }) {
       }} />
   );
   const done = (file) => { navigator.vibrate?.(40); setCamera(false); onFile(file); };
-  const fallback = () => { setCamera(false); input.current.click(); };
+  // «Galería»: en la APK, el selector de fotos nativo (Google Fotos, Galería…); en el navegador y para el
+  // vídeo, el selector de archivos del sistema.
+  async function fallback() {
+    setCamera(false);
+    if (!NATIVE || type !== 'image') { input.current.click(); return; }
+    try {
+      const photo = await Camera.getPhoto({ source: CameraSource.Photos, resultType: CameraResultType.Uri, quality: 90 });
+      const blob = await (await fetch(photo.webPath)).blob();
+      navigator.vibrate?.(40);
+      onFile(new File([blob], 'galeria.' + photo.format, { type: blob.type || 'image/' + photo.format }));
+    } catch {
+      // Cancelado por el usuario: no se hace nada.
+    }
+  }
 
   return (
     <>
