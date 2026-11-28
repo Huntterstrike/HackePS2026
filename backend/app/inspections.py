@@ -24,7 +24,7 @@ from backend.app.auth import technician_by_id
 from backend.app.caliper import AUDIO_TYPES, MAX_AUDIO_BYTES, transcribe
 from backend.app.common import db, fail, first, normalize_plate
 from backend.app.delivery import request_delivery
-from backend.app.rules import report_summary, tread_result
+from backend.app.rules import below_threshold, report_summary, tread_result
 from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_image
 from backend.app.walkaround import (
     MAX_VIDEO_BYTES, VIDEO_EXTENSIONS, bucket, job_update, launch_cloud_job, publish_evidence, timestamp,
@@ -159,11 +159,18 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
             .order("date").execute().data
         )
 
+    # Umbral de cambio de la ficha del cliente (null = sin preferencia, se usa el legal).
+    customer_threshold = float(vehicle["threshold_mm"]) if vehicle and vehicle.get("threshold_mm") is not None else None
+    threshold = customer_threshold or LEGAL_MIN_MM
     tyres = [
         tyre_view(code, latest.get(code), row["depth_manual"].get(code), photos.get(code),
                   (row.get("tyre_evidence") or {}).get(code))
         for code in CAPTURE_ORDER
     ]
+    for tyre in tyres:
+        # El semáforo (depth.status) sigue la tabla fija; esto solo marca la preferencia del cliente.
+        if tyre["depth"]:
+            tyre["depth"]["below_threshold"] = below_threshold(tyre["depth"], threshold)
     video = row["video"]
     status = row["status"]
     if status == "draft" and all(t["analysis_status"] == "done" for t in tyres) \
@@ -182,7 +189,8 @@ def inspection_view(row: dict, *, with_evidence=False) -> dict:
         },
         "history": history,
         "technician": row["technician"],
-        "threshold_mm": float(vehicle["threshold_mm"]) if vehicle and vehicle.get("threshold_mm") else LEGAL_MIN_MM,
+        "threshold_mm": threshold,
+        "customer_threshold_mm": customer_threshold,
         "tyres": tyres,
         "video": {"id": video["id"], "analysis_status": video["analysis_status"],
                   "gemini_available": config.GEMINI_AVAILABLE} if video else None,
@@ -468,7 +476,8 @@ def confirm(plate: str, payload: ConfirmInspection, background_tasks: Background
         tyres = [report_tyre(tyre) for tyre in view["tyres"]]
         report = {
             "vehicle": {key: view["vehicle"][key] for key in ("make", "model")},
-            "summary": report_summary(tyres, damages),
+            "summary": report_summary(tyres, damages, view["customer_threshold_mm"]),
+            "threshold_mm": view["customer_threshold_mm"],
             "tyres": tyres,
             "damages": damages,
             "video_analysis_status": view["video"]["analysis_status"],
