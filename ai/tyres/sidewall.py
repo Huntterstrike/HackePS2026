@@ -245,10 +245,55 @@ def ocr_fragments(image) -> list[Fragment]:
     return fragments
 
 
+GOOD_ENOUGH = 0.9  # con esta confianza y DOT leído no se prueban más orientaciones
+
+
+def _unrotate_bbox(bbox: list[float] | None, rotation: str) -> list[float] | None:
+    """Caja normalizada de la imagen girada a la imagen original."""
+    if bbox is None or rotation == "0":
+        return bbox
+    x, y, w, h = bbox
+    if rotation == "cw":  # original (x, y) -> girada (1 - y, x)
+        return [round(y, 4), round(1 - x - w, 4), round(h, 4), round(w, 4)]
+    return [round(1 - y - h, 4), round(x, 4), round(h, 4), round(w, 4)]  # ccw
+
+
 def read_sidewall_detailed(image_path: str | Path) -> SidewallReading:
+    """OCR a 0°; si no basta, también con la foto girada 90° a cada lado, porque la medida
+    puede caer en un lateral de la rueda y el OCR solo endereza texto boca abajo (180°)."""
+    import cv2
+
     image = load_image(image_path)
-    height, width = image.shape[:2]
-    return spec_from_fragments(ocr_fragments(image), width, height)
+    readings: list[SidewallReading] = []
+    for rotation, code in (("0", None), ("cw", cv2.ROTATE_90_CLOCKWISE),
+                           ("ccw", cv2.ROTATE_90_COUNTERCLOCKWISE)):
+        view = image if code is None else cv2.rotate(image, code)
+        height, width = view.shape[:2]
+        reading = spec_from_fragments(ocr_fragments(view), width, height)
+        reading.text_bbox = _unrotate_bbox(reading.text_bbox, rotation)
+        for fragment in reading.fragments:
+            fragment["rotation"] = rotation
+        readings.append(reading)
+        if reading.spec.confidence >= GOOD_ENOUGH and reading.spec.dot:
+            break
+    return merge_readings(readings)
+
+
+def merge_readings(readings: list[SidewallReading]) -> SidewallReading:
+    """La lectura con más confianza; si le falta el DOT, el DOT de otra orientación."""
+    best = max(readings, key=lambda r: (r.spec.confidence, r.spec.load_index is not None))
+    spec = best.spec.model_copy(deep=True)
+    if spec.dot is None:
+        donors = [r.spec for r in readings if r.spec.dot is not None]
+        if donors:
+            donor = max(donors, key=lambda s: s.confidence)
+            spec.dot = donor.dot
+            spec.warnings = [w for w in spec.warnings if w != "dot_not_found"]
+            spec.warnings += [w for w in donor.warnings if w.startswith("dot_") and w not in spec.warnings]
+            if spec.raw_text:
+                spec.raw_text = f"{spec.raw_text} DOT {spec.dot.week:02d}{spec.dot.year % 100:02d}"
+    fragments = [f for r in readings for f in r.fragments]
+    return SidewallReading(spec=spec, text_bbox=best.text_bbox, fragments=fragments)
 
 
 def read_sidewall(image_path: str | Path) -> TyreSpec:

@@ -7,7 +7,7 @@ son envoltorios finos sobre ellas.
 | --- | --- | --- |
 | 1 · Descifrar el código | `code_parser.parse_code(text) -> TyreSpec` | Hecho, con tests |
 | 2 · Leer el flanco | `sidewall.read_sidewall(path) -> TyreSpec` | v1 con PaddleOCR (sin VLM) |
-| 3 · Profundidad | `tread.measure_tread(paths) -> TreadDepth` | Stub (`not_implemented`) |
+| 3 · Profundidad | `tread.measure_tread(paths) -> TreadDepth` | Con moneda (`coin.py`); sin moneda, pendiente |
 
 ## Uso
 
@@ -39,15 +39,40 @@ Entrada del nivel 1: `.txt` (una línea por código, opcionalmente `id<TAB>códi
 ## Nivel 2: cómo lee el flanco (v1)
 
 1. PaddleOCR (PP-OCRv5 mobile, inglés, con clasificador de orientación para el texto boca abajo)
-   sobre la foto completa. Unos 40 s por foto de 24 MP en CPU; la primera vez descarga los modelos.
+   sobre la foto completa. Si no sale una lectura buena (confianza ≥ 0,9 y DOT), se repite con la
+   foto girada 90° a cada lado: la medida puede caer en un lateral de la rueda, en vertical.
+   Entre 40 s y 2 min por foto de 24 MP en CPU; la primera vez descarga los modelos.
 2. Fragmentos con confianza ≥ 0,5. Se generan candidatos de medida: cada fragmento, su versión con
    las confusiones típicas corregidas (`O→0`, `I→1`, `S→5`…) y pares de cajas vecinas ("185/60" + "R15").
 3. Índice y velocidad: en el propio fragmento o en el fragmento cercano que sea solo eso ("88H").
 4. DOT: tras la palabra `DOT` o, sin ella, un número suelto de 4 cifras con fecha válida (menos fiable).
 5. Cada candidato pasa por el parser del nivel 1; gana el de mayor `validity × confianza del OCR`.
+   Entre orientaciones gana la lectura con más confianza, y si le falta el DOT se toma de otra.
 
 Detalle con fragmentos y caja del texto: `sidewall.read_sidewall_detailed(path)`.
 Importante: las fotos a resolución completa. A 768 px (WhatsApp) el texto ya no se lee.
+
+## Nivel 3: profundidad
+
+`measure_tread` devuelve `TreadDepth` (contrato): mm por zona, `min_mm`, semáforo de RODI
+(`illegal` < 1,6 · `replace` < 3 · `plan` < 4 · `ok`), `wear_pattern` (`center` = presión alta,
+`both_edges` = presión baja, `inner_edge`/`outer_edge` = alineación, `uniform`) y `wear_map`
+(4×6, columnas de interior a exterior, 0 = nuevo, 1 = en el mínimo legal).
+
+- **Con moneda** (`coin.py`): moneda de 1 € de canto en la ranura, foto de cara y a la altura de
+  la banda. Detecta la moneda por sus dos círculos concéntricos, ajusta una elipse al borde
+  exterior (23,25 mm) y mide cuánto queda oculto bajo la goma. Una foto por zona, en orden
+  exterior → centro → interior. `python -m ai.tyres.coin foto.jpg --debug carpeta/` guarda la
+  imagen anotada. IMG_1208: 3,3 mm.
+- **Sin moneda**: pendiente de calibrar con medidas reales; devuelve `null` + warning, nunca un
+  número inventado.
+
+Evaluación (error medio por zona, lo que decide el desempate):
+
+```powershell
+.venv\Scripts\python.exe -m ai.tyres.grade --level 3 --input treads/ --output out_l3.json
+.venv\Scripts\python.exe -m ai.tyres.eval --level 3 --pred out_l3.json --truth ai/tyres/data/depth_gt.csv
+```
 
 ## Dataset
 

@@ -72,6 +72,27 @@ def test_sin_medida_devuelve_lo_parcial():
     assert "size_not_read" in spec.warnings
 
 
+def test_combina_orientaciones():
+    # 0°: solo DOT. 90°: medida completa sin DOT. Resultado: medida de 90° + DOT de 0°.
+    from ai.tyres.sidewall import merge_readings
+
+    solo_dot = read([frag("DOT 4B2X", 3000, 2000), frag("3423", 3350, 2000)])
+    medida = read([frag("205/55R16 91V", 1000, 1000)])
+    merged = merge_readings([solo_dot, medida]).spec
+    assert (merged.width_mm, merged.load_index) == (205, 91)
+    assert (merged.dot.week, merged.dot.year) == (34, 2023)
+    assert "dot_not_found" not in merged.warnings
+
+
+def test_caja_de_imagen_girada_vuelve_a_la_original():
+    from ai.tyres.sidewall import _unrotate_bbox
+
+    # Caja en la esquina superior izquierda de la foto girada 90° en sentido horario
+    # = esquina inferior izquierda de la original.
+    assert _unrotate_bbox([0.0, 0.0, 0.2, 0.1], "cw") == [0.0, 0.8, 0.1, 0.2]
+    assert _unrotate_bbox([0.0, 0.0, 0.2, 0.1], "ccw") == [0.9, 0.0, 0.1, 0.2]
+
+
 def test_sin_medida_no_rompe():
     reading = read([frag("MICHELIN", 1000, 1000), frag("TUBELESS", 2000, 1000)])
     assert reading.spec.width_mm is None
