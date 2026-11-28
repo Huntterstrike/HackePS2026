@@ -1,6 +1,45 @@
-# HackEPS — kit del equipo
+# Rodi Vision · MVP de HackEPS 2026
 
-Plantilla de repo preparada para trabajar con Claude Code en la hackathon.
+Prototipo web de inspección de entrada. Registra un vehículo de prueba, adjunta una foto del flanco y otra de la banda de cada rueda y añade un vídeo 360°. Revisa los resultados simulados, corrige las medidas, selecciona los daños y abre el informe generado.
+
+## Arranque local
+
+Requisitos: Python 3.11+ y Node.js 22.12+.
+
+**Terminal 1, API desde la raíz del repositorio**
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --port 8000
+```
+
+En macOS o Linux, usa `.venv/bin/python` en los dos últimos comandos. La API expone OpenAPI en [localhost:8000/docs](http://localhost:8000/docs).
+
+**Terminal 2, interfaz desde la raíz del repositorio**
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run dev
+```
+
+Abre [localhost:5173](http://localhost:5173). Desde un móvil en la misma red, usa la dirección **Network** que muestra Vite. Introduce una matrícula inventada y selecciona fotos y un vídeo de prueba. Las cargas generan metadatos de ejemplo y todos los cambios se guardan en memoria hasta que se reinicia la API. El informe es web. El análisis real, las capturas de evidencia, el visor 3D, el PDF y n8n están pendientes.
+
+## Ramas de trabajo
+
+Ejecuta `git fetch origin` y abre tu rama con `git switch --track origin/<rama>`. Si ya la tienes en local, usa `git switch <rama>`.
+
+| Persona | Rama | Carpeta principal |
+| --- | --- | --- |
+| Gaizka | `feat/front-gaizka` | `frontend/` |
+| Arnau | `feat/api-arnau` | `backend/` |
+| Eric | `feat/ai-eric` | `ai/tyres/` |
+| Josep | `feat/ai-josep` | `ai/vehicle360/` |
+
+Integración mediante PR a `main`. Consulta el [contrato que usa el MVP](docs/CONTRATO.md) y el [planning del equipo](rodi-vision-contexto.md) antes de cambiar un payload compartido.
+
+## Kit del equipo
+
 
 ## Uso (la persona de Infra lo hace una vez)
 1. Crea el repo del equipo en GitHub y copia aquí todo el contenido de este kit (incluidas las carpetas ocultas `.claude/` y `.github/`).

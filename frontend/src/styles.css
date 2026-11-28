@@ -1,0 +1,110 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #182528;
+  background: #f0f3f2;
+  --ink: #182528;
+  --muted: #4b6262;
+  --paper: #fff;
+  --line: #c9d5d2;
+  --accent: #086759;
+  --accent-hover: #074e45;
+  --space: clamp(1rem, 4vw, 2rem);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid #138e80; outline-offset: 3px; }
+
+.topbar { background: var(--ink); color: var(--paper); }
+.topbar-inner {
+  max-width: 66rem;
+  margin: auto;
+  padding: .5rem var(--space);
+  min-height: 4rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.wordmark { font-size: 1.25rem; font-weight: 800; text-decoration: none; }
+.wordmark span { color: #a3e1d1; margin-left: .22em; }
+.demo-label { color: #d2e2df; font-size: .85rem; text-align: end; }
+
+main { max-width: 66rem; margin: auto; padding: var(--space) var(--space) 3rem; }
+.intro { padding: clamp(1rem, 4vw, 2.5rem) 0 var(--space); }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(2.1rem, 6vw, 4rem); letter-spacing: -.065em; line-height: 1.05; }
+h2 { font-size: 1.45rem; letter-spacing: -.025em; }
+h3 { font-size: 1.05rem; }
+p { line-height: 1.55; }
+.intro p, .hint { color: var(--muted); }
+.intro p, .panel > p, form > p { margin-top: .65rem; }
+.panel {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-top: .25rem solid var(--accent);
+  border-radius: .65rem;
+  padding: var(--space);
+}
+.panel > .button, .panel > h3 { margin-top: 1.25rem; }
+.vehicle-fields, .zone-fields, .wheel-grid { display: grid; gap: 1rem; }
+.vehicle-fields, .zone-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.wheel-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+h2 + form, .wheel-grid, .zone-fields { margin-top: 1rem; }
+form > button, .report-damages { margin-top: 1.25rem; }
+
+label { display: grid; gap: .35rem; font-weight: 650; font-size: .92rem; }
+input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  padding: .55rem;
+  background: var(--paper);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 400;
+  color: var(--ink);
+}
+input[type="file"] { font-size: .92rem; }
+.media { margin-top: .75rem; }
+.media small { color: var(--accent); font-size: .85em; }
+.tile { border: 1px solid var(--line); border-radius: .45rem; padding: 1rem; }
+.tile .hint { margin-top: .25rem; }
+.check { display: flex; align-items: center; gap: .65rem; min-height: 2.75rem; margin-top: .35rem; }
+.check input { flex: 0 0 auto; width: 1.2rem; height: 1.2rem; accent-color: var(--accent); }
+.actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.25rem; }
+button, .button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: .55rem 1rem;
+  border: 1px solid var(--accent);
+  border-radius: .35rem;
+  background: var(--accent);
+  color: var(--paper);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+button:not(:disabled):hover, .button:hover { background: var(--accent-hover); color: var(--paper); }
+button.secondary { background: var(--paper); color: var(--accent); }
+button:disabled { opacity: .55; cursor: default; }
+
+.depth { display: inline-block; margin-top: .6rem; padding: .28rem .55rem; border-radius: .3rem; font-weight: 700; font-size: .87rem; }
+.depth.ok { background: #e1f4eb; color: #145d45; }
+.depth.plan { background: #fbf1cb; color: #604908; }
+.depth.replace { background: #fce8d2; color: #783909; }
+.depth.illegal, .feedback.error { background: #fbe4e2; color: #8b2020; }
+.feedback { padding: .75rem 1rem; margin-bottom: 1rem; border-radius: .35rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (max-width: 40rem) {
+  .vehicle-fields, .wheel-grid { grid-template-columns: 1fr; }
+  .zone-fields { gap: .5rem; }
+}

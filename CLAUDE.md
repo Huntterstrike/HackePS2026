@@ -4,23 +4,21 @@ Estamos en una hackathon de ~24 h. El objetivo es **ganar un premio**, no escrib
 Lo que se evalúa es una **demo que funciona** y un **pitch claro** frente a los criterios del reto.
 
 ## Reto
-<!-- Rellenar en el kickoff con /hack-kickoff. Hasta entonces, este bloque está vacío. -->
-- Reto elegido: _pendiente_
-- Empresa / jurado: _pendiente_
-- Criterios de evaluación: _pendiente_
-- MVP (una frase): _pendiente_
-- Plan completo: `docs/PLAN.md`
 
-## Equipo (formación 1-2-1)
-| # | Rol | Carpeta de la que es dueño | Rama base |
-|---|-----|----------------------------|-----------|
-| 1 | Data / IA | `ai/` | `feat/ai-*` |
-| 2 | Backend API y lógica | `backend/` | `feat/api-*` |
-| 3 | Infra y lógica | `infra/`, `docker-compose.yml`, CI | `feat/infra-*` |
-| 4 | Frontend | `frontend/` | `feat/front-*` |
+- Reto elegido: Rodi Vision · RODI Motor Services.
+- MVP: inspección de entrada con cuatro neumáticos, vuelta 360° e informe web.
+- Planning del equipo y criterios de evaluación: `rodi-vision-contexto.md`.
 
-Cada persona indica su rol en su `CLAUDE.local.md` (no se sube al repo), por ejemplo:
-`Soy el rol 2 (Backend). Trabajo solo dentro de backend/ salvo que te diga lo contrario.`
+## Equipo
+
+| Persona | Rol | Carpeta principal | Rama |
+|---|---|---|---|
+| Gaizka | Frontend | `frontend/` | `feat/front-gaizka` |
+| Arnau | Backend e integración | `backend/` | `feat/api-arnau` |
+| Eric | Neumáticos | `ai/tyres/` | `feat/ai-eric` |
+| Josep | Inspección 360° | `ai/vehicle360/` | `feat/ai-josep` |
+
+Cada persona puede indicar su rol en `CLAUDE.local.md` (ignorado por Git).
 
 ## Reglas de trabajo
 1. **Demo primero.** Ante la duda entre "bien hecho" y "funciona para la demo", gana lo segundo. Apunta el atajo en `docs/DEUDA.md`.
@@ -41,9 +39,8 @@ Cada persona indica su rol en su `CLAUDE.local.md` (no se sube al repo), por eje
 - Reutiliza los componentes existentes antes de crear otros nuevos.
 
 ## Comandos
-<!-- Rellenar tras el scaffold (/hack-scaffold). -->
-- Arrancar todo: _pendiente_
-- Tests / lint: _pendiente_
+- Arranque y configuración: `README.md`.
+- Compilación de la interfaz: `npm --prefix frontend run build`.
 
 ## Skills del equipo
 - `/hack-kickoff`: analiza el reto y genera el plan, el contrato y los issues.
