@@ -170,7 +170,8 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
     world.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 0.6));
     const sun = new THREE.DirectionalLight(0xffffff, 1.2);
     sun.position.set(4, 6, -3);
-    world.add(sun, buildCar(body, color));
+    const car = buildCar(body, color);
+    world.add(sun, car);
     const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
     camera.position.set(5.4, 2.7, -4.8); // tres cuartos delantero izquierdo
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -192,19 +193,32 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
     observer.observe(element);
     resize();
 
-    // Un toque (no un arrastre) sobre un punto elige su daño.
-    const pointer = new THREE.Vector2();
+    // Un toque (no un arrastre) elige el punto visible más cercano al dedo, a menos de TAP_RADIUS píxeles:
+    // los puntos son pequeños para acertar justo encima. Los que tapa la carrocería no cuentan.
+    const TAP_RADIUS = 45;
     const ray = new THREE.Raycaster();
+    const spot = new THREE.Vector3();
     let down = null;
     const onDown = (event) => { down = [event.clientX, event.clientY]; };
     const onUp = (event) => {
-      if (!down || Math.hypot(event.clientX - down[0], event.clientY - down[1]) > 6) return;
+      if (!down || Math.hypot(event.clientX - down[0], event.clientY - down[1]) > 8) return;
       const box = renderer.domElement.getBoundingClientRect();
-      pointer.set(((event.clientX - box.left) / box.width) * 2 - 1, -((event.clientY - box.top) / box.height) * 2 + 1);
-      ray.setFromCamera(pointer, camera);
-      const hit = ray.intersectObjects(markers.children, true)[0];
-      // Tocar fuera de un punto cierra el bocadillo.
-      scene.current.onSelect?.(hit ? hit.object.userData.id ?? hit.object.parent.userData.id : null);
+      const tapX = event.clientX - box.left;
+      const tapY = event.clientY - box.top;
+      let best = null;
+      let bestDistance = TAP_RADIUS;
+      for (const marker of markers.children) {
+        marker.getWorldPosition(spot);
+        const far = spot.distanceTo(camera.position);
+        ray.set(camera.position, spot.clone().sub(camera.position).normalize());
+        const blocker = ray.intersectObject(car, true)[0];
+        if (blocker && blocker.distance < far - 0.2) continue;
+        spot.project(camera);
+        const distance = Math.hypot(((spot.x + 1) / 2) * box.width - tapX, ((1 - spot.y) / 2) * box.height - tapY);
+        if (distance < bestDistance) { best = marker; bestDistance = distance; }
+      }
+      // Tocar lejos de cualquier punto cierra el bocadillo.
+      scene.current.onSelect?.(best ? best.userData.id : null);
     };
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('pointerup', onUp);
@@ -242,7 +256,7 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
       box.style.setProperty('--tail', (x - left + half) + 'px');
       box.classList.toggle('below', !above);
     }
-    scene.current = { markers, controls, camera };
+    Object.assign(scene.current, { markers, controls, camera }); // sin pisar onSelect, que se asigna en cada render
 
     return () => {
       renderer.setAnimationLoop(null);
