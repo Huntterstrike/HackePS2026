@@ -149,8 +149,10 @@ function buildCar(type, color) {
   return car;
 }
 
-export default function Car3D({ damages, selected, onSelect, label, body = 'hatchback', color }) {
+// children: el bocadillo de cómic del daño elegido; se dibuja encima del coche apuntando a su punto.
+export default function Car3D({ damages, selected, onSelect, label, body = 'hatchback', color, children }) {
   const holder = useRef(null);
+  const bubble = useRef(null);
   const scene = useRef({});
 
   // Montaje: escena, cámara, controles y bucle de dibujo; se limpia todo al salir.
@@ -201,7 +203,8 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
       pointer.set(((event.clientX - box.left) / box.width) * 2 - 1, -((event.clientY - box.top) / box.height) * 2 + 1);
       ray.setFromCamera(pointer, camera);
       const hit = ray.intersectObjects(markers.children, true)[0];
-      if (hit) scene.current.onSelect?.(hit.object.userData.id ?? hit.object.parent.userData.id);
+      // Tocar fuera de un punto cierra el bocadillo.
+      scene.current.onSelect?.(hit ? hit.object.userData.id ?? hit.object.parent.userData.id : null);
     };
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('pointerup', onUp);
@@ -217,7 +220,28 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
       if (scene.current.focus) camera.position.lerp(scene.current.focus, 0.08);
       controls.update();
       renderer.render(world, camera);
+      placeBubble();
     });
+
+    // El bocadillo sigue al punto elegido: arriba si el punto está en la mitad baja y abajo si está en la alta,
+    // sin salirse por los lados (la cola apunta siempre al punto).
+    const point = new THREE.Vector3();
+    function placeBubble() {
+      const box = bubble.current;
+      const marker = markers.children.find((item) => item.userData.active);
+      if (!box || !marker) return;
+      marker.getWorldPosition(point).project(camera);
+      const width = element.clientWidth;
+      const x = ((point.x + 1) / 2) * width;
+      const y = ((1 - point.y) / 2) * element.clientHeight;
+      const half = box.offsetWidth / 2;
+      const left = Math.min(Math.max(x, half + 4), width - half - 4);
+      const above = y > element.clientHeight * 0.45;
+      box.style.left = left + 'px';
+      box.style.top = y + 'px';
+      box.style.setProperty('--tail', (x - left + half) + 'px');
+      box.classList.toggle('below', !above);
+    }
     scene.current = { markers, controls, camera };
 
     return () => {
@@ -266,5 +290,10 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
     controls.autoRotate = false;
   }, [selected, damages]);
 
-  return <div ref={holder} className="car3d" role="img" aria-label={label} />;
+  return (
+    <div className="car3d-wrap">
+      <div ref={holder} className="car3d" role="img" aria-label={label} />
+      {children && <div ref={bubble} className="comic-bubble" role="dialog" aria-live="polite">{children}</div>}
+    </div>
+  );
 }
