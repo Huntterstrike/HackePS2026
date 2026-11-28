@@ -22,7 +22,7 @@ from ai.vehicle360.gemini_review import PART_TEXT
 from backend.app import config
 from backend.app.auth import technician_by_id
 from backend.app.caliper import AUDIO_TYPES, MAX_AUDIO_BYTES, transcribe
-from backend.app.common import db, fail, first, normalize_plate
+from backend.app.common import db, fail, first, normalize_document, normalize_plate, valid_dni
 from backend.app.delivery import request_delivery
 from backend.app.rules import below_threshold, report_summary, tread_result
 from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_image
@@ -43,6 +43,9 @@ JOB_FIELDS = "id,position,status,previous_code,new_code,matches,confidence,resul
 class CreateInspection(BaseModel):
     plate: str = Field(min_length=1, max_length=20)
     country: str = Field(default="ES", pattern="^[A-Z]{2}$")  # ISO del país de la matrícula
+    # Solo para una matrícula que no está en la base de datos: se da de alta con estos datos.
+    make: str | None = Field(default=None, max_length=40)
+    owner_dni: str | None = Field(default=None, max_length=20)
 
 
 class Measurements(BaseModel):
@@ -212,8 +215,14 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
     if not plate:
         fail(422, "invalid_plate", "Matrícula no válida.")
     vehicle = find_vehicle(plate)
-    if not vehicle:  # matrícula nueva: se da de alta (sin marca ni modelo) para guardar su histórico desde esta visita
-        vehicle = db().table("vehicles").upsert({"plate": plate}, on_conflict="plate").execute().data[0]
+    if not vehicle:  # matrícula nueva: se da de alta para guardar su histórico desde esta visita
+        dni = normalize_document(payload.owner_dni) if payload.owner_dni else None
+        if dni and not (valid_dni(dni) if payload.country == "ES" else 5 <= len(dni) <= 20):
+            fail(422, "invalid_dni", "DNI o NIE no válido: revisa los números y la letra.")
+        make = payload.make.strip() if payload.make else None
+        vehicle = db().table("vehicles").upsert(
+            {"plate": plate, "make": make or None, "owner_dni": dni}, on_conflict="plate",
+        ).execute().data[0]
     # Empezar de nuevo descarta la inspección abierta anterior de esa matrícula.
     db().table("inspections").update({"status": "abandoned"}).eq("plate", plate).eq("status", "draft").execute()
     technician = technician_by_id(x_technician_id)
@@ -226,6 +235,15 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
         "technician": technician,
     }).execute().data[0]
     return inspection_view(row)
+
+
+@router.get("/vehicles/{plate}")
+def read_vehicle(plate: str):
+    """¿Está la matrícula en la base de datos? Sin datos personales del cliente."""
+    vehicle = find_vehicle(normalize_plate(plate))
+    if not vehicle:
+        fail(404, "vehicle_not_found", "Matrícula no encontrada.")
+    return {key: vehicle[key] for key in ("plate", "make", "model")}
 
 
 @router.get("/vehicles/{plate}/inspection")

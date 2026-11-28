@@ -131,6 +131,22 @@ export default function Inspection() {
     }
   }
 
+  // ¿Está la matrícula en la base de datos? true / false; null si la consulta falla (el error ya se muestra).
+  async function lookup(plate) {
+    setBusy(true);
+    setError('');
+    try {
+      await request('/vehicles/' + encodeURIComponent(plate));
+      return true;
+    } catch (failure) {
+      if (failure.status === 404) return false;
+      setError(failure.message);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function create(body) {
     return run(async () => {
       setInspection(await request('/inspections', { method: 'POST', body }));
@@ -192,7 +208,7 @@ export default function Inspection() {
   if (resuming) {
     content = <TyreLoader label={t('resuming')} />;
   } else if (!inspection) {
-    content = <VehicleForm busy={busy} create={create} />;
+    content = <VehicleForm busy={busy} lookup={lookup} create={create} />;
   } else if (inspection.status === 'confirmed') {
     content = <ConfirmedStep reportUrl={inspection.report.public_url} />;
   } else if (!briefed) {

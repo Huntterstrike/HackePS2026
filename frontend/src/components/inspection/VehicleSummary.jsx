@@ -9,7 +9,7 @@ export default function VehicleSummary({ vehicle, history, country }) {
     <div className="vehicle-summary">
       <PlateBadge plate={vehicle.plate} country={vehicle.country ?? country} />
       <div>
-        <strong>{vehicle.make ? vehicle.make + ' ' + vehicle.model : t('unknown_vehicle')}</strong>
+        <strong>{vehicle.make ? [vehicle.make, vehicle.model].filter(Boolean).join(' ') : t('unknown_vehicle')}</strong>
         <p className="hint">{last
           ? t('last_visit', { date: new Date(last.date).toLocaleDateString(lang), summary: last.summary })
           : t('no_history')}</p>
