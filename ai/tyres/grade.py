@@ -8,7 +8,9 @@ Nivel 1, formatos de entrada:
   .txt  una línea por código; opcionalmente "id<TAB>código" o "id;código"
   .json lista de textos, lista de {"id", "text"} o diccionario {id: texto}
   .csv  columnas id,text (o code)
-Nivel 2: carpeta de imágenes (un elemento por imagen) o una sola imagen.
+Nivel 2: carpeta de imágenes (un elemento por imagen) o una sola imagen. Lee con Gemini y confirma
+  el DOT con PaddleOCR (`--reader paddleocr` para usar solo PaddleOCR). Gemini necesita
+  GEMINI_API_KEY en el entorno o en el .env local; sin ella, PaddleOCR completo.
 Nivel 3: carpeta con subcarpetas (un neumático por subcarpeta, 1–3 fotos) o imágenes sueltas.
 
 Nunca aborta: si un elemento falla, sale con los campos a null y el error en `warnings`.
@@ -23,8 +25,23 @@ from pathlib import Path
 
 from .code_parser import parse_code
 from .models import TyreSpec
-from .sidewall import read_sidewall
 from .tread import TreadDepth, measure_tread
+
+READERS = ("auto", "paddleocr")
+
+
+def read_level2(image: Path, reader: str = "auto") -> TyreSpec:
+    """Nivel 2 con la misma lectura que el worker.
+
+    auto: Gemini lee la medida (~3 s) y PaddleOCR confirma el DOT en su recorte; si Gemini no
+    responde o no hay clave, PaddleOCR completo. paddleocr: solo PaddleOCR (~2 min por foto)."""
+    if reader == "paddleocr":
+        from .sidewall import read_sidewall
+
+        return read_sidewall(image)
+    from .sidewall_ai import analyze_sidewall
+
+    return analyze_sidewall(image).spec
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff"}
 
@@ -89,7 +106,7 @@ def safe(make_row, item_id: str, empty_row):
         return row
 
 
-def grade(level: int, input_path: Path) -> list[dict]:
+def grade(level: int, input_path: Path, reader: str = "auto") -> list[dict]:
     if level == 1:
         return [
             safe(lambda c=code, i=item_id: parse_code(c).grade_row(i), item_id, TyreSpec().grade_row)
@@ -97,7 +114,7 @@ def grade(level: int, input_path: Path) -> list[dict]:
         ]
     if level == 2:
         return [
-            safe(lambda p=image: read_sidewall(p).grade_row(p.name), image.name, TyreSpec().grade_row)
+            safe(lambda p=image: read_level2(p, reader).grade_row(p.name), image.name, TyreSpec().grade_row)
             for image in images_in(input_path)
         ]
     if level == 3:
@@ -113,11 +130,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--level", type=int, choices=(1, 2, 3), required=True)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, help="fichero JSON; si se omite, se imprime")
+    parser.add_argument("--reader", choices=READERS, default="auto",
+                        help="nivel 2: auto (Gemini + PaddleOCR para el DOT) o solo paddleocr")
     args = parser.parse_args(argv)
 
     if not args.input.exists():
         parser.error(f"No existe la entrada: {args.input}")
-    results = grade(args.level, args.input)
+    results = grade(args.level, args.input, args.reader)
     payload = json.dumps(results, ensure_ascii=False, indent=2)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
