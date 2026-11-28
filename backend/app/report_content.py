@@ -143,6 +143,11 @@ def report_damages(damages: list[dict]) -> list[dict]:
             part = None
         location = damage.get("location") or review.get("location")
         view = next((item for item in damage.get("evidence_views") or [] if item.get("storage_path")), None)
+        description_fields = {}
+        if damage.get("description_generated"):
+            for key in ("description_generated", "description_type", "description_location"):
+                if damage.get(key):
+                    description_fields[key] = damage[key]
         result.append({
             "n": len(result) + 1,
             "id": damage.get("id"),
@@ -152,6 +157,7 @@ def report_damages(damages: list[dict]) -> list[dict]:
             "location": location,
             "zone": damage_zone(part, location),
             "description": damage_description(damage, part, location),
+            **description_fields,
             "status": status,
             # Primera captura del 360 (bucket walkaround-media): el informe web la firma al abrirlo.
             "evidence": {"storage_path": view["storage_path"], "bbox": view.get("bbox")} if view else None,

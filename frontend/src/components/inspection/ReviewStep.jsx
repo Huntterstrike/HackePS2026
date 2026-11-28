@@ -20,10 +20,7 @@ export default function ReviewStep({ inspection, busy, update, back }) {
   }
   const renderDamage = (damage) => (
     <DamageReview key={damage.id} damage={damage} busy={busy}
-      save={(body) => update('/damages/' + damage.id, 'PATCH', body)}
-      askGemini={inspection.video?.gemini_available
-        ? (viewId) => update('/damages/' + damage.id + '/gemini', 'POST', { view_id: viewId })
-        : undefined} />
+      save={(body) => update('/damages/' + damage.id, 'PATCH', body)} />
   );
   return (
     <>

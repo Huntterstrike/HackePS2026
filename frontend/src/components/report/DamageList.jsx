@@ -1,5 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { useT } from '../../i18n';
+import { displayedDamage } from '../../localizedCopy';
 import { damageLevel, hasAnchor } from './damage';
 
 // three.js solo se descarga al abrir un informe.
@@ -10,7 +11,9 @@ const LEVELS = ['low', 'medium', 'high'];
 export default function DamageList({ damages: confirmed, vehicle }) {
   const { t } = useT();
   // Los informes anteriores al modelo 3D no traen id.
-  const damages = useMemo(() => confirmed.map((damage, index) => ({ ...damage, id: damage.id ?? String(index) })), [confirmed]);
+  const damages = useMemo(() => confirmed.map((damage, index) => ({
+    ...damage, id: damage.id ?? String(index), description: displayedDamage(damage, t),
+  })), [confirmed, t]);
   const [selected, setSelected] = useState(null);
   const current = damages.find((damage) => damage.id === selected);
   const box = current?.evidence?.bbox;
@@ -23,7 +26,7 @@ export default function DamageList({ damages: confirmed, vehicle }) {
           body={vehicle?.body_type} color={vehicle?.color} label={t('car3d_label', { n: damages.filter(hasAnchor).length })}>
           {current && hasAnchor(current) && (
             <>
-              <span className={'comic-title ' + damageLevel(current)}>¡{t('level_' + damageLevel(current))}!</span>
+              <span className={'comic-title ' + damageLevel(current)}>{t('level_' + damageLevel(current))}</span>
               <button type="button" className="comic-close" aria-label={t('close')} onClick={() => setSelected(null)}>✕</button>
               {current.evidence?.url && (
                 <div className="damage-photo">

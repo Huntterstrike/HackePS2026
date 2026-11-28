@@ -1,3 +1,4 @@
+import { localizedError, reportRecommendation } from '../localizedCopy';
 import { useEffect, useState } from 'react';
 import { request } from '../api';
 import { useT } from '../i18n';
@@ -16,7 +17,7 @@ export default function Report({ token, home }) {
     let ignore = false;
     request('/reports/' + encodeURIComponent(token)).then(
       (report) => { if (!ignore) setState({ report }); },
-      (error) => { if (!ignore) setState({ error: error.message }); },
+      (error) => { if (!ignore) setState({ error }); },
     );
     return () => { ignore = true; };
   }, [token]);
@@ -29,7 +30,7 @@ export default function Report({ token, home }) {
         {report && <p>{report.vehicle.make} {report.vehicle.model}</p>}
         {report?.technician && <p className="hint">{t('inspected_by', { name: report.technician.name })}</p>}
       </div>
-      {error ? <p role="alert" className="feedback error">{error}</p> :
+      {error ? <p role="alert" className="feedback error">{localizedError(error, t)}</p> :
         !report ? (
           <section className="panel" role="status" aria-label={t('loading')}>
             <span className="skeleton skeleton-summary" />
@@ -42,7 +43,7 @@ export default function Report({ token, home }) {
                 <CarMap status={Object.fromEntries(report.tyres.map((tyre) => [tyre.code, tyre.depth?.status ?? 'unknown']))} />
                 <div>
                   <p className="intro-kicker">{t('recommendation')}</p>
-                  <p className={'headline ' + report.summary.worst_tyre_status}>{report.summary.headline}</p>
+                  <p className={'headline ' + report.summary.worst_tyre_status}>{reportRecommendation(report.tyres, t)}</p>
                   <a className="button" href={BOOKING_URL} target="_blank" rel="noopener noreferrer">{t('book_appointment')}</a>
                 </div>
               </div>
