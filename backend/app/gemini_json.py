@@ -54,7 +54,7 @@ def classify_body(image: bytes) -> dict:
     reply = ask_json(image, "image/jpeg", BODY_PROMPT, {
         "type": "OBJECT", "required": ["body_type", "color"], "properties": {
             "body_type": {"type": "STRING", "enum": list(BODY_TYPES)}, "color": {"type": "STRING", "enum": list(COLORS)}},
-    }, timeout=15)
+    }, timeout=8)  # va dentro de /confirm: si tarda, se usa hatchback
     if reply.get("body_type") not in BODY_TYPES:
         raise ValueError("Carrocería no reconocida.")
     return {"body_type": reply["body_type"], "color": reply.get("color") if reply.get("color") in COLORS else None}

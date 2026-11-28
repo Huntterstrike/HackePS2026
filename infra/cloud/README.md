@@ -71,3 +71,45 @@ gcloud run services update rodi-api --region=europe-west1 --project=gen-lang-cli
 `SA_DEL_JOB` necesita acceso a los tres secretos. Para comprobarlo: `gcloud run jobs execute rodi-tyre-worker --region=europe-west1 --wait` y en los registros debe salir `eric-tyres-v1 escuchando tyre_jobs…` y `cola vacía · N trabajos procesados · fin`. Sin `TYRE_JOB` en la API no se arranca nada y el worker puede correr en un portátil (`python -m ai.tyres.worker`).
 
 Los buckets, las migraciones SQL de Supabase y el workflow de n8n se gestionan por separado. Antes de automatizar las migraciones, registra el historial de la base compartida para distinguir los cambios ya aplicados de los pendientes.
+
+## Envío del informe en la nube (n8n) · `rodi-api`
+
+El envío (PDF + webhook a n8n) y el PDF de `send: false` se ejecutan en `BackgroundTasks`, **después** de responder. Con la CPU de Cloud Run asignada solo durante la petición (por defecto), esa tarea se congela y el envío se queda en `sending`.
+
+**Decisión (28/11): opción A, `--no-cpu-throttling`** (CPU siempre asignada mientras la instancia vive). Es un cambio de configuración, no de código, y cubre también la miniatura del flanco y el PDF. La opción B (hacer el envío dentro de la petición o en un Cloud Run Job) queda descartada para la demo: el PDF ya tarda ~1,3 s, pero n8n tarda varios segundos más y el front esperaría. Red de seguridad: un `sending` de más de 10 min pasa a `send_failed` (`timeout`) al leerlo, y el botón «Reenviar» lo relanza.
+
+1. Comprobar lo que hay (no cambia nada):
+
+```powershell
+gcloud run services describe rodi-api --region=europe-west1 --project=gen-lang-client-0696158655 --format="yaml(spec.template.metadata.annotations,spec.template.spec.containers[0].env)"
+```
+
+   Busca `run.googleapis.com/cpu-throttling: 'false'` y las variables `N8N_WEBHOOK_URL`, `N8N_SECRET`, `PUBLIC_BASE_URL`.
+
+2. Secreto de n8n en Secret Manager (el mismo valor que la credencial *Header Auth* `X-Rodi-Secret` de n8n y que `N8N_SECRET` del `.env`), con acceso para la identidad de `rodi-api`:
+
+```powershell
+gcloud secrets describe rodi-n8n-secret --project=gen-lang-client-0696158655
+```
+
+   Si no existe (pega el valor cuando lo pida, sin dejarlo en el historial):
+
+```powershell
+gcloud secrets create rodi-n8n-secret --replication-policy=automatic --data-file=- --project=gen-lang-client-0696158655
+gcloud secrets add-iam-policy-binding rodi-n8n-secret --member=serviceAccount:SA_DE_LA_API --role=roles/secretmanager.secretAccessor --project=gen-lang-client-0696158655
+```
+
+3. Variables, secreto y CPU en una sola revisión:
+
+```powershell
+gcloud run services update rodi-api --region=europe-west1 --project=gen-lang-client-0696158655 `
+  --no-cpu-throttling `
+  --update-env-vars=N8N_WEBHOOK_URL=https://hackepsrodi.app.n8n.cloud/webhook/rodi-report,PUBLIC_BASE_URL=https://rodi-vision.web.app `
+  --update-secrets=N8N_SECRET=rodi-n8n-secret:latest
+```
+
+   Opcionales: `TELEGRAM_DEFAULT_CHAT_ID` (chat de la demo si el cliente no tiene), `REPORTS_BUCKET` (`reports`), `PDF_URL_TTL` (`604800`). Se añaden a `--update-env-vars` separados por comas.
+
+4. Comprobar: `gcloud run services describe …` otra vez y una inspección de prueba con `POST /api/v1/vehicles/{plate}/send`; `delivery.status` debe pasar de `sending` a `sent` en unos segundos.
+
+El CI (`.github/workflows/deploy.yml`) solo cambia la imagen: no pisa estas variables ni la CPU.
