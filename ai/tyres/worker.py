@@ -161,9 +161,56 @@ def handle_job(client, bucket_name: str, job: dict) -> None:
             pass
 
 
+def run(client, bucket_name: str, *, interval: float = 2.0, once: bool = False, drain: bool = False,
+        idle_polls: int = 2, max_seconds: float | None = None, reconnect=None) -> int:
+    """Bucle de la cola. Devuelve cuántos trabajos ha procesado.
+
+    - normal: escucha sin parar (portátil o servicio siempre encendido).
+    - once: como mucho un trabajo.
+    - drain: procesa hasta que la cola lleva `idle_polls` consultas vacías seguidas o se pasa de
+      `max_seconds`, y termina. Es el modo del Cloud Run Job: la API lo arranca al crear cada
+      trabajo de rueda (como el job del 360)."""
+    reconnect = reconnect or supabase_client
+    start = time.time()
+    errors, processed, idle, last_beat = 0, 0, 0, time.time()
+    while True:
+        try:
+            jobs = client.rpc("claim_tyre_job").execute().data
+            errors = 0
+        except Exception as exc:  # noqa: BLE001 — sin red o Supabase caído: reintenta
+            errors += 1
+            print(f"  sin conexión con la cola ({type(exc).__name__}); reintento en {interval} s", flush=True)
+            if errors >= RECONNECT_AFTER_ERRORS:
+                client, bucket_name = reconnect()  # conexión nueva: la anterior puede quedar rota
+                print("  conexión con Supabase recreada", flush=True)
+                errors = 0
+            jobs = []
+        if jobs:
+            handle_job(client, bucket_name, jobs[0])
+            processed, idle = processed + 1, 0
+        else:
+            idle += 1
+        if once:
+            if not jobs:
+                print("  no hay trabajos pendientes", flush=True)
+            return processed
+        if drain and (idle >= idle_polls or (max_seconds and time.time() - start >= max_seconds)):
+            print(f"  cola vacía · {processed} trabajos procesados · fin", flush=True)
+            return processed
+        if time.time() - last_beat >= HEARTBEAT_SECONDS:
+            print(f"  sigo escuchando · {processed} trabajos procesados · {time.strftime('%H:%M')}", flush=True)
+            last_beat = time.time()
+        if not jobs:
+            time.sleep(interval)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Worker de neumáticos para la cola tyre_jobs")
     parser.add_argument("--once", action="store_true", help="procesa como mucho un trabajo y sale")
+    parser.add_argument("--drain", action="store_true",
+                        help="procesa lo pendiente y termina (modo Cloud Run Job)")
+    parser.add_argument("--max-seconds", type=float, default=540,
+                        help="con --drain: tiempo máximo antes de salir (el job corta a los 600 s)")
     parser.add_argument("--interval", type=float, default=2.0, help="segundos entre consultas a la cola")
     parser.add_argument("--local", nargs="+", type=Path, metavar="FOTO",
                         help="flanco [banda]: procesa fotos locales y muestra el resultado, sin tocar la cola")
@@ -180,31 +227,9 @@ def main(argv: list[str] | None = None) -> int:
 
     client, bucket_name = supabase_client()
     print(f"{WORKER_NAME} escuchando tyre_jobs…", flush=True)
-    errors, processed, last_beat = 0, 0, time.time()
-    while True:
-        try:
-            jobs = client.rpc("claim_tyre_job").execute().data
-            errors = 0
-        except Exception as exc:  # noqa: BLE001 — sin red o Supabase caído: reintenta
-            errors += 1
-            print(f"  sin conexión con la cola ({type(exc).__name__}); reintento en {args.interval} s", flush=True)
-            if errors >= RECONNECT_AFTER_ERRORS:
-                client, bucket_name = supabase_client()  # conexión nueva: la anterior puede quedar rota
-                print("  conexión con Supabase recreada", flush=True)
-                errors = 0
-            jobs = []
-        if jobs:
-            handle_job(client, bucket_name, jobs[0])
-            processed += 1
-        elif args.once:
-            print("  no hay trabajos pendientes", flush=True)
-        if args.once:
-            return 0
-        if time.time() - last_beat >= HEARTBEAT_SECONDS:
-            print(f"  sigo escuchando · {processed} trabajos procesados · {time.strftime('%H:%M')}", flush=True)
-            last_beat = time.time()
-        if not jobs:
-            time.sleep(args.interval)
+    run(client, bucket_name, interval=args.interval, once=args.once, drain=args.drain,
+        max_seconds=args.max_seconds if args.drain else None)
+    return 0
 
 
 if __name__ == "__main__":

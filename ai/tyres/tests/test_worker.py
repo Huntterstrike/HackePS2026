@@ -13,6 +13,41 @@ def test_codigo_comparable_sin_dot():
     assert code_from_spec(TyreSpec()) is None
 
 
+class FakeQueue:
+    """Cola falsa: devuelve los trabajos de la lista y luego vacío."""
+
+    def __init__(self, jobs):
+        self.jobs = list(jobs)
+
+    def rpc(self, name, params=None):
+        queue = self
+
+        class Call:
+            def execute(self):
+                class Response:
+                    data = [queue.jobs.pop(0)] if name == "claim_tyre_job" and queue.jobs else []
+                return Response()
+        return Call()
+
+
+def test_modo_drain_procesa_lo_pendiente_y_termina(monkeypatch):
+    from ai.tyres import worker
+
+    handled = []
+    monkeypatch.setattr(worker, "handle_job", lambda client, bucket, job: handled.append(job["id"]))
+    monkeypatch.setattr(worker.time, "sleep", lambda s: None)
+    processed = worker.run(FakeQueue([{"id": "a"}, {"id": "b"}]), "tyre-images", drain=True, idle_polls=2)
+    assert processed == 2 and handled == ["a", "b"]
+
+
+def test_modo_drain_sale_aunque_la_cola_no_se_vacie(monkeypatch):
+    from ai.tyres import worker
+
+    monkeypatch.setattr(worker, "handle_job", lambda client, bucket, job: None)
+    monkeypatch.setattr(worker.time, "sleep", lambda s: None)
+    assert worker.run(FakeQueue([{"id": str(i)} for i in range(100)]), "b", drain=True, max_seconds=-1) == 1
+
+
 def test_foto_rota_no_falla_el_trabajo(tmp_path):
     # Trabajo real de 1234ABC: flanco y banda eran JPEG de 4 bytes (FF D8 FF D9).
     from ai.tyres.worker import process_files
