@@ -13,6 +13,7 @@ from ai.vehicle360.refine import refine_run
 from ai.vehicle360.scan import infer_video
 from backend.app import config
 from backend.app.common import db, first
+from backend.app.gemini import review_walkaround
 from backend.app.walkaround import bucket, job_update, timestamp
 
 
@@ -86,8 +87,13 @@ def run(inspection_id, video_id):
             source = root / Path(video["storage_path"]).name
             source.write_bytes(bucket().download(video["storage_path"]))
             refined, result = analyze(source, root)
-            damages = prepare_damages(result, refined / "frames", video["storage_path"].rsplit("/", 1)[0])
-        job_update(inspection_id, {**video, "analysis_status": "done", "updated_at": timestamp()},
+            frames = refined / "frames"
+            damages = prepare_damages(result, frames, video["storage_path"].rsplit("/", 1)[0])
+            reviews, gemini_status = review_walkaround(result["damages"] + result["review_only"], frames)
+            for damage in damages:
+                if damage["id"] in reviews:
+                    damage["gemini_review"] = reviews[damage["id"]]
+        job_update(inspection_id, {**video, "analysis_status": "done", "gemini_status": gemini_status, "updated_at": timestamp()},
                    "analysing", damages=damages)
     except Exception:
         logging.exception("Video analysis failed (%s).", video_id)
