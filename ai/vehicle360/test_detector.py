@@ -184,13 +184,32 @@ class VideoDetectionTests(TestCase):
         from ai.vehicle360.gemini_review import validate_reply
 
         candidates = {"scratch-a": {"a1", "a2"}, "scratch-b": {"b1"}}
-        reply = {"summary": "Dues marques.", "reviews": [
+        reply = {"reviews": [
             {"candidate_id": "scratch-a", "decision": "visible", "part": "rear_bumper",
-             "type": "scratch", "description": "Ratllada visible.", "view_ids": ["a2"]},
-            {"candidate_id": "scratch-b", "decision": "uncertain", "part": "", "type": "",
-             "description": "Imatge poc clara.", "view_ids": ["b1"]},
+             "type": "scratch", "location": "near_wheel_arch", "view_ids": ["a2"]},
+            {"candidate_id": "scratch-b", "decision": "uncertain", "part": "unknown", "type": "unknown",
+             "location": "unknown", "view_ids": ["b1"]},
         ]}
-        self.assertEqual(validate_reply(reply, candidates), reply)
+        result = validate_reply(reply, candidates)
+        self.assertEqual(result["reviews"][0]["description"],
+                         "Ratllada visible al para-xocs posterior, prop del pas de roda.")
+        self.assertEqual(result["reviews"][1]["description"], "Cal revisar aquesta zona manualment.")
+        reply["reviews"][0]["type"] = "perforació"
+        with self.assertRaises(ValueError):
+            validate_reply(reply, candidates)
+        reply["reviews"][0]["type"] = "scratch"
         reply["reviews"][0]["view_ids"] = ["b1"]
         with self.assertRaises(ValueError):
             validate_reply(reply, candidates)
+
+    def test_gemini_discard_needs_two_cited_views(self):
+        from ai.vehicle360.gemini_review import validate_reply
+
+        row = {"candidate_id": "mark", "decision": "discarded", "part": "rear_window",
+               "type": "unknown", "location": "unknown", "view_ids": ["one"]}
+        result = validate_reply({"reviews": [row]}, {"mark": {"one", "two"}})["reviews"][0]
+        self.assertEqual(result["decision"], "uncertain")
+        self.assertEqual(result["gemini_decision"], "discarded")
+        row["view_ids"] = ["one", "two"]
+        result = validate_reply({"reviews": [row]}, {"mark": {"one", "two"}})["reviews"][0]
+        self.assertEqual(result["decision"], "discarded")

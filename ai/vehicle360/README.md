@@ -141,9 +141,14 @@ python -m ai.vehicle360.gemini_review data/raw/vehicle360/gemini-pilot/manifest.
 python -m ai.vehicle360.gemini_review data/raw/vehicle360/gemini-pilot/manifest.json --output data/raw/vehicle360/gemini-pilot/review.json
 ```
 
-La resposta conté un resum i una decisió per candidat (`visible`, `discarded`
-o `uncertain`) amb la descripció i els identificadors de les vistes. Les
-decisions són propostes per a la revisió del mecànic.
+Gemini retorna una decisió per candidat (`visible`, `discarded` o
+`uncertain`), peça, tipus, ubicació i vistes. Peça, tipus i ubicació
+admeten `unknown`. El programa valida els valors, comprova que cada vista
+pertanyi al candidat i genera localment els recomptes i la descripció amb
+una plantilla en català. Quan Gemini proposa un descart amb una sola
+vista, el programa el conserva com a `uncertain`. El valor original queda
+a `gemini_decision`. Les decisions són propostes per a la revisió del
+mecànic.
 
 ## Resultats
 
