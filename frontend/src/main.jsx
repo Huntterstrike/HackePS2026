@@ -21,7 +21,13 @@ function save(key, value) {
 
 // El técnico dura lo que la pestaña: al cerrarla hay que volver a pasar la tarjeta.
 function loadTechnician() {
-  try { return JSON.parse(sessionStorage.getItem('technician')); } catch { return null; }
+  // Las sesiones guardadas antes de añadir `since` no tienen los datos de la tarjeta: se vuelve a pedir el login.
+  try {
+    const technician = JSON.parse(sessionStorage.getItem('technician'));
+    return technician?.since ? technician : null;
+  } catch {
+    return null;
+  }
 }
 
 // Raíz: idioma, tema, sesión (Auth0 + tarjeta NFC) y elección de página según la URL.
@@ -39,9 +45,12 @@ function App() {
   // En el render, para que la primera petición ya lleve la sesión.
   setSession(technician, auth?.isAuthenticated ? () => auth.getAccessTokenSilently() : null);
 
-  // Foto y email salen del perfil de Auth0 (ID token); sin Auth0, la tarjeta muestra las iniciales.
+  // La foto sale del perfil de Auth0 (ID token). Si el nombre es el email (usuarios con contraseña),
+  // se muestra el nombre de usuario; sin Auth0, la tarjeta pone las iniciales.
   function login(tech) {
-    setTech({ ...tech, picture: auth?.user?.picture, email: auth?.user?.email, since: new Date().toISOString() });
+    const username = tech.username ?? auth?.user?.nickname;
+    const name = !tech.name || tech.name.includes('@') ? username.charAt(0).toUpperCase() + username.slice(1) : tech.name;
+    setTech({ ...tech, name, username, picture: auth?.user?.picture, since: new Date().toISOString() });
   }
 
   function logout() {

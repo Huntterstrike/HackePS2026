@@ -61,8 +61,8 @@ El técnico se identifica al abrir la app acercando su tarjeta NFC al móvil, o 
 
 | Método y ruta | Entrada | Salida |
 | --- | --- | --- |
-| `POST /api/v1/auth/nfc` | `{uid: "04:60:50:b0:8f:61:80"}` | `200 {technician: {id, name, role, workshop}}` o `401` |
-| `POST /api/v1/auth/pin` | `{pin: "1234"}` | `200 {technician: {id, name, role, workshop}}` o `401` |
+| `POST /api/v1/auth/nfc` | `{uid: "04:60:50:b0:8f:61:80"}` | `200 {technician: {id, name, username, employee_id, role, workshop}}` o `401` |
+| `POST /api/v1/auth/pin` | `{pin: "1234"}` | `200 {technician: {id, name, username, employee_id, role, workshop}}` o `401` |
 
 Mientras no esté Auth0, el frontend envía la cabecera `X-Technician-Id` en cada petición y el backend la guarda en `Inspection.technician = {id, name}`. El informe público incluye `technician: {name}`.
 

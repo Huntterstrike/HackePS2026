@@ -9,7 +9,7 @@ const customers = {
 };
 // Técnicos de la demo. El UID es el número de serie de la tarjeta NFC tal como lo da Web NFC.
 const technicians = [
-  { id: 'tec_1', name: 'Gaizka', role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
+  { id: 'tec_1', name: 'Gaizka', username: 'gaizka', employee_id: 'RV-0427', role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
 ];
 const inspections = {};
 let technician = null; // el que envía api.js en cada petición
@@ -120,8 +120,8 @@ const routes = [
 
 function identify(match) {
   const found = technicians.find(match) ?? fail('Tarjeta o PIN no reconocidos.');
-  const { id, name, role, workshop } = found;
-  return { technician: { id, name, role, workshop } };
+  const { id, name, username, employee_id, role, workshop } = found;
+  return { technician: { id, name, username, employee_id, role, workshop } };
 }
 
 // Claims que la Action de Auth0 añade al access token (docs/CONTRATO.md). Solo se lee, no se verifica la firma.
@@ -131,12 +131,25 @@ function claims(token) {
   return JSON.parse(decodeURIComponent(escape(atob(payload))));
 }
 
+// Nº de empleado con formato interno (RV-1234) estable por usuario, si Auth0 no trae app_metadata.employee_id.
+function internalId(sub) {
+  const hash = [...sub].reduce((total, char) => (total * 31 + char.charCodeAt(0)) % 9000, 7);
+  return 'RV-' + (1000 + hash);
+}
+
 // Con Auth0, la tarjeta tiene que ser la del usuario que ha iniciado sesión.
 function identifyWithAuth0(token, uid) {
   const user = claims(token);
   if (!user[CLAIM + 'nfc_uid']) fail('Tu usuario de Auth0 no tiene tarjeta asociada (falta app_metadata.nfc_uid o la Action).');
   if (user[CLAIM + 'nfc_uid'] !== uid.toLowerCase()) fail('Esta tarjeta no es la de tu usuario.');
-  return { technician: { id: user.sub, name: user[CLAIM + 'name'] ?? user.sub, role: user[CLAIM + 'role'], workshop: 'RODI Lleida' } };
+  return { technician: {
+    id: user.sub,
+    name: user[CLAIM + 'name'],
+    username: user[CLAIM + 'username'],
+    employee_id: user[CLAIM + 'employee_id'] ?? internalId(user.sub),
+    role: user[CLAIM + 'role'],
+    workshop: 'RODI Lleida',
+  } };
 }
 
 export async function mockRequest(path, { method = 'GET', body, technician: current, token } = {}) {
