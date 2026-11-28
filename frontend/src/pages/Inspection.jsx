@@ -32,7 +32,8 @@ function remember(value) {
 }
 // Desde la lista de hoy: retoma la inspección de esa matrícula (la revisión si ya está lista).
 export function resumeInspection(item) {
-  remember({ plate: item.plate, country: item.country, step: item.status === 'ready_for_review' ? REVIEW_STEP : 1, briefed: true });
+  remember({ plate: item.plate, country: item.country, step: item.status === 'ready_for_review' ? REVIEW_STEP : 1,
+    briefed: true, confirmedId: item.report_url ? item.id : undefined });
 }
 
 // Tras recargar no hay previsualizaciones: se marcan como hechas las fotos y el vídeo que ya tiene el backend.
@@ -72,7 +73,13 @@ export default function Inspection() {
   useEffect(() => {
     const saved = savedInspection();
     if (!saved) return;
-    request('/vehicles/' + encodeURIComponent(saved.plate) + '/inspection')
+    const read = saved.confirmedId
+      ? request('/inspections/' + encodeURIComponent(saved.confirmedId) + '/email').then((report) => ({
+          id: saved.confirmedId, status: 'confirmed', video: null, tyres: [], history: [],
+          vehicle: { plate: saved.plate, country: saved.country }, report, delivery: report.delivery,
+        }))
+      : request('/vehicles/' + encodeURIComponent(saved.plate) + '/inspection');
+    read
       .then((value) => {
         setInspection(value);
         setSlots(slotsFrom(value));
@@ -210,7 +217,7 @@ export default function Inspection() {
   } else if (!inspection) {
     content = <VehicleForm busy={busy} lookup={lookup} create={create} />;
   } else if (inspection.status === 'confirmed') {
-    content = <ConfirmedStep reportUrl={inspection.report.public_url} />;
+    content = <ConfirmedStep inspectionId={inspection.id} reportUrl={inspection.report.public_url} initialDelivery={inspection.delivery} />;
   } else if (!briefed) {
     content = <SteeringNotice onContinue={() => { setStep(Math.max(step, 1)); setBriefed(true); }} />;
   } else if (step < VIDEO_STEP) {

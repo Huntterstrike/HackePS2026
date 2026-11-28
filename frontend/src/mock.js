@@ -45,10 +45,31 @@ const ANALYSIS_MS = 1500;
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Mapa de calor como anchor_wear_map de ai/tyres/tread_ai.py: 4 × 6, columnas de interior a exterior.
+const wear = (mm) => Math.min(Math.max((8 - mm) / (8 - 1.6), 0), 1);
+function wearPattern(inner, center, outer) {
+  const d = 0.8;
+  if (Math.max(inner, center, outer) - Math.min(inner, center, outer) < d) return 'uniform';
+  if (center <= Math.min(inner, outer) - d) return 'center';
+  if (Math.max(inner, outer) <= center - d) return 'both_edges';
+  if (inner <= outer - d) return 'inner_edge';
+  if (outer <= inner - d) return 'outer_edge';
+  return 'patchy';
+}
+function wearMap(inner, center, outer) {
+  const row = Array.from({ length: 6 }, (_, col) => {
+    const t = col / 5;
+    return Math.round(wear(t <= 0.5 ? inner + (center - inner) * t * 2 : center + (outer - center) * (t - 0.5) * 2) * 100) / 100;
+  });
+  return { rows: 4, cols: 6, values: Array.from({ length: 4 }, () => [...row]), source: 'caliper', tyre_bbox: [0, 0, 1, 1],
+    wear_pattern: wearPattern(inner, center, outer), warnings: [] };
+}
+
 function tread([inner_mm, center_mm, outer_mm]) {
   const min_mm = Math.min(inner_mm, center_mm, outer_mm);
   const status = min_mm < 1.6 ? 'illegal' : min_mm < 3 ? 'replace' : min_mm < 4 ? 'plan' : 'ok';
-  return { inner_mm, center_mm, outer_mm, min_mm, status };
+  const wear_map = wearMap(inner_mm, center_mm, outer_mm);
+  return { inner_mm, center_mm, outer_mm, min_mm, status, wear_pattern: wear_map.wear_pattern, wear_map };
 }
 
 // Igual que report_summary del backend (backend/app/rules.py): recomendación por eje.
@@ -76,7 +97,7 @@ const examples = [
 ];
 reports.set('demo-4821KLM', {
   vehicle: { make: 'Renault', model: 'Clio', color: 'blue', body_type: 'hatchback' }, // carrocería: en el backend la decide Gemini con el vídeo
-  tyres: [['di', [5.1, 5.4, 5.2]], ['dd', [4.9, 5.2, 5.0]], ['ti', [2.4, 2.9, 2.6]], ['td', [2.6, 3.0, 2.8]]]
+  tyres: [['di', [5.1, 5.4, 5.2]], ['dd', [4.9, 6.2, 5.0]], ['ti', [2.1, 3.4, 2.3]], ['td', [2.0, 3.1, 3.3]]]
     .map(([code, depth]) => ({ code, depth: tread(depth) })),
   // Daños de ejemplo para el coche 3D del informe (en el backend, las capturas llegan firmadas en evidence.url).
   damages: [
@@ -244,6 +265,13 @@ function identifyWithAuth0(token, uid) {
 export async function mockRequest(path, { method = 'GET', body, technician: current, token } = {}) {
   await wait(300);
   technician = current;
+  const emailRoute = path.match(/^\/inspections\/([^/]+)\/email$/);
+  if (emailRoute) {
+    const inspection = Object.values(inspections).find((item) => item.id === emailRoute[1] && item.status === 'confirmed');
+    if (!inspection) fail('No se encontró el informe de esta inspección.', 404);
+    if (method === 'POST') inspection.delivery = { status: 'sent', channel: 'email' };
+    return { ...inspection.report, delivery: inspection.delivery };
+  }
   if (path === '/auth/nfc') {
     return token ? identifyWithAuth0(token, body.uid) : identify((item) => item.nfc_uid === body.uid.toLowerCase());
   }

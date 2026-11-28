@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from secrets import token_urlsafe
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, Header, Request, Response, UploadFile
 from fastapi.encoders import jsonable_encoder
@@ -597,6 +598,10 @@ def confirm(plate: str, payload: ConfirmInspection, background_tasks: Background
         # Cada daño lleva su primera captura (`evidence`) para el modelo 3D y el PDF.
         damages = report_damages(row["damages"])
         tyres = [report_tyre(tyre) for tyre in view["tyres"]]
+        # Foto de la banda de cada rueda, para el mapa de calor del informe interactivo (se firma al abrirlo).
+        treads = {photo["code"]: photo["image_path"] for photo in db().table("inspection_photos")
+                  .select("code,image_path").eq("inspection_id", row["id"]).eq("view", "tread").execute().data}
+        tyres = [{**tyre, "tread_photo": treads.get(tyre["code"])} for tyre in tyres]
         video_status = view["video"]["analysis_status"]
         wet = bool(view["conditions"].get("wet"))
         summary = report_summary(tyres, damages, view["customer_threshold_mm"])
@@ -636,6 +641,32 @@ def resend(plate: str, background_tasks: BackgroundTasks):
     return confirm_response(row)
 
 
+def confirmed_for_operator(inspection_id, request):
+    row = first(db().table("inspections").select("*").eq("id", str(inspection_id)).limit(1).execute().data)
+    technician = (row or {}).get("technician") or {}
+    subject = getattr(request.state, "auth_subject", None)
+    owner = technician.get("auth_subject")
+    if config.REQUIRE_AUTH0 and not owner and technician.get("id"):
+        matched = first(db().table("technicians").select("id").eq("auth0_sub", subject).limit(1).execute().data)
+        if matched and matched["id"] == technician["id"]:
+            owner = subject
+    if not row or row["status"] != "confirmed" or (config.REQUIRE_AUTH0 and (not subject or subject != owner)):
+        fail(404, "inspection_not_found", "No se encontró el informe de esta inspección.")
+    return row
+
+
+@router.get("/inspections/{inspection_id}/email")
+def read_report_email(inspection_id: UUID, request: Request):
+    return confirm_response(confirmed_for_operator(inspection_id, request))
+
+
+@router.post("/inspections/{inspection_id}/email", status_code=202)
+def send_report_email(inspection_id: UUID, request: Request, background_tasks: BackgroundTasks):
+    row = confirmed_for_operator(inspection_id, request)
+    row["delivery"] = request_delivery(row, background_tasks, email_only=True)
+    return confirm_response(row)
+
+
 @router.get("/reports/{token}")
 def get_report(token: str):
     row = first(db().table("inspections").select("report").eq("report_token", token).limit(1).execute().data)
@@ -656,6 +687,17 @@ def get_report(token: str):
          if damage.get("evidence") else None}
         for damage in report.get("damages", [])
     ]
+    # Fotos de banda (bucket de neumáticos) para el mapa de calor: misma idea, sin la ruta interna.
+    tread_paths = sorted({tyre["tread_photo"] for tyre in report.get("tyres", []) if tyre.get("tread_photo")})
+    tread_urls = {}
+    if tread_paths:
+        try:
+            tread_urls = {item["path"]: item.get("signedURL") or item.get("signedUrl") for item in
+                          db().storage.from_(config.TYRE_BUCKET).create_signed_urls(tread_paths, config.SIGNED_URL_TTL)}
+        except StorageApiError:
+            tread_urls = {}
+    report["tyres"] = [{**{key: value for key, value in tyre.items() if key != "tread_photo"},
+                        "tread_photo_url": tread_urls.get(tyre.get("tread_photo"))} for tyre in report.get("tyres", [])]
     return report
 
 
