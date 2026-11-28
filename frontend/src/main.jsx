@@ -5,7 +5,7 @@ import { setSession } from './api';
 import { LangContext, initialLang } from './i18n';
 import Shell from './components/common/Shell';
 import Home from './pages/Home';
-import Inspection from './pages/Inspection';
+import Inspection, { forgetInspection, savedInspection } from './pages/Inspection';
 import Login from './pages/Login';
 import Report from './pages/Report';
 import './styles/theme.css';
@@ -39,7 +39,7 @@ function App() {
   const [lang, setLang] = useState(initialLang);
   const [theme, setTheme] = useState(document.documentElement.dataset.theme); // lo fija index.html antes de pintar
   const [technician, setTech] = useState(loadTechnician);
-  const [inspecting, setInspecting] = useState(false);
+  const [inspecting, setInspecting] = useState(() => Boolean(savedInspection())); // retoma tras recargar
   useEffect(() => { document.documentElement.lang = lang; save('lang', lang); }, [lang]);
   useEffect(() => { document.documentElement.dataset.theme = theme; save('theme', theme); }, [theme]);
   useEffect(() => {
@@ -59,6 +59,7 @@ function App() {
   function logout() {
     setTech(null);
     setInspecting(false);
+    forgetInspection();
     auth?.logout({ logoutParams: { returnTo: window.location.origin } });
   }
 

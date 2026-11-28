@@ -11,7 +11,9 @@ const customers = {
 const technicians = [
   { id: 'tec_1', name: 'Gaizka', username: 'gaizka', employee_id: 'RV-0427', role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
 ];
-const inspections = {};
+// Las inspecciones se guardan en sessionStorage para que el plan B aguante una recarga de la página.
+const inspections = (() => { try { return JSON.parse(sessionStorage.getItem('mock-inspections')) ?? {}; } catch { return {}; } })();
+const persist = () => { try { sessionStorage.setItem('mock-inspections', JSON.stringify(inspections)); } catch {} };
 let technician = null; // el que envía api.js en cada petición
 // Los informes se guardan en localStorage porque abrir /r/{token} recarga la página.
 const reports = {
@@ -49,14 +51,28 @@ function refreshStatus(inspection) {
   if (done && inspection.status === 'draft') inspection.status = 'ready_for_review';
 }
 
-// Simula que el backend termina de analizar un rato después de recibir el archivo.
-function analyse(inspection, target, apply) {
+// Simula que el backend termina de analizar un rato después de recibir el archivo: se apunta cuándo
+// estará listo y `settle` lo resuelve en la siguiente consulta (sin temporizadores, aguanta recargas).
+function analyse(target) {
   target.analysis_status = 'analysing';
-  setTimeout(() => {
-    apply();
-    target.analysis_status = 'done';
-    refreshStatus(inspection);
-  }, ANALYSIS_MS);
+  target.ready_at = Date.now() + ANALYSIS_MS;
+}
+
+function settle(inspection) {
+  const due = (target) => target?.analysis_status === 'analysing' && target.ready_at <= Date.now();
+  for (const tyre of inspection.tyres.filter(due)) {
+    tyre.spec = { raw_text: '205/55 R16 91V DOT 3423' };
+    tyre.depth = tread(depths[tyre.code]);
+    tyre.analysis_status = 'done';
+  }
+  if (due(inspection.video)) {
+    inspection.damages = [{
+      id: 'dmg_example', part: 'front_bumper', type: 'scratch', severity: 'low',
+      description: 'Rayadura en el parachoques delantero', confidence: 0.81, confirmed: false,
+    }];
+    inspection.video.analysis_status = 'done';
+  }
+  refreshStatus(inspection);
 }
 
 function fail(message) {
@@ -83,28 +99,16 @@ const routes = [
     return inspections[plate];
   }],
   ['GET', /^\/vehicles\/([^/]+)\/inspection$/, (inspection) => inspection],
-  ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)$/, (inspection, body, code) => {
-    const view = body.get('view');
-    if (!['sidewall', 'tread'].includes(view)) fail('Falta indicar la vista de la foto (sidewall o tread).');
+  ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/(sidewall|tread)$/, (inspection, _, code, view) => {
     const tyre = inspection.tyres.find((item) => item.code === code);
     const photo = { id: crypto.randomUUID(), url: null };
     tyre.photos[view] = photo;
-    if (tyre.photos.sidewall && tyre.photos.tread) {
-      analyse(inspection, tyre, () => {
-        tyre.spec = { raw_text: '205/55 R16 91V DOT 3423' };
-        tyre.depth = tread(depths[code]);
-      });
-    }
+    if (tyre.photos.sidewall && tyre.photos.tread) analyse(tyre);
     return { photo_id: photo.id };
   }],
   ['POST', /^\/vehicles\/([^/]+)\/video$/, (inspection) => {
     inspection.video = { id: crypto.randomUUID(), analysis_status: 'pending' };
-    analyse(inspection, inspection.video, () => {
-      inspection.damages = [{
-        id: 'dmg_example', part: 'front_bumper', type: 'scratch', severity: 'low',
-        description: 'Rayadura en el parachoques delantero', confidence: 0.81, confirmed: false,
-      }];
-    });
+    analyse(inspection.video);
     return { video_id: inspection.video.id };
   }],
   ['PATCH', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)$/, (inspection, { depth }, code) => {
@@ -189,9 +193,17 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
   for (const [verb, pattern, handler] of routes) {
     const match = path.match(pattern);
     if (verb !== method || !match) continue;
-    if (verb === 'POST' && match[0] === '/inspections') return structuredClone(handler(null, body));
+    if (verb === 'POST' && match[0] === '/inspections') {
+      const created = handler(null, body);
+      persist();
+      return structuredClone(created);
+    }
     const inspection = inspections[decodeURIComponent(match[1])] ?? fail('No hay inspección abierta para esa matrícula.');
-    return structuredClone(handler(inspection, body, match[2]));
+    settle(inspection);
+    const result = handler(inspection, body, match[2], match[3]);
+    settle(inspection);
+    persist();
+    return structuredClone(result);
   }
   fail('Ruta no implementada en el mock: ' + method + ' ' + path);
 }

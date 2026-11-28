@@ -359,3 +359,11 @@ a.inspection-row:hover .row-main strong { text-decoration: underline; }
 .loader-overlay .tyre-spin { width: 7.5rem; height: 7.5rem; }
 .loader-overlay p { font-size: 1.15rem; }
 .ready-note { margin-top: 1rem; padding: .75rem 1rem; border-radius: var(--radius); background: var(--ok-bg); color: var(--ok); font-weight: 600; }
+
+/* Grabación de la vuelta 360° dentro de la app. */
+.record-hint { position: absolute; top: calc(1rem + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: max-content; max-width: 90vw; padding: .5rem .9rem; border-radius: 2rem; background: #000a; color: #fff; font-weight: 700; text-align: center; }
+.rec { display: inline-flex; align-items: center; gap: .5rem; font-variant-numeric: tabular-nums; font-size: 1.2rem; }
+.rec-dot { width: .8rem; height: .8rem; border-radius: 50%; background: #e5322b; animation: ring 1s ease-in-out infinite; }
+@keyframes ring { 50% { opacity: .3; } }
+.shutter.record, .shutter.record:not(:disabled):hover { background: #e5322b; }
+.shutter.record.recording { border-radius: 1rem; transform: scale(.8); }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { request } from '../api';
 import { useT } from '../i18n';
+import TyreLoader from '../components/common/TyreLoader';
 import ConfirmedStep from '../components/inspection/ConfirmedStep';
 import Progress from '../components/inspection/Progress';
 import ReviewStep from '../components/inspection/ReviewStep';
@@ -16,6 +17,31 @@ const codes = ['di', 'dd', 'ti', 'td'];
 const VIDEO_STEP = 5;
 const TOTAL_STEPS = 7;
 
+// La inspección en curso se guarda en sessionStorage: si Chrome recarga la página (p. ej. al volver
+// de otra app), se retoma en el mismo paso en lugar de volver al inicio.
+const SAVED = 'inspection';
+export function savedInspection() {
+  try { return JSON.parse(sessionStorage.getItem(SAVED)); } catch { return null; }
+}
+export function forgetInspection() {
+  try { sessionStorage.removeItem(SAVED); } catch {}
+}
+function remember(value) {
+  try { sessionStorage.setItem(SAVED, JSON.stringify(value)); } catch {}
+}
+
+// Tras recargar no hay previsualizaciones: se marcan como hechas las fotos y el vídeo que ya tiene el backend.
+function slotsFrom(inspection) {
+  const slots = {};
+  for (const tyre of inspection.tyres) {
+    for (const view of ['sidewall', 'tread']) {
+      if (tyre.photos?.[view] || tyre.analysis_status !== 'pending') slots['tyre-' + tyre.code + '-' + view] = { state: 'done' };
+    }
+  }
+  if (inspection.video) slots.video = { state: 'done' };
+  return slots;
+}
+
 // Página del mecánico: guarda el estado de la inspección y decide qué paso se ve.
 export default function Inspection() {
   const { t } = useT();
@@ -26,9 +52,32 @@ export default function Inspection() {
   const [slots, setSlots] = useState({}); // archivo elegido por hueco: { tyre1: { preview, state }, video: … }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [resuming, setResuming] = useState(() => Boolean(savedInspection()));
   // Contrato v2: todo cuelga de la matrícula (docs/CONTRATO.md).
   const base = inspection && '/vehicles/' + encodeURIComponent(inspection.vehicle.plate);
   const reload = async () => setInspection(await request(base + '/inspection'));
+
+  // Retoma la inspección guardada al montar.
+  useEffect(() => {
+    const saved = savedInspection();
+    if (!saved) return;
+    request('/vehicles/' + encodeURIComponent(saved.plate) + '/inspection')
+      .then((value) => {
+        setInspection(value);
+        setSlots(slotsFrom(value));
+        setStep(saved.step);
+        setBriefed(saved.briefed);
+      })
+      .catch(forgetInspection)
+      .finally(() => setResuming(false));
+  }, []);
+
+  // Guarda dónde vamos; al confirmar (o sin inspección) se olvida.
+  useEffect(() => {
+    if (resuming) return;
+    if (!inspection || inspection.status === 'confirmed') forgetInspection();
+    else remember({ plate: inspection.vehicle.plate, step, briefed });
+  }, [inspection?.vehicle.plate, inspection?.status, step, briefed, resuming]);
 
   // El backend analiza en segundo plano: consultamos hasta que la inspección esté lista para revisar.
   useEffect(() => {
@@ -64,7 +113,7 @@ export default function Inspection() {
   }
 
   // Cada archivo se sube al momento sin bloquear la pantalla; el análisis llega después por polling.
-  async function upload(key, suffix, file, fields = {}) {
+  async function upload(key, suffix, file) {
     const preview = URL.createObjectURL(file);
     const setSlot = (state) => setSlots((current) => ({ ...current, [key]: { preview, state } }));
     setSlots((current) => {
@@ -73,7 +122,6 @@ export default function Inspection() {
     });
     const data = new FormData();
     data.set('file', file);
-    for (const [name, value] of Object.entries(fields)) data.set(name, value);
     try {
       await request(base + suffix, { method: 'POST', body: data });
       setSlot('done');
@@ -87,7 +135,9 @@ export default function Inspection() {
   const next = () => { setDirection('forward'); setStep(step + 1); };
 
   let content;
-  if (!inspection) {
+  if (resuming) {
+    content = <TyreLoader label={t('resuming')} />;
+  } else if (!inspection) {
     content = <VehicleForm busy={busy} create={create} />;
   } else if (inspection.status === 'confirmed') {
     content = <ConfirmedStep reportUrl={inspection.report.public_url} />;

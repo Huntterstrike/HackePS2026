@@ -10,7 +10,7 @@ Flujo acordado por el equipo: el mecánico solo introduce la matrícula, porque 
 
 **Pendiente en el backend** (el frontend y el mock ya lo usan):
 
-- Dos fotos por rueda: el campo `view` (`sidewall` o `tread`) de `POST /vehicles/{plate}/tyres/{code}`. Ahora el backend acepta una foto por rueda e ignora `view`, así que la segunda sustituye a la primera.
+- Dos fotos por rueda en dos rutas: `POST /vehicles/{plate}/tyres/{code}/sidewall` y `…/tread`. El backend solo tiene `POST /vehicles/{plate}/tyres/{code}` (una foto), así que **ahora las fotos del frontend dan 404** contra el backend real.
 - `GET /inspections`: la lista de las inspecciones de hoy para la pantalla de inicio.
 - `username`, `employee_id` y `workshop` en la respuesta de `/auth/nfc` y `/auth/pin`, para la tarjeta técnica.
 
@@ -30,8 +30,9 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 | `POST /api/v1/inspections` | `{plate}` | `201 Inspection` (abre la inspección de esa matrícula y la rellena con la ficha del cliente) |
 | `GET /api/v1/inspections` | — | `200 [{id, plate, make, model, status, created_at, report_url}]`: las inspecciones de hoy del taller, para la pantalla de inicio |
 | `GET /api/v1/vehicles/{plate}/inspection` | — | `200 Inspection` abierta (el frontend la consulta cada 2 s hasta `ready_for_review`) |
-| `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}` | multipart `file` + `view` (`sidewall` = flanco, `tread` = banda) | `202 {photo_id}`; el análisis es asíncrono y empieza al tener las dos vistas |
-| `POST /api/v1/vehicles/{plate}/video` | multipart `file` | `202 {video_id}`; el análisis es asíncrono |
+| `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/sidewall` | multipart `file` (foto del flanco) | `202 {photo_id}`; el análisis es asíncrono y empieza al tener las dos fotos |
+| `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/tread` | multipart `file` (foto de la banda) | `202 {photo_id}` |
+| `POST /api/v1/vehicles/{plate}/video` | multipart `file` (`video/webm` o `video/mp4`, grabado en la app, ≤ 60 s) | `202 {video_id}`; el análisis es asíncrono |
 | `PATCH /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}` | `{depth: {inner_mm, center_mm, outer_mm}}` | `200 Tyre` |
 | `PATCH /api/v1/vehicles/{plate}/damages/{damage_id}` | `{confirmed: boolean}` | `200 Damage` |
 | `POST /api/v1/vehicles/{plate}/confirm` | `{send: false}` | `200 {public_url, pdf_url}` |

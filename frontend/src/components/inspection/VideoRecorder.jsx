@@ -1,0 +1,93 @@
+import { useEffect, useRef, useState } from 'react';
+import { useT } from '../../i18n';
+
+const MAX_SECONDS = 60; // el contrato admite vídeos de hasta 60 s
+const TYPES = ['video/mp4', 'video/webm;codecs=vp8', 'video/webm'];
+
+// Graba la vuelta 360° dentro de la app (getUserMedia + MediaRecorder). Abrir la cámara del sistema
+// hace que Chrome en Android descarte la página y se pierda la inspección; aquí la página sigue viva.
+export default function VideoRecorder({ label, onVideo, onClose, onFallback }) {
+  const { t } = useT();
+  const video = useRef(null);
+  const recorder = useRef(null);
+  const [ready, setReady] = useState(false);
+  const [seconds, setSeconds] = useState(null); // null = sin grabar
+  const [error, setError] = useState(!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder);
+
+  useEffect(() => {
+    if (error) return;
+    let stream;
+    let closed = false;
+    navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+      .then((value) => {
+        stream = value;
+        if (closed) stream.getTracks().forEach((track) => track.stop());
+        else video.current.srcObject = stream;
+      })
+      .catch(() => setError(true));
+    const onKey = (event) => event.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => {
+      closed = true;
+      if (recorder.current?.state === 'recording') { recorder.current.onstop = null; recorder.current.stop(); }
+      stream?.getTracks().forEach((track) => track.stop());
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  // Contador; al llegar al máximo se para solo.
+  useEffect(() => {
+    if (seconds === null) return;
+    if (seconds >= MAX_SECONDS) { recorder.current.stop(); return; }
+    const timer = setTimeout(() => setSeconds(seconds + 1), 1000);
+    return () => clearTimeout(timer);
+  }, [seconds]);
+
+  function start() {
+    const type = TYPES.find((value) => MediaRecorder.isTypeSupported(value)) ?? '';
+    const chunks = [];
+    const rec = new MediaRecorder(video.current.srcObject, type ? { mimeType: type } : undefined);
+    rec.ondataavailable = (event) => event.data.size && chunks.push(event.data);
+    rec.onstop = () => {
+      const mime = rec.mimeType.split(';')[0] || 'video/webm';
+      onVideo(new File(chunks, 'vuelta360.' + (mime === 'video/mp4' ? 'mp4' : 'webm'), { type: mime }));
+    };
+    rec.start(1000);
+    recorder.current = rec;
+    navigator.vibrate?.(40);
+    setSeconds(0);
+  }
+
+  const recording = seconds !== null;
+  const clock = recording && `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
+  return (
+    <div className="camera" role="dialog" aria-modal="true" aria-label={label}>
+      {error ? (
+        <div className="camera-error" role="alert">
+          <p>{t('camera_error')}</p>
+          <button onClick={onFallback}>{t('camera_pick_video')}</button>
+        </div>
+      ) : (
+        <>
+          <video ref={video} autoPlay muted playsInline onLoadedMetadata={() => setReady(true)} />
+          <div className="record-hint">
+            {recording
+              ? <span className="rec" role="timer"><span className="rec-dot" aria-hidden="true" />{clock}</span>
+              : <span>{t('record_hint')}</span>}
+          </div>
+        </>
+      )}
+      <div className="camera-bar">
+        <button className="secondary" onClick={onClose}>{t('camera_cancel')}</button>
+        {!error && (
+          <button className={'shutter record' + (recording ? ' recording' : '')} disabled={!ready}
+            aria-label={t(recording ? 'record_stop' : 'record_start')}
+            onClick={() => (recording ? recorder.current.stop() : start())} />
+        )}
+        {!error && <button className="secondary" disabled={recording} onClick={onFallback}>{t('camera_gallery')}</button>}
+      </div>
+    </div>
+  );
+}

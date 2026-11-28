@@ -23,7 +23,7 @@ export default function WheelStep({ code, slots, upload, back, next }) {
       <div className="captures">
         {views.map((view) => (
           <Capture key={view} label={t('photo_' + view)} type="image" guide={view} slot={slots[key(view)]}
-            onFile={(file) => upload(key(view), '/tyres/' + code, file, { view })} />
+            onFile={(file) => upload(key(view), '/tyres/' + code + '/' + view, file)} />
         ))}
       </div>
       <BottomBar>
