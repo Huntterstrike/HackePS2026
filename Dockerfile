@@ -5,6 +5,8 @@ COPY backend/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
 COPY backend ./backend
 COPY ai/vehicle360 ./ai/vehicle360
+# Mapa de calor de la banda (rules.with_wear_map): solo código puro de ai/tyres, sin PaddleOCR.
+COPY ai/tyres ./ai/tyres
 CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
 
 FROM api AS worker

@@ -12,6 +12,23 @@ def tread_result(measurements: dict, source: str) -> dict:
     return {**values, "min_mm": minimum, "status": status, "source": source}
 
 
+def with_wear_map(depth: dict | None, photo_map: dict | None) -> dict | None:
+    """Añade a la profundidad el mapa de calor de la banda y el patrón de desgaste.
+
+    Los valores salen de los mm (dictados con el pie de rey o escritos); de la foto de banda solo
+    se toman la caja donde pintarlo, el testigo a ras y el nivel general como segunda opinión
+    (ai/tyres/tread_ai.py, `anchor_wear_map`). Si ai/tyres no está en la imagen desplegada, la
+    profundidad sale igual, sin mapa."""
+    if not depth or any(depth.get(zone) is None for zone in ZONES):
+        return depth
+    try:
+        from ai.tyres.tread_ai import anchor_wear_map
+    except ImportError:
+        return depth
+    wear_map = anchor_wear_map(photo_map, depth["inner_mm"], depth["center_mm"], depth["outer_mm"])
+    return {**depth, "wear_map": wear_map, "wear_pattern": wear_map["wear_pattern"]}
+
+
 # De peor a mejor. "unknown" = rueda sin profundidad: cuenta como peor que "ok" para que una
 # revisión incompleta no salga como "Neumáticos en buen estado".
 SEVERITY = ["illegal", "replace", "plan", "unknown", "ok"]

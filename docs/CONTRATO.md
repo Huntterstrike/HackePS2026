@@ -12,7 +12,6 @@ Flujo acordado por el equipo: el mecánico solo introduce la matrícula, porque 
 
 **Pendiente en el backend:**
 
-- **Que el worker deje de rellenar `depth` desde la foto.** Hoy la medida del pie de rey (`PATCH …/tyres/{code}`) ya gana a la del worker; falta que Eric quite la estimación por imagen o la deje como segunda opinión.
 - **Validar el JWT de Auth0** (ver «Identificación del técnico»): fuera de producción el técnico se identifica solo con la cabecera `X-Technician-Id`. Con `REQUIRE_AUTH0=1` entran los usuarios de `AUTH0_OPERATOR_SUBJECTS` y los que se dieron de alta con `POST /technicians` (su `auth0_sub`); cualquier usuario verificado de Auth0 puede darse de alta, así que el registro de Auth0 equivale a acceso al taller.
 - **Dictado:** necesita `GEMINI_API_KEY` en el entorno del backend. Sin ella, `…/caliper` responde `503 dictation_unavailable` y el frontend pide escribir las medidas.
 
@@ -81,7 +80,11 @@ Plan del equipo: la imagen deja de estimar los milímetros y se usa para el cód
    - Al confirmar, el informe guarda `threshold_mm` (el de la ficha en ese momento) y `summary.customer_threshold` = `null` o `{threshold_mm, tyres: ["td"], message: "Según tu preferencia de cambio a 3 mm, conviene cambiar: trasera derecha."}`. El titular (`headline`) no cambia; el correo y el Telegram de n8n añaden `message` debajo.
 3. **Siguiente rueda.** Al pulsar «Siguiente», el frontend guarda los mm con `PATCH …/tyres/{code}` y `source`. Las fotos siguen analizándose en segundo plano, sin esperar.
 
-Pendiente de acordar con Eric (propuesta en su plan): `depth.wear_pattern`, `depth.below_threshold`, `wear_map` (mapa de calor desde la foto de banda) y el estado del flanco. El frontend los mostrará cuando el backend los devuelva.
+Mapa de calor y patrón de desgaste (implementado, `rules.with_wear_map`): en cuanto la rueda tiene los mm (dictados o escritos), `depth` lleva también:
+
+- `depth.wear_pattern`: `uniform | center | both_edges | inner_edge | outer_edge | patchy` (centro gastado = presión alta, bordes = presión baja, un lado = alineación).
+- `depth.wear_map`: `{photo_id, tyre_bbox [x, y, w, h] 0–1, rows: 4, cols: 6, values, source: "caliper", confidence: "high", wear_pattern, twi_at_surface, warnings}`. `values` va de 0 (nuevo, 8 mm) a 1 (en el mínimo legal, 1,6 mm), columnas de interior a exterior, interpolado de los tres mm. Para pintarlo: 6 franjas verticales sobre `tyre_bbox` en la foto de banda. `warnings` puede traer `photo_caliper_mismatch` (la foto y lo dictado difieren 2 mm o más).
+- Sin mm no hay mapa: el que sale solo de la foto no es fiable y no se enseña.
 
 Cómo lo resuelve el backend:
 
@@ -115,8 +118,8 @@ Cada rueda expone, además de `spec` (con `brand` y `model`), lo que devuelve el
 
 - `sidewall_condition`: `status` `ok | warning | damaged | unknown` (`unknown` = el flanco no se ve bien; nunca `ok` sin verlo) y `findings` con `type` (`crack | cut | bulge | puncture | abrasion | other`), `severity`, `description` y `bbox` `[x, y, w, h]` 0–1 sobre la foto del flanco.
 - `text_bbox` / `dot_bbox`: dónde están la medida y el DOT en la foto del flanco (0–1), para pintarlos.
-- `warnings` que el front debe enseñar: `size_not_read` (repetir la foto del flanco o meter la medida a mano), `dot_unverified` ("DOT sin confirmar, revísalo"), `dot_read_by_ocr` (informativo).
-- El worker no mide `depth`: la profundidad la dicta el operario con el pie de rey.
+- `warnings` que el front debe enseñar: `size_not_read` (repetir la foto del flanco o meter la medida a mano), `dot_unverified` ("DOT sin confirmar, revísalo"), `dot_read_by_ocr` (informativo), `invalid_image` / `low_quality_image` (repetir la foto) y, de la banda, `twi_at_surface` (un testigo de 1,6 mm está a ras: avisar de posible rueda bajo el mínimo legal).
+- El worker no mide `depth`: la profundidad la dicta el operario con el pie de rey. El mapa de calor se calcula con esos mm (ver arriba, `depth.wear_map`).
 
 ## Envío del informe por n8n (implementado en el backend)
 
