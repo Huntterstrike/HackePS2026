@@ -63,6 +63,11 @@ def test_velocidad_implicita_en_la_construccion():
     assert "speed_from_construction" in spec.warnings
 
 
+def test_prefiere_un_indice_que_exista():
+    spec = parse("205/55 R16 MRE11Y 91V")
+    assert (spec.load_index, spec.speed_rating) == (91, "V")
+
+
 def test_flags():
     spec = parse("225/45 R17 94V XL M+S 3PMSF")
     assert {"XL", "M+S", "3PMSF"} <= set(spec.flags)

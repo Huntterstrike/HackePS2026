@@ -100,6 +100,16 @@ def test_lecturas_parciales_imposibles_se_descartan():
         assert spec.load_index is None, text
 
 
+def test_dot_en_fragmento_vecino_lejano():
+    # IMG_5522: tras "DOT" viene un código de planta con "193" y la fecha 2125 está en otra caja.
+    spec = read([
+        frag("DOT 193 MRE11Y", 1000, 1000), frag("WWW.PINE61.COM", 1350, 1000),
+        frag("00566C", 1700, 1000), frag("2125", 2000, 1000),
+    ]).spec
+    assert (spec.dot.week, spec.dot.year) == (21, 2025)
+    assert spec.load_index is None  # el "11Y" de "MRE11Y" no es un índice
+
+
 def test_sin_medida_no_rompe():
     reading = read([frag("MICHELIN", 1000, 1000), frag("TUBELESS", 2000, 1000)])
     assert reading.spec.width_mm is None

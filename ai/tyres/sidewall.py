@@ -160,12 +160,20 @@ def _dot_text(fragments: list[Fragment], today: date) -> tuple[str, float]:
     for fragment in fragments:
         cleaned = clean(fragment.text)
         if "DOT" in cleaned:
-            limit = 6 * fragment.box[3]
-            near = [f for f in sorted(fragments, key=lambda f: _distance(fragment, f))[1:4]
-                    if _distance(fragment, f) <= limit]
-            near.sort(key=lambda f: f.box[0])
+            # El DOT va repartido en varias cajas en línea (planta, tamaño, fecha en un óvalo).
+            limit = 12 * fragment.box[3]
+            near = [f for f in sorted((f for f in fragments if f is not fragment),
+                                      key=lambda f: _gap(fragment, f))[:4]
+                    if _gap(fragment, f) <= limit]
             after = cleaned.split("DOT", 1)[1]
             parts = [after, *(" ".join(digitize(t) for t in clean(f.text).split()) for f in near)]
+            # La fecha es un grupo de exactamente 4 cifras: el primero con fecha válida, mirando
+            # primero en el propio fragmento y luego del vecino más cercano al más lejano.
+            # Evita tomar "193" de un código de planta como fecha de antes del 2000 (IMG_5522).
+            for part in parts:
+                for code in re.findall(r"(?<!\d)\d{4}(?!\d)", part):
+                    if parse_dot(code, today, []):
+                        return f"DOT {code}", fragment.score
             return "DOT " + " ".join(p.strip() for p in parts if p.strip()), fragment.score
     best = ("", 0.0)
     for fragment in fragments:
@@ -196,6 +204,10 @@ def spec_from_fragments(fragments: list[Fragment], width: int, height: int,
         # Sin medida: devolver lo que sí se haya leído (índice, velocidad, DOT) puntúa en parte.
         partial = f"{_best_service(fragments)} {dot_text}".strip()
         spec = parse_code(partial, today=today) if partial else TyreSpec()
+        if spec.load_index is not None and spec.load_index not in LOAD_INDEX_KG:
+            # Índice sacado de ruido dentro del texto del DOT ("MRE11Y"): no se devuelve.
+            spec.load_index = spec.load_index_dual = spec.load_kg = None
+            spec.speed_rating = spec.speed_kmh = None
         spec.warnings = ["size_not_read"] + [w for w in spec.warnings if w.startswith("dot")]
         spec.confidence = 0.0
         return SidewallReading(spec=spec, fragments=dump)

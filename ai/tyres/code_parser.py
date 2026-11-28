@@ -182,7 +182,9 @@ def parse_code(text: str, today: date | None = None) -> TyreSpec:
 
     # Se busca en el resto del texto (no con pos=) para que el lookbehind no vea la llanta
     # cuando el OCR pega "R1691V".
-    service = SERVICE_RE.search(raw[service_from:])
+    # Primero un índice que exista en la tabla; si no hay ninguno, el primero que aparezca.
+    services = list(SERVICE_RE.finditer(raw[service_from:]))
+    service = next((m for m in services if int(m["li"]) in LOAD_INDEX_KG), services[0] if services else None)
     if service:
         used_spans.append((service.start() + service_from, service.end() + service_from))
         spec.load_index = int(service["li"])
