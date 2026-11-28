@@ -137,10 +137,11 @@ def spec_from_reply(reply: dict, today: date | None = None) -> TyreSpec:
     return spec
 
 
-def analyze_with_gemini(image, today: date | None = None) -> SidewallAnalysis:
-    reply = gemini.ask([{"text": PROMPT}, gemini.jpeg_part(image)], SCHEMA)
+def analyze_with_gemini(image, today: date | None = None, model: str | None = None) -> SidewallAnalysis:
+    model = model or gemini.tyre_model()
+    reply = gemini.ask([{"text": PROMPT}, gemini.jpeg_part(image)], SCHEMA, model=model)
     return SidewallAnalysis(
-        spec=spec_from_reply(reply, today), condition=condition_from_reply(reply), reader="gemini",
+        spec=spec_from_reply(reply, today), condition=condition_from_reply(reply), reader=model,
         brand=(reply.get("brand") or None), model=(reply.get("model") or None),
         text_bbox=box_to_bbox(reply.get("size_box_2d")), dot_bbox=box_to_bbox(reply.get("dot_box_2d")),
     )
@@ -178,9 +179,16 @@ def dot_codes_in_texts(texts: list[str], today: date) -> list[str]:
     return codes
 
 
-def verify_dot(analysis: SidewallAnalysis, image, ocr_texts=None, today: date | None = None) -> None:
-    """Gemini localiza el DOT y a veces se inventa las cifras (IMG_5499) o las cambia entre
-    llamadas (IMG_5509). PaddleOCR lee el recorte: confirma, corrige o deja el DOT sin validar.
+def verify_dot(analysis: SidewallAnalysis, image, ocr_texts=None, today: date | None = None,
+               trust_ai_dot: bool = False) -> None:
+    """Gemini localiza el DOT; PaddleOCR lee el recorte y confirma o corrige la fecha.
+
+    Sin confirmación del OCR (no instalado, como en la nube, o no lee nada):
+    - modelo de confianza (`trust_ai_dot`, gemini-pro-latest: 10/12 DOT sin inventar ninguno):
+      se queda el DOT de la IA con el aviso `dot_from_ai`.
+    - modelo ligero (flash-lite se inventaba cifras, IMG_5499, o las cambiaba, IMG_5509):
+      el DOT va a null con `dot_unverified` y la propuesta en `notes`.
+    Si el OCR lee otra fecha válida, manda el OCR (`dot_read_by_ocr`).
 
     `ocr_texts(imagen) -> list[str]` se inyecta en los tests; por defecto, PaddleOCR."""
     today = today or date.today()
@@ -203,6 +211,9 @@ def verify_dot(analysis: SidewallAnalysis, image, ocr_texts=None, today: date | 
             codes = []
     if suggestion and suggestion in codes:
         return  # confirmado por el OCR
+    if suggestion and not codes and trust_ai_dot:
+        spec.warnings = [w for w in spec.warnings if not w.startswith("dot_")] + ["dot_from_ai"]
+        return
     from .code_parser import parse_dot
 
     spec.warnings = [w for w in spec.warnings if not w.startswith("dot_")]
@@ -228,7 +239,7 @@ def analyze_sidewall(image_path, use_paddle_fallback: bool = True) -> SidewallAn
     if gemini.available():
         try:
             analysis = analyze_with_gemini(image)
-            verify_dot(analysis, image)
+            verify_dot(analysis, image, trust_ai_dot=gemini.trusted_for_dot(analysis.reader))
         except gemini.GeminiError as error:
             notes.append(f"gemini: {error}")
     else:
