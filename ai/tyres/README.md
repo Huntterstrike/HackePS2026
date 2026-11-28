@@ -134,27 +134,34 @@ interior queda a la izquierda de la foto; derechas, a la derecha).
 
 ### Profundidad con el vídeo de la banda (`tread_video.py`, revisión automática)
 
-En la revisión automática el operario graba 5–15 s de la banda con la linterna encendida, moviendo el
-móvil de lado a lado, y los mm de interior, centro y exterior salen del vídeo (aproximados):
+Solo OpenCV, sin IA. El operario graba la banda entera a un palmo con la linterna encendida y **desliza** el
+móvil 5–10 cm a lo largo de la banda, sin girarlo. Al desplazarse la cámara, el fondo de una ranura (más
+lejos) se mueve en la imagen un poco menos que los tacos de al lado (paralaje):
 
-1. Se quedan los 8 fotogramas más nítidos y bien expuestos, separados en el tiempo.
-2. Perfil con el flash: se quita la caída de luz, se enderezan las ranuras longitudinales y en el perfil
-   transversal cada valle es una ranura (contraste respecto a los tacos, anchura y posición). Al mover
-   el móvil asoma más pared en las ranuras profundas: esa variación de anchura (paralaje) suma un poco.
-3. Gemini mira los 4 mejores fotogramas con las referencias del neumático (testigos de 1,6 mm,
-   laminillas, dibujo nuevo de ~8 mm) y da el nivel en mm; el perfil del flash ajusta qué zona está más
-   gastada. Sin Gemini se usa la recta calibrada (o una por defecto, con confianza baja).
+    tacos: D_s = f·B / Z      fondo: D_b = f·B / (Z + d)      →      d = Z · (D_s − D_b) / D_b
+
+1. Fotogramas en gris a 960 px; fuera los movidos; correlación de fase para emparejar fotogramas que se
+   han movido 18–90 px.
+2. Ranuras: se quita la caída de luz de la linterna, se buscan el giro que deja las ranuras en vertical,
+   los bordes de la banda y las ranuras (valles del perfil transversal).
+3. Por ranura y tira de 64 filas: desplazamiento del centro de la ranura y de los tacos de los dos lados
+   (correlación local + ECC subpíxel). Mediana por zona (tercio de la banda) y entre pares.
+4. Escala: Z = focal × ancho real de la banda (78 % de la medida del neumático) / ancho en píxeles.
+
+Con la banda 3D sintética de los tests (ranuras de 3,0 / 5,5 / 7,0 mm) sale ±0,6 mm deslizando a lo largo
+o a lo ancho, 1,4 / 2,1 / 2,4 en una gastada de 1,2 / 2,0 / 2,5, y si el móvil solo gira lo detecta
+(`no_parallax`). Con vídeos reales falta calibrar la focal del móvil:
 
 ```powershell
-.venv\Scripts\python.exe -m ai.tyres.tread_video measure banda.webm --position di --debug out\
-.venv\Scripts\python.exe -m ai.tyres.tread_video calibrate --input videos\ --truth medidas.csv --write
+.venv\Scripts\python.exe -m ai.tyres.tread_video measure banda.mp4 --position di --width-mm 205 --debug out\
+.venv\Scripts\python.exe -m ai.tyres.tread_video calibrate --input data\raw\tyres\videos --truth data\raw\tyres\videos\medidas.csv --write
 ```
 
-`calibrate` empareja `R1.webm` (o `R1_dd.mp4`, con la rueda) con las filas de `R1` del CSV (formato de
-`data/depth_gt.csv`) y guarda la recta en `data/tread_video_calibration.json`. Sin vídeos reales todavía:
-probado con una banda sintética (`tests/test_tread_video.py`). De los repos públicos revisados solo
-`Ishan-Bhargava/nsd_tbr_depth` saca mm de un vídeo, pero es de camión (7–21 mm) y sus pesos son
-privados: se tomó la idea de quedarse con los fotogramas más nítidos y usar la dispersión como confianza.
+Dataset para calibrar (`data/raw/`, no se sube): vídeos `R1_di.mp4` (id + rueda, la rueda dice qué lado es
+el interior) y `medidas.csv` con `id,width_mm,inner_mm,center_mm,outer_mm` medidos con profundímetro en la
+parte de la banda que sale en el vídeo. `calibrate` guarda la recta en `data/tread_video_calibration.json`.
+De los repos públicos revisados solo `Ishan-Bhargava/nsd_tbr_depth` saca mm de un vídeo (camión, red
+neuronal con pesos privados); de ahí la idea de descartar los fotogramas movidos.
 
 Lectura del flanco (`sidewall_ai.py`): Gemini lee el código y revisa el flanco en una llamada (~4 s).
 El DOT de Gemini no es fiable (se inventa o cambia cifras), así que Gemini solo lo localiza y

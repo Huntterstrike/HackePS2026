@@ -1,36 +1,37 @@
-"""Profundidad del dibujo (interior, centro y exterior) desde un vídeo de la banda con el flash.
+"""Profundidad del dibujo (interior, centro y exterior) desde un vídeo de la banda, solo con OpenCV.
 
-Revisión automática: en lugar de la foto de la banda y el pie de rey, el operario graba 5–15 s de la
-banda con la linterna del móvil encendida, moviendo el móvil despacio de un lado a otro.
+Revisión automática: el operario graba la banda con la linterna encendida y DESLIZA el móvil 5–10 cm a lo
+largo de la banda, sin girarlo. No hay IA: es geometría del movimiento (paralaje), como un par estéreo
+hecho con una sola cámara que se mueve.
 
-Cómo se estima (aproximado: ver «Límites»):
+Por qué funciona: al desplazar la cámara B mm, cada punto se mueve en la imagen en proporción inversa a
+su distancia. El fondo de una ranura está d mm más lejos que la superficie de los tacos, así que se mueve
+un poco menos:
 
-1. Fotogramas. ~40 candidatos repartidos por el vídeo; se quedan los más nítidos (varianza del
-   laplaciano) y bien expuestos, separados en el tiempo para tener ángulos distintos. La idea de
-   quedarse con los fotogramas más nítidos y usar la dispersión entre estimaciones como confianza
-   sale de github.com/Ishan-Bhargava/nsd_tbr_depth (vídeo → mm, pero para camión y con pesos privados).
-2. Perfil con el flash. Con la luz pegada a la cámara, el fondo de una ranura profunda recibe menos
-   luz ambiente y menos rebotes que los tacos, y al inclinar el móvil asoma la pared, que se ve como
-   una franja oscura. Se quita la caída de luz del flash (división por la imagen muy desenfocada), se
-   gira el fotograma para dejar las ranuras longitudinales en vertical y se saca el perfil transversal
-   (mediana por filas). Cada valle del perfil es una ranura: contraste respecto a los tacos de al lado,
-   anchura y posición.
-3. Paralaje. Al moverse el móvil, la anchura aparente de una ranura cambia: cuanto más profunda, más
-   cambia (asoma más pared). Se mide la variación entre fotogramas en cada zona.
-4. Zonas. Tercio izquierdo, central y derecho de la banda → interior, centro y exterior según la rueda
-   (la misma convención que `tread_ai.orient`: foto desde delante de la rueda).
-5. Milímetros. Gemini mira los mejores fotogramas con las referencias que trae el neumático (testigos
-   de 1,6 mm, laminillas, dibujo nuevo de unos 8 mm) y da los mm de cada zona; el perfil del flash
-   corrige la forma (qué zona está más gastada). Sin Gemini, el índice del flash pasa a mm con la recta
-   de `data/tread_video_calibration.json` (`python -m ai.tyres.tread_video calibrate`) o, si no
-   existe, con una recta por defecto marcada como no calibrada.
+    tacos: D_s = f·B / Z        fondo: D_b = f·B / (Z + d)        →        d = Z · (D_s − D_b) / D_b
 
-Límites: es una estimación (se espera ±1–1,5 mm sin calibrar), no un profundímetro. Cerca de los
-umbrales manda el pie de rey: por eso `confidence` y los avisos viajan con el resultado y el operario
-puede corregir los mm antes de pasar de rueda.
+Cada ranura se compara con los tacos de su misma fila, a los dos lados, así que la curvatura del
+neumático y la inclinación del móvil se cancelan. La distancia Z sale del ancho de la banda en la imagen
+y su ancho real (≈ 78 % de la medida del neumático: 205 mm → 160 mm), con la focal típica de la cámara
+principal de un móvil. La recta de `calibrate` corrige la focal real y lo que el flujo óptico se quede
+corto.
+
+Pasos:
+1. Fotogramas en gris a ~960 px; se descartan los movidos (varianza del laplaciano, idea tomada de
+   github.com/Ishan-Bhargava/nsd_tbr_depth) y se sigue el desplazamiento global con correlación de fase
+   para emparejar fotogramas que se han movido entre 18 y 90 px.
+2. Ranuras: se quita la caída de luz de la linterna, se enderezan las ranuras longitudinales y en el
+   perfil transversal (mediana por filas) cada valle es una ranura; la zona con textura es la banda.
+3. En cada par, flujo óptico denso (DIS). Por ranura y franja de filas: flujo del centro de la ranura
+   frente al de los tacos de los dos lados → d. Mediana por ranura, por zona (tercio de la banda) y entre
+   pares; la dispersión entre pares da la confianza.
+
+Lo que necesita el vídeo: la linterna (el fondo de la ranura tiene que tener luz y textura que seguir), la
+banda entera en el encuadre de lado a lado (escala) y desplazamiento, no giro: un giro puro no da
+paralaje (`no_parallax`) y un giro mezclado hace que la medida se quede corta.
 
 Uso:
-    python -m ai.tyres.tread_video measure banda.webm --position di [--no-gemini] [--debug carpeta/]
+    python -m ai.tyres.tread_video measure banda.mp4 --position di --width-mm 205 [--debug carpeta/]
     python -m ai.tyres.tread_video calibrate --input videos/ --truth medidas.csv [--write]
 """
 
@@ -40,12 +41,9 @@ import argparse
 import csv
 import json
 import math
-import os
 import tempfile
-import warnings as py_warnings
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 import numpy as np
 
@@ -54,21 +52,24 @@ from .tread_ai import LEFT_POSITIONS
 
 ZONES = ("inner_mm", "center_mm", "outer_mm")
 CALIBRATION_FILE = Path(__file__).resolve().parent / "data" / "tread_video_calibration.json"
-# Recta por defecto índice del flash → mm, sin calibrar: contraste 0,05 ≈ 1,8 mm, 0,40 ≈ 7,4 mm.
-DEFAULT_CALIBRATION = {"slope_mm": 16.0, "intercept_mm": 1.0, "calibrated": False}
+IDENTITY = {"scale": 1.0, "offset_mm": 0.0, "calibrated": False}
 
-N_CANDIDATES = 40          # fotogramas candidatos repartidos por el vídeo
-N_FRAMES = 8               # fotogramas que se analizan
-N_GEMINI_FRAMES = 4        # fotogramas que se envían a Gemini
-MIN_FRAMES = 3             # menos fotogramas útiles = no se mide con el flash
-FRAME_SIDE = 1280          # lado mayor de los fotogramas que se guardan (foto de banda y Gemini)
-ANALYSIS_SIDE = 640        # lado mayor para el análisis del perfil
-MIN_CONTRAST = 0.06        # valle más claro que esto no es una ranura
-MIN_WIDTH, MAX_WIDTH = 0.012, 0.25   # anchura de una ranura, en fracción de la banda
-PARALLAX_WEIGHT = 0.15     # peso del paralaje en el índice de cada zona (heurístico, ver calibración)
-MM_PER_INDEX = 10.0        # cuántos mm separa una diferencia de 1 en el índice entre zonas
-MAX_DEV_MM = 2.0           # el perfil del flash no mueve una zona más de esto respecto a la media
-MAX_MM = 10.0
+ANALYSIS_SIDE = 960         # lado mayor de los fotogramas que se analizan
+FRAME_SIDE = 1280           # lado mayor del mejor fotograma, que se guarda como foto de la banda
+MAX_FRAMES = 90             # fotogramas que se leen como mucho (repartidos por el vídeo)
+FOCAL_RATIO = 0.75          # focal en px / lado mayor: cámara principal (~26 mm equivalentes), vídeo 16:9
+TREAD_WIDTH_RATIO = 0.78    # ancho de la banda / medida del neumático (205 mm → ~160 mm)
+DEFAULT_TYRE_WIDTH_MM = 205.0
+DEFAULT_DISTANCE_MM = 260.0  # si no se ven los dos bordes de la banda (a un palmo)
+MIN_SHIFT_PX, MAX_SHIFT_PX = 18.0, 90.0   # desplazamiento entre los dos fotogramas de un par
+MAX_PAIRS, MIN_PAIRS = 12, 3
+STRIP_ROWS = 64             # alto de cada tira que se sigue (fondo de la ranura y tacos de los lados)
+SEARCH_PX, BOTTOM_SEARCH_PX = 8, 4   # margen de búsqueda alrededor del desplazamiento esperado
+MIN_MATCH = 0.5             # correlación mínima para fiarse de una tira
+MIN_FLOW_PX = 6.0           # por debajo, la tira no se ha movido lo bastante
+MIN_CONTRAST, MIN_WIDTH, MAX_WIDTH = 0.06, 0.012, 0.25
+NO_PARALLAX_MM = 0.35       # ranuras claras pero todas ~0 mm: el móvil ha girado, no se ha desplazado
+MAX_MM = 12.0
 VIDEO_SUFFIXES = {"video/webm": ".webm", "video/mp4": ".mp4", "video/quicktime": ".mov"}
 
 
@@ -78,7 +79,7 @@ def _cv2():
     return cv2
 
 
-# --- 1. Fotogramas ------------------------------------------------------------------------
+# --- 1. Fotogramas y movimiento -----------------------------------------------------------
 
 def _resize(frame: np.ndarray, side: int) -> np.ndarray:
     h, w = frame.shape[:2]
@@ -100,55 +101,73 @@ def _count_frames(path: Path) -> int:
     return total
 
 
-def read_frames(path: str | Path, n_candidates: int = N_CANDIDATES) -> list[np.ndarray]:
-    """Fotogramas candidatos (BGR) repartidos por todo el vídeo, leídos en orden (buscar por
-    posición no es fiable en WebM)."""
+def sharpness(gray: np.ndarray) -> float:
+    return float(_cv2().Laplacian(gray, _cv2().CV_64F).var())
+
+
+def read_video(path: str | Path) -> tuple[list[np.ndarray], list[float], np.ndarray | None, int]:
+    """Fotogramas en gris a ANALYSIS_SIDE (como mucho MAX_FRAMES, repartidos) con su nitidez, el más nítido
+    en color para guardarlo como foto de la banda y el número de fotogramas del vídeo."""
     cv2 = _cv2()
     path = Path(path)
     total = _count_frames(path)
     if total <= 0:
-        return []
-    wanted = set(np.linspace(0, total - 1, min(total, n_candidates)).round().astype(int).tolist())
+        return [], [], None, 0
+    stride = max(1, math.ceil(total / MAX_FRAMES))
     cap = cv2.VideoCapture(str(path))
-    frames, index = [], 0
-    while cap.isOpened() and index <= max(wanted):
-        if not cap.grab():
-            break
-        if index in wanted:
+    grays, scores, best, index = [], [], None, 0
+    while cap.isOpened() and cap.grab():
+        if index % stride == 0:
             ok, frame = cap.retrieve()
             if ok and frame is not None:
-                frames.append(_resize(frame, FRAME_SIDE))
+                gray = cv2.cvtColor(_resize(frame, ANALYSIS_SIDE), cv2.COLOR_BGR2GRAY)
+                if grays and gray.shape != grays[0].shape:
+                    break  # el vídeo cambia de tamaño a medias: nos quedamos con lo leído
+                score = sharpness(gray)
+                if not scores or score > max(scores):
+                    best = _resize(frame, FRAME_SIDE)
+                grays.append(gray)
+                scores.append(score)
         index += 1
     cap.release()
-    return frames
+    return grays, scores, best, total
 
 
-def frame_quality(frame: np.ndarray) -> float:
-    """Nitidez (varianza del laplaciano) penalizada por zonas quemadas por el flash o por oscuridad."""
+def track_motion(grays: list[np.ndarray]) -> np.ndarray:
+    """Posición acumulada (px) de la imagen respecto al primer fotograma, por correlación de fase."""
     cv2 = _cv2()
-    gray = cv2.cvtColor(_resize(frame, ANALYSIS_SIDE), cv2.COLOR_BGR2GRAY)
-    sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-    burnt = float((gray >= 250).mean())
-    dark = gray.mean() < 30
-    return sharpness * (1 - min(burnt * 3, 0.9)) * (0.3 if dark else 1.0)
+    # A resolución completa: reducida, la correlación de fase se sesga con las ranuras verticales.
+    frames = [g.astype(np.float32) for g in grays]
+    window = cv2.createHanningWindow((frames[0].shape[1], frames[0].shape[0]), cv2.CV_32F)
+    positions = [np.zeros(2)]
+    for a, b in zip(frames, frames[1:]):
+        (dx, dy), _ = cv2.phaseCorrelate(a, b, window)
+        positions.append(positions[-1] + np.array([dx, dy]))
+    return np.array(positions)
 
 
-def select_frames(frames: list[np.ndarray], n: int = N_FRAMES) -> list[tuple[int, np.ndarray, float]]:
-    """Los `n` mejores fotogramas, separados en el tiempo (ángulos distintos para el paralaje), en orden."""
-    scored = sorted(((frame_quality(f), i) for i, f in enumerate(frames)), reverse=True)
-    gap = max(1, len(frames) // (2 * n))
-    chosen: list[tuple[float, int]] = []
-    for score, i in scored:
-        if score <= 0:
+def select_pairs(positions: np.ndarray, scores: list[float]) -> list[tuple[int, int]]:
+    """Pares de fotogramas nítidos que se han movido entre MIN_SHIFT_PX y MAX_SHIFT_PX, repartidos."""
+    n = len(positions)
+    sharp = np.array(scores) >= 0.5 * float(np.median(scores))
+    step = max(1, n // MAX_PAIRS)
+    pairs = []
+    for i in range(0, n, step):
+        if not sharp[i]:
             continue
-        if all(abs(i - j) >= gap for _, j in chosen):
-            chosen.append((score, i))
-        if len(chosen) == n:
+        for j in range(i + 1, n):
+            shift = float(np.linalg.norm(positions[j] - positions[i]))
+            if shift > MAX_SHIFT_PX:
+                break
+            if shift >= MIN_SHIFT_PX and sharp[j]:
+                pairs.append((i, j))
+                break
+        if len(pairs) == MAX_PAIRS:
             break
-    return [(i, frames[i], score) for score, i in sorted(chosen, key=lambda item: item[1])]
+    return pairs
 
 
-# --- 2. Perfil de las ranuras con el flash ------------------------------------------------
+# --- 2. Ranuras con la linterna -----------------------------------------------------------
 
 def _smooth(values: np.ndarray, size: int) -> np.ndarray:
     size = max(1, size | 1)
@@ -159,15 +178,24 @@ def _smooth(values: np.ndarray, size: int) -> np.ndarray:
 
 
 def flash_normalized(gray: np.ndarray) -> np.ndarray:
-    """Divide por la iluminación de baja frecuencia: tacos ≈ 1, ranuras < 1, sin la caída del flash."""
+    """Divide por la iluminación de baja frecuencia: tacos ≈ 1, ranuras < 1, sin la caída de la linterna."""
     cv2 = _cv2()
-    sigma = max(gray.shape) / 12
-    light = cv2.GaussianBlur(gray, (0, 0), sigma) + 1.0
-    return gray / light
+    gray = gray.astype(np.float32)
+    h, w = gray.shape
+    small = cv2.resize(gray, (max(1, w // 8), max(1, h // 8)), interpolation=cv2.INTER_AREA)  # mismo resultado, 60× más rápido
+    light = cv2.resize(cv2.GaussianBlur(small, (0, 0), max(h, w) / 96), (w, h), interpolation=cv2.INTER_LINEAR)
+    return gray / (light + 1.0)
 
 
-def _rotate(image: np.ndarray, degrees: float) -> np.ndarray:
+def rotate(image: np.ndarray, degrees: float) -> np.ndarray:
+    """Gira (grados, positivo = antihorario). Los cuartos de vuelta se hacen exactos para no recortar."""
     cv2 = _cv2()
+    if degrees > 45:
+        image, degrees = cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE), degrees - 90
+    elif degrees < -45:
+        image, degrees = cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE), degrees + 90
+    if abs(degrees) < 0.05:
+        return image
     h, w = image.shape[:2]
     matrix = cv2.getRotationMatrix2D((w / 2, h / 2), degrees, 1.0)
     return cv2.warpAffine(image, matrix, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
@@ -187,22 +215,32 @@ def _wrap(degrees: float) -> float:
     return (degrees + 90) % 180 - 90
 
 
-def band_range(norm: np.ndarray) -> tuple[int, int]:
-    """Columnas de la banda: la zona con textura (tacos, ranuras, laminillas) más ancha del encuadre.
-    Fuera queda el flanco liso, la llanta o el fondo. Si no se distingue, todo el ancho."""
-    texture = norm.std(axis=0)
-    texture = _smooth(texture, len(texture) // 8)  # que una ranura (oscura y uniforme) no parta la banda
-    above = texture >= 0.4 * texture.max()
-    best, start = (0, len(texture)), None
-    widest = 0
+def band_range(rows: np.ndarray) -> tuple[tuple[int, int], bool]:
+    """Columnas de la banda (la zona con textura más ancha; las ranuras, oscuras y lisas, no la parten) y si
+    se ven sus dos bordes, que es lo que da la escala."""
+    n = rows.shape[1]
+    detail = rows - _cv2().GaussianBlur(rows, (0, 0), 3)  # solo el detalle fino: el flanco es liso
+    texture = _smooth(detail.std(axis=0), n // 40)
+    above = texture >= 0.35 * np.percentile(texture, 95)
+    segments, start = [], None
     for i, flag in enumerate(np.append(above, False)):
         if flag and start is None:
             start = i
         elif not flag and start is not None:
-            if i - start > widest:
-                widest, best = i - start, (start, i)
+            segments.append([start, i])
             start = None
-    return best if widest >= 0.25 * len(texture) else (0, len(texture))
+    merged = []
+    for segment in segments:
+        if merged and segment[0] - merged[-1][1] < 0.12 * n:
+            merged[-1][1] = segment[1]
+        else:
+            merged.append(segment)
+    if not merged:
+        return (0, n), False
+    x0, x1 = max(merged, key=lambda s: s[1] - s[0])
+    if x1 - x0 < 0.25 * n:
+        return (0, n), False
+    return (x0, x1), x0 > 2 and x1 < n - 2
 
 
 def find_grooves(profile: np.ndarray) -> list[dict]:
@@ -216,9 +254,7 @@ def find_grooves(profile: np.ndarray) -> list[dict]:
     for i in range(1, n - 1):
         if not (p[i] < p[i - 1] and p[i] <= p[i + 1]):
             continue
-        left = p[max(0, i - window):i].max()
-        right = p[i + 1:i + 1 + window].max()
-        shoulder = min(left, right)
+        shoulder = min(p[max(0, i - window):i].max(), p[i + 1:i + 1 + window].max())
         if shoulder <= 0:
             continue
         contrast = (shoulder - p[i]) / shoulder
@@ -232,7 +268,7 @@ def find_grooves(profile: np.ndarray) -> list[dict]:
             hi += 1
         width = (hi - lo) / n
         if MIN_WIDTH <= width <= MAX_WIDTH:
-            found.append({"x": i / n, "contrast": float(contrast), "width": float(width)})
+            found.append({"x": (lo + hi) / 2 / n, "contrast": float(contrast), "width": float(width)})
     kept = []
     for groove in sorted(found, key=lambda g: g["contrast"], reverse=True):  # supresión de no máximos
         if all(abs(groove["x"] - other["x"]) >= 0.06 for other in kept):
@@ -240,160 +276,141 @@ def find_grooves(profile: np.ndarray) -> list[dict]:
     return sorted(kept[:5], key=lambda g: g["x"])
 
 
-def zone_values(grooves: list[dict], key: str) -> list[float | None]:
-    """Máximo de `key` de las ranuras de cada tercio de la banda (izquierda, centro, derecha de la imagen)."""
-    zones: list[float | None] = []
-    for k in range(3):
-        values = [g[key] for g in grooves if k / 3 <= g["x"] < (k + 1) / 3 or (k == 2 and g["x"] == 1)]
-        zones.append(max(values) if values else None)
-    return zones
+def _profile_at(norm: np.ndarray, degrees: float) -> dict | None:
+    rotated = rotate(norm, degrees)
+    h = rotated.shape[0]
+    rows = rotated[int(h * 0.15):int(h * 0.85)]
+    (x0, x1), edges = band_range(rows)
+    grooves = find_grooves(np.median(rows[:, x0:x1], axis=0))
+    if len(grooves) < 2:
+        return None
+    return {"rotation": degrees, "band": (x0, x1), "edges_visible": edges, "grooves": grooves,
+            "strength": sum(g["contrast"] for g in grooves[:4])}
 
 
-def tread_profile(frame: np.ndarray) -> dict | None:
-    """Ranuras de un fotograma. Prueba las dos orientaciones posibles de las ranuras y se queda con la
-    que da valles más marcados (las ranuras longitudinales son continuas y destacan en la mediana)."""
-    cv2 = _cv2()
-    gray = cv2.cvtColor(_resize(frame, ANALYSIS_SIDE), cv2.COLOR_BGR2GRAY).astype(np.float32)
+def tread_profile(gray: np.ndarray) -> dict | None:
+    """Giro que deja las ranuras longitudinales en vertical, columnas de la banda y ranuras. Se queda con el
+    giro de valles más marcados (las ranuras largas son continuas y destacan en la mediana por filas):
+    barrido cada 5° hasta ±30° del vídeo en vertical o en horizontal, el ángulo del gradiente dominante (no
+    basta solo: las laminillas perpendiculares lo tuercen) y después un ajuste fino alrededor del mejor."""
     norm = flash_normalized(gray)
     angle = _dominant_angle(norm)
+    candidates = {float(_wrap(base + offset)) for base in (0, 90) for offset in range(-30, 31, 5)}
+    candidates |= {round(_wrap(sign * angle + extra), 1) for sign in (1, -1) for extra in (0, 90)}
     best = None
-    for candidate in sorted({round(_wrap(sign * angle + extra), 1) for sign in (1, -1) for extra in (0, 90)}):
-        rotated = _rotate(norm, candidate)
-        h, w = rotated.shape
-        crop = rotated[int(h * 0.15):int(h * 0.85), int(w * 0.08):int(w * 0.92)]
-        x0, x1 = band_range(crop)
-        band = crop[:, x0:x1]
-        grooves = find_grooves(np.median(band, axis=0))
-        strength = sum(g["contrast"] for g in grooves[:4])
-        if grooves and (best is None or strength > best["strength"]):
-            best = {"rotation": candidate, "band": (x0, x1), "grooves": grooves, "strength": strength,
-                    "contrast": zone_values(grooves, "contrast"), "width": zone_values(grooves, "width")}
+    for degrees in sorted(candidates):
+        profile = _profile_at(norm, degrees)
+        if profile and (best is None or profile["strength"] > best["strength"]):
+            best = profile
+    for step in (2.5, 1.2, 0.6):
+        if best is None:
+            break
+        for degrees in (best["rotation"] - step, best["rotation"] + step):
+            profile = _profile_at(norm, round(degrees, 2))
+            if profile and profile["strength"] > best["strength"]:
+                best = profile
     return best
 
 
-# --- 3. Vídeo completo: índice del flash por zona -----------------------------------------
+# --- 3. Paralaje entre dos fotogramas -----------------------------------------------------
 
-def _fill(values: list[float | None]) -> list[float] | None:
-    """Zona sin ranura detectada: la media de las otras (si no hay ninguna, no hay medida)."""
-    known = [v for v in values if v is not None and not math.isnan(v)]
-    if not known:
-        return None
-    mean = sum(known) / len(known)
-    return [mean if v is None or math.isnan(v) else v for v in values]
-
-
-def flash_index(profiles: list[dict]) -> dict | None:
-    """Índice por zona (izquierda, centro, derecha de la imagen): contraste mediano entre fotogramas más
-    un poco de paralaje (variación de la anchura aparente). Mayor índice = ranura más profunda."""
-    valid = [p for p in profiles if p and len(p["grooves"]) >= 2]
-    if len(valid) < MIN_FRAMES:
-        return None
-    as_array = lambda key: np.array([[np.nan if v is None else v for v in p[key]] for p in valid], dtype=float)
-    contrast, width = as_array("contrast"), as_array("width")
-    with py_warnings.catch_warnings(), np.errstate(all="ignore"):
-        py_warnings.simplefilter("ignore", RuntimeWarning)  # zonas sin ninguna ranura: NaN
-        median = np.nanmedian(contrast, axis=0)
-        spread = np.nanstd(contrast, axis=0)
-        parallax = (np.nanpercentile(width, 90, axis=0) - np.nanpercentile(width, 10, axis=0)) \
-            / np.nanmedian(width, axis=0)
-    contrast_zones = _fill([None if math.isnan(v) else float(v) for v in median])
-    if contrast_zones is None:
-        return None
-    parallax_zones = [0.0 if math.isnan(v) else float(min(max(v, 0.0), 1.0)) for v in parallax]
-    index = [c + PARALLAX_WEIGHT * px for c, px in zip(contrast_zones, parallax_zones)]
-    rotations = [abs(p["rotation"]) for p in valid]
-    return {
-        "index": [round(v, 4) for v in index],
-        "contrast": [round(v, 4) for v in contrast_zones],
-        "parallax": [round(v, 3) for v in parallax_zones],
-        "spread": round(float(np.nanmean(spread)), 4) if not np.all(np.isnan(spread)) else None,
-        "frames_with_grooves": len(valid),
-        "grooves_median": int(np.median([len(p["grooves"]) for p in valid])),
-        "rotated": float(np.median(rotations)) > 45,
-    }
+def rotate_vector(vector: np.ndarray, degrees: float) -> np.ndarray:
+    """El mismo giro que `rotate`, aplicado a un desplazamiento (px)."""
+    dx, dy = float(vector[0]), float(vector[1])
+    if degrees > 45:
+        (dx, dy), degrees = (dy, -dx), degrees - 90
+    elif degrees < -45:
+        (dx, dy), degrees = (-dy, dx), degrees + 90
+    matrix = _cv2().getRotationMatrix2D((0.0, 0.0), degrees, 1.0)[:, :2]
+    return matrix @ np.array([dx, dy])
 
 
-# --- 4. Gemini: nivel en mm con las referencias del propio neumático ----------------------
-
-GEMINI_PROMPT = """Eres un mecánico de neumáticos. Las imágenes son fotogramas de un vídeo de la banda de
-rodadura de un neumático de turismo, grabado con la linterna del móvil encendida mientras se mueve el
-móvil. Estima la profundidad del dibujo en milímetros en tres zonas de la banda tal como se ven en la
-imagen: izquierda, centro y derecha (las ranuras longitudinales de cada tercio).
-
-Referencias que trae el propio neumático:
-- Los testigos de desgaste (TWI) son resaltes de 1,6 mm dentro de las ranuras principales. Si la goma
-  de la banda está casi a su altura quedan unos 1,6–2 mm; si se ven muy por debajo, bastante más.
-- Un neumático nuevo de turismo tiene unos 7–8,5 mm. Las laminillas finas suelen desaparecer por
-  debajo de unos 3–4 mm.
-- Con la luz del flash, la altura de pared que se ve en cada ranura comparada con su anchura (las
-  ranuras principales miden unos 8–12 mm de ancho) da la escala.
-
-Da valores entre 0 y 10 mm con un decimal. visible: false si la banda no se ve con claridad.
-twi_visible: si se ve algún testigo. twi_flush: "yes" si algún testigo está a ras de la banda, "no" si
-quedan por debajo, "unknown" si no se ven. confidence: "low", "medium" o "high". notes: una frase corta
-en español. No supongas nada que no se vea."""
-
-GEMINI_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "visible": {"type": "boolean"},
-        "left_mm": {"type": "number"},
-        "center_mm": {"type": "number"},
-        "right_mm": {"type": "number"},
-        "twi_visible": {"type": "boolean"},
-        "twi_flush": {"type": "string", "enum": ["yes", "no", "unknown"]},
-        "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
-        "notes": {"type": "string"},
-    },
-    "required": ["visible", "left_mm", "center_mm", "right_mm", "twi_visible", "twi_flush", "confidence", "notes"],
-}
+ECC_CRITERIA = (3, 30, 1e-4)  # TERM_CRITERIA_EPS | COUNT: 30 iteraciones o 1e-4 px
 
 
-def ask_gemini(frames: list[np.ndarray]) -> dict:
-    """Llama a Gemini con los fotogramas (BGR). Lanza `gemini.GeminiError` si no está o falla."""
-    from PIL import Image
-
-    from . import gemini
-
+def match_strip(a: np.ndarray, b: np.ndarray, cols: tuple[int, int], rows: tuple[int, int], guess: np.ndarray,
+                search: int) -> np.ndarray | None:
+    """Desplazamiento subpíxel de la tira `a[rows, cols]` en `b`, buscando a ±`search` px de `guess`.
+    Correlación normalizada local (no mezcla el movimiento del fondo de la ranura con el de los tacos) y
+    después ECC (Lucas–Kanade) para las décimas de píxel: el ajuste de una parábola al pico se pega a los
+    píxeles enteros y en una banda sintética desviaba ±20 % la profundidad."""
     cv2 = _cv2()
-    parts = [{"text": GEMINI_PROMPT}]
-    for frame in frames:
-        parts.append(gemini.jpeg_part(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)), max_side=FRAME_SIDE))
-    model = os.environ.get("GEMINI_TREAD_MODEL") or gemini.tyre_model()
-    return gemini.ask(parts, GEMINI_SCHEMA, timeout=45, model=model)
-
-
-def gemini_zones(reply: dict) -> dict | None:
-    """Valida la respuesta: tres zonas entre 0 y 12 mm o nada."""
-    if not isinstance(reply, dict) or reply.get("visible") is not True:
+    (x0, x1), (y0, y1) = cols, rows
+    gx, gy = int(round(guess[0])), int(round(guess[1]))
+    wx0, wy0, wx1, wy1 = x0 + gx - search, y0 + gy - search, x1 + gx + search, y1 + gy + search
+    if wx0 < 0 or wy0 < 0 or wx1 > b.shape[1] or wy1 > b.shape[0]:
         return None
-    values = []
-    for key in ("left_mm", "center_mm", "right_mm"):
-        value = reply.get(key)
-        if not isinstance(value, (int, float)) or not 0 <= value <= 12:
-            return None
-        values.append(float(value))
-    return {
-        "mm": values,
-        "twi_flush": reply.get("twi_flush") if reply.get("twi_flush") in ("yes", "no", "unknown") else "unknown",
-        "twi_visible": bool(reply.get("twi_visible")),
-        "confidence": reply.get("confidence") if reply.get("confidence") in ("low", "medium", "high") else "low",
-        "notes": str(reply.get("notes") or "")[:200],
-    }
+    template = a[y0:y1, x0:x1]
+    if template.std() < 2.0:
+        return None  # sin textura que seguir
+    result = cv2.matchTemplate(b[wy0:wy1, wx0:wx1], template, cv2.TM_CCOEFF_NORMED)
+    _, score, _, (mx, my) = cv2.minMaxLoc(result)
+    if score < MIN_MATCH:
+        return None
+    pad = 3
+    ix, iy = wx0 + mx - x0, wy0 + my - y0
+    if y0 + iy - pad < 0 or x0 + ix - pad < 0 or y1 + iy + pad > b.shape[0] or x1 + ix + pad > b.shape[1]:
+        return None
+    crop = b[y0 + iy - pad:y1 + iy + pad, x0 + ix - pad:x1 + ix + pad].astype(np.float32)
+    warp = np.array([[1, 0, pad], [0, 1, pad]], np.float32)
+    try:
+        _, warp = cv2.findTransformECC(template.astype(np.float32), crop, warp, cv2.MOTION_TRANSLATION,
+                                       ECC_CRITERIA, None, 1)
+    except cv2.error:
+        return None  # no converge: la tira no cuenta
+    return np.array([ix - pad + float(warp[0, 2]), iy - pad + float(warp[1, 2])])
 
 
-# --- 5. Fusión y resultado ----------------------------------------------------------------
+def pair_parallax(a: np.ndarray, b: np.ndarray, profile: dict, shift: np.ndarray) -> list[dict]:
+    """Por ranura: (D_s − D_b) / D_b, mediana de las tiras de filas. Multiplicado por Z da los mm.
+    D_s = desplazamiento de los tacos a los dos lados; D_b = el del centro de la ranura en esa dirección."""
+    ra, rb = rotate(a, profile["rotation"]), rotate(b, profile["rotation"])
+    guess = rotate_vector(shift, profile["rotation"])
+    h, w = ra.shape
+    x0, x1 = profile["band"]
+    band = x1 - x0
+    out = []
+    for groove in profile["grooves"]:
+        centre, half = x0 + groove["x"] * band, max(4.0, groove["width"] * band / 2)
+        bottom = (int(round(centre - max(2.5, 0.35 * half))), int(round(centre + max(2.5, 0.35 * half))) + 1)
+        gap, side = max(2, int(0.3 * half)), max(8, int(half))
+        left = (int(centre - half - gap - side), int(centre - half - gap))
+        right = (int(centre + half + gap), int(centre + half + gap + side))
+        if left[0] < 0 or right[1] > w:
+            continue
+        ratios = []
+        for y in range(int(h * 0.12), int(h * 0.88) - STRIP_ROWS, STRIP_ROWS):
+            rows = (y, y + STRIP_ROWS)
+            sides = [match_strip(ra, rb, cols, rows, guess, SEARCH_PX) for cols in (left, right)]
+            if any(s is None for s in sides):
+                continue
+            surface = 0.5 * (sides[0] + sides[1])
+            moved = float(np.hypot(*surface))
+            if moved < MIN_FLOW_PX:
+                continue
+            floor = match_strip(ra, rb, bottom, rows, surface, BOTTOM_SEARCH_PX)
+            if floor is None:
+                continue
+            along = float(floor @ surface) / moved  # desplazamiento del fondo en la dirección del de los tacos
+            if along > 0:
+                ratios.append((moved - along) / along)
+        if len(ratios) >= 4:
+            out.append({"x": groove["x"], "ratio": float(np.median(ratios)), "contrast": groove["contrast"]})
+    return out
+
+
+# --- 4. Vídeo completo ----------------------------------------------------------------------
 
 def load_calibration(path: Path = CALIBRATION_FILE) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return {"slope_mm": float(data["slope_mm"]), "intercept_mm": float(data["intercept_mm"]), "calibrated": True,
+        return {"scale": float(data["scale"]), "offset_mm": float(data["offset_mm"]), "calibrated": True,
                 **{k: data[k] for k in ("n", "mae_mm") if k in data}}
     except (OSError, KeyError, TypeError, ValueError):
-        return dict(DEFAULT_CALIBRATION)
+        return dict(IDENTITY)
 
 
-def orient_zones(values: list[float], position: str | None) -> tuple[list[float], list[str]]:
+def orient_zones(values: list, position: str | None) -> tuple[list, list[str]]:
     """De izquierda/centro/derecha de la imagen a interior/centro/exterior. Grabando desde delante de la
     rueda: en las izquierdas el interior queda a la izquierda de la imagen; en las derechas, al revés."""
     if position is None:
@@ -403,43 +420,15 @@ def orient_zones(values: list[float], position: str | None) -> tuple[list[float]
     return list(reversed(values)), []
 
 
-def fuse(flash: dict | None, gem: dict | None, calibration: dict) -> tuple[list[float] | None, str | None, list[str]]:
-    """mm por zona (izquierda, centro, derecha de la imagen) y el método usado."""
-    warnings = []
-    if gem is not None:
-        level = sum(gem["mm"]) / 3
-        if flash is None:
-            return [min(max(v, 0.0), MAX_MM) for v in gem["mm"]], "gemini_frames", warnings
-        mean_index = sum(flash["index"]) / 3
-        flash_dev = [min(max((v - mean_index) * MM_PER_INDEX, -MAX_DEV_MM), MAX_DEV_MM) for v in flash["index"]]
-        values = [level + 0.5 * (g - level) + 0.5 * d for g, d in zip(gem["mm"], flash_dev)]
-        return [min(max(v, 0.0), MAX_MM) for v in values], "gemini+flash_profile", warnings
-    if flash is None:
-        return None, None, warnings
-    values = [calibration["slope_mm"] * v + calibration["intercept_mm"] for v in flash["index"]]
-    if not calibration.get("calibrated"):
-        warnings.append("tread_video_uncalibrated")
-    method = "flash_profile" if calibration.get("calibrated") else "flash_profile_uncalibrated"
-    return [min(max(v, 0.0), MAX_MM) for v in values], method, warnings
-
-
-def confidence_of(flash: dict | None, gem: dict | None, method: str | None, frames_used: int,
-                  calibration: dict) -> float:
-    if method is None:
-        return 0.0
-    score = 0.2 + 0.2 * min(frames_used / N_FRAMES, 1.0)
-    if gem is not None:
-        score += {"low": 0.05, "medium": 0.2, "high": 0.3}[gem["confidence"]]
-    if flash is not None and flash.get("spread") is not None and flash["spread"] > 0.08:
-        score -= 0.15  # el contraste cambia mucho entre fotogramas
-    if gem is not None and flash is not None:
-        level, mean_index = sum(gem["mm"]) / 3, sum(flash["index"]) / 3
-        gem_dev = [g - level for g in gem["mm"]]
-        flash_dev = [(v - mean_index) * MM_PER_INDEX for v in flash["index"]]
-        if max(abs(a - b) for a, b in zip(gem_dev, flash_dev)) < 1.0:
-            score += 0.15  # las dos fuentes ven la misma forma de desgaste
-    if gem is None and not calibration.get("calibrated"):
-        score = min(score, 0.35)
+def confidence_of(pairs: int, spread: float | None, calibrated: bool, warnings: list[str]) -> float:
+    score = 0.3 + 0.25 * min(pairs / 15, 1.0)
+    if spread is not None:
+        score += 0.15 if spread <= 0.5 else -0.15 if spread > 1.2 else 0.0
+    if calibrated:
+        score += 0.15
+    for warning, penalty in (("tyre_width_assumed", 0.15), ("tread_edges_not_visible", 0.15), ("zone_interpolated", 0.1)):
+        if warning in warnings:
+            score -= penalty
     return round(min(max(score, 0.0), 1.0), 2)
 
 
@@ -450,7 +439,7 @@ def confidence_label(score: float) -> str:
 @dataclass
 class VideoTreadResult:
     depth: dict | None                      # {inner_mm, center_mm, outer_mm, min_mm, status, wear_pattern}
-    estimate: dict                          # método, confianza, fotogramas, detalle del flash y de Gemini
+    estimate: dict                          # método, confianza, pares, escala y mm sin calibrar por zona
     warnings: list[str] = field(default_factory=list)
     best_frame: np.ndarray | None = None    # BGR, se guarda como foto de la banda
 
@@ -465,162 +454,206 @@ class VideoTreadResult:
         return {"depth": self.depth, "estimate": self.estimate, "warnings": self.warnings}
 
 
-def measure_tread_video(path: str | Path, position: str | None = None, *, use_gemini: bool = True,
-                        gemini_fn: Callable[[list[np.ndarray]], dict] | None = None,
+def measure_tread_video(path: str | Path, position: str | None = None, *, tyre_width_mm: float | None = None,
                         calibration: dict | None = None) -> VideoTreadResult:
     """mm de interior, centro y exterior desde el vídeo de la banda. Nunca lanza por un vídeo malo:
     devuelve `depth = None` y `warnings` para que el operario repita el vídeo o mida a mano."""
     calibration = calibration or load_calibration()
     try:
-        frames = read_frames(path)
+        grays, scores, best, total = read_video(path)
     except Exception:  # noqa: BLE001 — contenedor roto o códec no soportado
-        frames = []
-    if not frames:
+        grays, scores, best, total = [], [], None, 0
+    if not grays:
         return VideoTreadResult(None, {"method": None, "frames_read": 0}, ["video_unreadable"])
-    chosen = select_frames(frames)
-    if not chosen:
-        return VideoTreadResult(None, {"method": None, "frames_read": len(frames)}, ["low_quality_video"])
-    profiles = [tread_profile(frame) for _, frame, _ in chosen]
-    flash = flash_index(profiles)
-    warnings = [] if flash else ["grooves_not_found"]
-    if flash and flash["rotated"]:
-        warnings.append("tread_orientation_rotated")  # vídeo en horizontal: el lado interior puede ir cambiado
+    estimate = {"method": None, "frames_read": total, "frames_used": len(grays), "pairs_used": 0}
+    warnings: list[str] = []
+    if len(grays) < 4:
+        return VideoTreadResult(None, estimate, ["video_too_short"], best)
 
-    best_frames = [frame for _, frame, _ in sorted(chosen, key=lambda item: item[2], reverse=True)]
-    gem, gemini_status = None, "disabled"
-    if use_gemini:
-        try:
-            gem = gemini_zones((gemini_fn or ask_gemini)(best_frames[:N_GEMINI_FRAMES]))
-            gemini_status = "ok" if gem else "not_visible"
-        except Exception as error:  # noqa: BLE001 — sin Gemini se sigue con el flash
-            gemini_status = "unavailable"
-            warnings.append("gemini_unavailable")
-            print(f"Gemini no ha estimado la banda: {type(error).__name__}", flush=True)
+    positions = track_motion(grays)
+    pairs = select_pairs(positions, scores)
+    # El giro de las ranuras se busca en el fotograma más nítido; en el resto solo se ajustan banda y ranuras.
+    reference = tread_profile(grays[int(np.argmax(scores))])
+    profiles: dict[int, dict | None] = {}
+    measured, bands, contrasts, rotations = [], [], [], []
+    for i, j in pairs:
+        if i not in profiles:
+            quick = reference and _profile_at(flash_normalized(grays[i]), reference["rotation"])
+            profiles[i] = quick or tread_profile(grays[i])
+        profile = profiles[i]
+        if not profile:
+            continue
+        rotations.append(abs(profile["rotation"]))
+        contrasts += [g["contrast"] for g in profile["grooves"]]
+        if profile["edges_visible"]:
+            bands.append(profile["band"][1] - profile["band"][0])
+        grooves = pair_parallax(grays[i], grays[j], profile, positions[j] - positions[i])
+        if grooves:
+            measured.append(grooves)
+    estimate["pairs_used"] = len(measured)
+    if not pairs:
+        return VideoTreadResult(None, estimate, ["too_little_motion"], best)
+    if not contrasts:
+        return VideoTreadResult(None, estimate, ["grooves_not_found"], best)
+    if len(measured) < MIN_PAIRS:
+        return VideoTreadResult(None, estimate, ["too_little_motion"], best)
 
-    image_mm, method, fuse_warnings = fuse(flash, gem, calibration)
-    warnings += fuse_warnings
-    if gem and gem["twi_flush"] == "yes":
-        warnings.append("twi_at_surface")
-    estimate = {
-        "method": method,
-        "frames_read": len(frames),
-        "frames_used": len(chosen),
-        "flash": flash,
-        "gemini": gem and {k: gem[k] for k in ("mm", "twi_flush", "twi_visible", "confidence", "notes")},
-        "gemini_status": gemini_status,
-        "calibration": {k: calibration[k] for k in ("slope_mm", "intercept_mm", "calibrated")},
-    }
-    if image_mm is None:
-        estimate["confidence"], estimate["confidence_label"] = 0.0, "low"
-        return VideoTreadResult(None, estimate, warnings + ["tread_not_measured"], best_frames[0])
+    # Escala: Z = f · ancho real de la banda / ancho en la imagen.
+    width_mm = float(tyre_width_mm) if tyre_width_mm else DEFAULT_TYRE_WIDTH_MM
+    if not tyre_width_mm:
+        warnings.append("tyre_width_assumed")
+    focal = FOCAL_RATIO * max(grays[0].shape)
+    if bands:
+        distance = focal * TREAD_WIDTH_RATIO * width_mm / float(np.median(bands))
+    else:
+        distance = DEFAULT_DISTANCE_MM
+        warnings.append("tread_edges_not_visible")
+    if float(np.median(rotations)) > 45:
+        warnings.append("tread_orientation_rotated")  # vídeo en horizontal: el interior puede ir cambiado
 
-    values, side_warnings = orient_zones(image_mm, position)
+    per_zone: list[list[float]] = [[], [], []]
+    for grooves in measured:
+        for groove in grooves:
+            per_zone[min(int(groove["x"] * 3), 2)].append(distance * groove["ratio"])
+    raw = [float(np.median(v)) if v else None for v in per_zone]
+    spreads = [float(np.subtract(*np.percentile(v, [75, 25]))) for v in per_zone if len(v) >= 3]
+    known = [v for v in raw if v is not None]
+    if not known:
+        return VideoTreadResult(None, estimate, ["grooves_not_found"], best)
+    if any(v is None for v in raw):
+        warnings.append("zone_interpolated")
+        raw = [sum(known) / len(known) if v is None else v for v in raw]
+    if max(raw) < NO_PARALLAX_MM and float(np.median(contrasts)) > 0.12:
+        # Ranuras bien marcadas pero sin diferencia de movimiento: el móvil ha girado, no se ha desplazado.
+        estimate["raw_mm"] = [round(v, 2) for v in raw]
+        return VideoTreadResult(None, estimate, warnings + ["no_parallax"], best)
+
+    values = [min(max(calibration["scale"] * v + calibration["offset_mm"], 0.0), MAX_MM) for v in raw]
+    values, side_warnings = orient_zones(values, position)
+    raw_oriented, _ = orient_zones(raw, position)
     warnings += side_warnings
-    if gem and gem["twi_flush"] == "yes":
-        lowest = values.index(min(values))
-        values[lowest] = min(values[lowest], 1.6)  # testigo a ras: esa zona no puede tener más de 1,6 mm
     inner, center, outer = (round(v, 1) for v in values)
     minimum = min(inner, center, outer)
-    score = confidence_of(flash, gem, method, len(chosen), calibration)
-    estimate["confidence"], estimate["confidence_label"] = score, confidence_label(score)
+    spread = float(np.median(spreads)) * calibration["scale"] if spreads else None
+    score = confidence_of(len(measured), spread, calibration.get("calibrated", False), warnings)
+    estimate.update({
+        "method": "parallax",
+        "confidence": score,
+        "confidence_label": confidence_label(score),
+        "raw_mm": [round(v, 2) for v in raw_oriented],   # interior, centro, exterior sin calibrar
+        "spread_mm": round(spread, 2) if spread is not None else None,
+        "scale": {"tyre_width_mm": width_mm, "distance_mm": round(distance, 1),
+                  "band_px": round(float(np.median(bands)), 1) if bands else None},
+        "calibration": {k: calibration[k] for k in ("scale", "offset_mm", "calibrated")},
+    })
     depth = {"inner_mm": inner, "center_mm": center, "outer_mm": outer, "min_mm": minimum,
              "status": tread_status(minimum), "wear_pattern": wear_pattern(inner, center, outer)}
-    return VideoTreadResult(depth, estimate, list(dict.fromkeys(warnings)), best_frames[0])
+    return VideoTreadResult(depth, estimate, list(dict.fromkeys(warnings)), best)
 
 
 def measure_tread_video_bytes(data: bytes, mime: str, position: str | None = None, **kwargs) -> VideoTreadResult:
     """Igual que `measure_tread_video` con el vídeo en memoria (lo que sube el móvil)."""
-    suffix = VIDEO_SUFFIXES.get(mime, ".webm")
     with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / f"banda{suffix}"
+        path = Path(folder) / f"banda{VIDEO_SUFFIXES.get(mime, '.webm')}"
         path.write_bytes(data)
         return measure_tread_video(path, position, **kwargs)
 
 
-# --- CLI: medir un vídeo, guardar la depuración y calibrar --------------------------------
+# --- CLI: medir, depurar y calibrar ---------------------------------------------------------
 
 def save_debug(path: Path, folder: Path) -> None:
-    """Fotogramas elegidos girados con las ranuras marcadas (rojo = más contraste) y los tercios."""
+    """Fotogramas girados con la banda (cian), las ranuras (rojo) y el centro que se sigue (verde)."""
     cv2 = _cv2()
     folder.mkdir(parents=True, exist_ok=True)
-    for index, frame, _ in select_frames(read_frames(path)):
-        profile = tread_profile(frame)
-        image = _resize(frame, ANALYSIS_SIDE)
+    grays, _, _, _ = read_video(path)
+    for index in range(0, len(grays), max(1, len(grays) // 6)):
+        profile = tread_profile(grays[index])
+        image = cv2.cvtColor(grays[index], cv2.COLOR_GRAY2BGR)
         if profile:
-            image = _rotate(image, profile["rotation"])
-            h, w = image.shape[:2]
-            left, right = int(w * 0.08), int(w * 0.92)
-            x0, x1 = left + profile["band"][0], left + profile["band"][1]
-            for k in range(4):
-                x = x0 + (x1 - x0) * k // 3
+            image = rotate(image, profile["rotation"])
+            h = image.shape[0]
+            x0, x1 = profile["band"]
+            for x in (x0, x1 - 1):
                 cv2.line(image, (x, 0), (x, h), (255, 255, 0), 1)
             for groove in profile["grooves"]:
-                x = int(x0 + groove["x"] * (x1 - x0))
-                red = int(min(groove["contrast"] / 0.4, 1) * 255)
-                cv2.line(image, (x, int(h * 0.15)), (x, int(h * 0.85)), (0, 255 - red, red), 2)
-                cv2.putText(image, f"{groove['contrast']:.2f}", (x + 3, int(h * 0.15) - 4),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255 - red, red), 1)
+                centre, half = x0 + groove["x"] * (x1 - x0), groove["width"] * (x1 - x0) / 2
+                cv2.rectangle(image, (int(centre - half), int(h * 0.15)), (int(centre + half), int(h * 0.85)), (0, 0, 255), 1)
+                cv2.line(image, (int(centre), int(h * 0.15)), (int(centre), int(h * 0.85)), (0, 255, 0), 1)
         cv2.imwrite(str(folder / f"{path.stem}-{index:03d}.jpg"), image)
 
 
-def _truth(path: Path) -> dict[str, list[float]]:
-    """CSV `tyre, zone, depth_mm` (zone = interior | centro | exterior, como data/depth_gt.csv) o
-    `id, inner_mm, center_mm, outer_mm`. Devuelve {id: [inner, center, outer]}."""
+def read_truth(path: Path) -> dict[str, dict]:
+    """CSV `id, width_mm?, inner_mm, center_mm, outer_mm` o `tyre, zone, depth_mm` (como data/depth_gt.csv,
+    zone = interior | centro | exterior). Devuelve {id: {"mm": [inner, center, outer], "width_mm": …}}."""
     names = {"interior": 0, "inner": 0, "centro": 1, "center": 1, "exterior": 2, "outer": 2}
-    rows: dict[str, list[float | None]] = {}
+    rows: dict[str, dict] = {}
     with path.open(encoding="utf-8-sig", newline="") as handle:
         for row in csv.DictReader(handle):
             if "inner_mm" in row:
-                rows[row["id"]] = [float(row[z]) for z in ZONES]
+                if all((row.get(z) or "").strip() for z in ZONES):
+                    width = (row.get("width_mm") or "").strip()
+                    rows[row["id"].strip()] = {"mm": [float(row[z].replace(",", ".")) for z in ZONES],
+                                               "width_mm": float(width) if width else None}
             elif row.get("zone") in names and row.get("depth_mm"):
-                rows.setdefault(row["tyre"], [None, None, None])[names[row["zone"]]] = float(row["depth_mm"])
-    return {key: values for key, values in rows.items() if None not in values}
+                entry = rows.setdefault(row["tyre"], {"mm": [None, None, None], "width_mm": None})
+                entry["mm"][names[row["zone"]]] = float(row["depth_mm"])
+    return {key: value for key, value in rows.items() if None not in value["mm"]}
+
+
+def fit_calibration(raw: list[float], truth: list[float]) -> dict:
+    """mm = scale · sin_calibrar + offset. Con pocas zonas, solo la escala (recta por el origen)."""
+    x, y = np.array(raw, dtype=float), np.array(truth, dtype=float)
+    if len(x) >= 6:
+        scale, offset = np.polyfit(x, y, 1)
+    else:
+        scale, offset = float(x @ y / (x @ x)), 0.0
+    return {"scale": round(float(scale), 4), "offset_mm": round(float(offset), 3), "n": len(x),
+            "mae_before_mm": round(float(np.abs(x - y).mean()), 2),
+            "mae_mm": round(float(np.abs(scale * x + offset - y).mean()), 2)}
 
 
 def calibrate(folder: Path, truth: Path, write: bool) -> dict:
-    """Ajusta la recta índice del flash → mm con vídeos medidos con profundímetro. El vídeo se busca por
-    el id de la medida (`R1.webm`, `R1.mp4`…); su `position` se toma del nombre si acaba en `_dd`, etc."""
-    measured = _truth(truth)
-    xs, ys = [], []
+    """Ajusta la recta con vídeos medidos con profundímetro: `R1_di.mp4` se empareja con la fila `R1`
+    (la rueda del nombre dice qué lado es el interior)."""
+    measured = read_truth(truth)
+    raw, real, report = [], [], []
     for video in sorted(folder.iterdir()):
-        key = video.stem.split("_")[0]
+        key, _, position = video.stem.partition("_")
         if key not in measured or video.suffix.lower() not in {".webm", ".mp4", ".mov", ".avi", ".mkv"}:
             continue
-        position = video.stem.split("_")[1] if "_" in video.stem else None
-        frames = select_frames(read_frames(video))
-        flash = flash_index([tread_profile(frame) for _, frame, _ in frames])
-        if flash is None:
-            print(f"{video.name}: sin ranuras, no cuenta")
+        result = measure_tread_video(video, position or None, tyre_width_mm=measured[key]["width_mm"],
+                                     calibration=dict(IDENTITY))
+        if result.depth is None:
+            report.append({"video": video.name, "warnings": result.warnings})
             continue
-        index, _ = orient_zones(flash["index"], position)
-        xs += index
-        ys += measured[key]
-    if len(xs) < 3:
-        raise SystemExit("Hacen falta al menos 3 zonas medidas con su vídeo para calibrar.")
-    slope, intercept = np.polyfit(xs, ys, 1)
-    predicted = np.array(xs) * slope + intercept
-    result = {"slope_mm": round(float(slope), 3), "intercept_mm": round(float(intercept), 3), "n": len(xs),
-              "mae_mm": round(float(np.abs(predicted - np.array(ys)).mean()), 2)}
+        raw += result.estimate["raw_mm"]
+        real += measured[key]["mm"]
+        report.append({"video": video.name, "raw_mm": result.estimate["raw_mm"], "real_mm": measured[key]["mm"],
+                       "warnings": result.warnings})
+    if len(raw) < 3:
+        raise SystemExit(json.dumps({"error": "hacen falta al menos 3 zonas medidas con su vídeo", "videos": report},
+                                    ensure_ascii=False, indent=2))
+    result = fit_calibration(raw, real)
     if write:
         CALIBRATION_FILE.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    return result
+    return {**result, "videos": report}
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Profundidad del dibujo desde un vídeo de la banda con el flash")
+    parser = argparse.ArgumentParser(description="Profundidad del dibujo desde un vídeo de la banda (OpenCV)")
     sub = parser.add_subparsers(dest="command", required=True)
     measure = sub.add_parser("measure", help="mide un vídeo")
     measure.add_argument("video", type=Path)
     measure.add_argument("--position", help="di, dd, ti o td (para saber qué lado es el interior)")
-    measure.add_argument("--no-gemini", action="store_true", help="solo el perfil del flash")
-    measure.add_argument("--debug", type=Path, help="carpeta donde guardar los fotogramas anotados")
-    cal = sub.add_parser("calibrate", help="ajusta la recta índice → mm con vídeos medidos")
-    cal.add_argument("--input", type=Path, required=True, help="carpeta con los vídeos (R1.webm, R2_dd.mp4…)")
-    cal.add_argument("--truth", type=Path, required=True, help="CSV de medidas (formato de data/depth_gt.csv)")
+    measure.add_argument("--width-mm", type=float, help="medida del neumático (205 en 205/55 R16), para la escala")
+    measure.add_argument("--debug", type=Path, help="carpeta donde guardar fotogramas anotados")
+    cal = sub.add_parser("calibrate", help="ajusta la recta con vídeos medidos")
+    cal.add_argument("--input", type=Path, required=True, help="carpeta con los vídeos (R1_di.mp4, R2_td.mov…)")
+    cal.add_argument("--truth", type=Path, required=True, help="CSV id,width_mm,inner_mm,center_mm,outer_mm")
     cal.add_argument("--write", action="store_true", help=f"guarda la recta en {CALIBRATION_FILE.name}")
     args = parser.parse_args()
     if args.command == "measure":
-        result = measure_tread_video(args.video, args.position, use_gemini=not args.no_gemini)
+        result = measure_tread_video(args.video, args.position, tyre_width_mm=args.width_mm)
         print(json.dumps(result.as_dict(), ensure_ascii=False, indent=2))
         if args.debug:
             save_debug(args.video, args.debug)
