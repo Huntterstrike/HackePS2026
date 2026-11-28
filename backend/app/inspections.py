@@ -1,8 +1,9 @@
 """Contrato v2: la inspección cuelga de la matrícula (docs/CONTRATO.md).
 
 - La inspección vive en la tabla `inspections` de Supabase.
-- Cada foto de rueda crea un trabajo en `tyre_jobs`. El estado de la rueda se deriva al leer
-  del último trabajo de esa rueda, así las subidas en paralelo no se pisan.
+- Cada rueda lleva dos fotos (flanco y banda) en `inspection_photos`. Al tener las dos se crea un
+  trabajo en `tyre_jobs`. El estado de la rueda se deriva al leer del último trabajo de esa rueda,
+  así las subidas en paralelo no se pisan.
 - El vídeo sigue con el mock de `ai/vehicle360` (análisis inmediato, el archivo se descarta).
 """
 
@@ -10,7 +11,7 @@ from datetime import datetime, timezone
 from secrets import token_urlsafe
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, File, Header, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, Header, UploadFile
 from pydantic import BaseModel, Field
 
 from ai.vehicle360.mock import mock_walkaround_damage
@@ -18,11 +19,13 @@ from backend.app.auth import technician_by_id
 from backend.app.common import db, fail, first, normalize_plate
 from backend.app.delivery import request_delivery
 from backend.app.rules import report_summary, tread_result
-from backend.app.tyres import CODES, POSITION_CODES, enqueue_photo, find_vehicle
+from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, upload_image
 
 router = APIRouter(prefix="/api/v1", tags=["inspections"])
 
 TyreCode = Literal["dd", "di", "td", "ti"]
+PhotoView = Literal["sidewall", "tread"]
+VIEWS = ("sidewall", "tread")
 CAPTURE_ORDER = ("di", "dd", "ti", "td")
 JOB_FIELDS = "id,position,status,previous_code,new_code,matches,confidence,result,error,created_at"
 
@@ -69,13 +72,14 @@ def editable_inspection(plate: str) -> dict:
     return row
 
 
-def tyre_view(code: str, job: dict | None, manual: dict | None) -> dict:
+def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | None = None) -> dict:
     tyre = {
-        "code": code, "photo": None, "analysis_status": "pending", "spec": None, "depth": None,
+        "code": code,
+        "photos": {view: (photos or {}).get(view) for view in VIEWS},
+        "analysis_status": "pending", "spec": None, "depth": None,
         "previous_code": None, "new_code": None, "matches": None, "error": None,
     }
     if job:
-        tyre["photo"] = {"id": job["id"], "url": None}
         tyre["previous_code"] = job["previous_code"]
         if job["status"] in ("pending", "processing"):
             tyre["analysis_status"] = "analysing"
@@ -105,6 +109,9 @@ def inspection_view(row: dict) -> dict:
     latest = {}
     for job in jobs:
         latest.setdefault(CODES[job["position"]], job)
+    photos = {}
+    for photo in db().table("inspection_photos").select("id,code,view").eq("inspection_id", row["id"]).execute().data:
+        photos.setdefault(photo["code"], {})[photo["view"]] = {"id": photo["id"], "url": None}
 
     vehicle, history = None, []
     if row["vehicle_id"]:
@@ -114,7 +121,10 @@ def inspection_view(row: dict) -> dict:
             .order("date").execute().data
         )
 
-    tyres = [tyre_view(code, latest.get(code), row["depth_manual"].get(code)) for code in CAPTURE_ORDER]
+    tyres = [
+        tyre_view(code, latest.get(code), row["depth_manual"].get(code), photos.get(code))
+        for code in CAPTURE_ORDER
+    ]
     video = row["video"]
     status = row["status"]
     if status == "draft" and all(t["analysis_status"] == "done" for t in tyres) \
@@ -124,6 +134,7 @@ def inspection_view(row: dict) -> dict:
     return {
         "id": row["id"],
         "status": status,
+        "created_at": row["created_at"],
         "vehicle": {
             "plate": row["plate"],
             "make": vehicle["make"] if vehicle else None,
@@ -166,12 +177,51 @@ def read_inspection(plate: str):
     return inspection_view(current_inspection(plate))
 
 
+@router.get("/inspections")
+def list_today():
+    """Inspecciones de hoy (hora local del servidor), la más reciente primero, para la pantalla de inicio."""
+    start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = (
+        db().table("inspections").select("*, vehicles(make,model)")
+        .gte("created_at", start.isoformat()).neq("status", "abandoned")
+        .order("created_at", desc=True).execute().data
+    )
+    items = []
+    for row in rows:
+        vehicle = row.pop("vehicles", None) or {}
+        # Solo los borradores necesitan calcular si ya están listos para revisar.
+        status = inspection_view(row)["status"] if row["status"] == "draft" else row["status"]
+        items.append({
+            "id": row["id"],
+            "plate": row["plate"],
+            "make": vehicle.get("make"),
+            "model": vehicle.get("model"),
+            "status": status,
+            "created_at": row["created_at"],
+            "report_url": f"/r/{row['report_token']}" if row["report_token"] else None,
+        })
+    return items
+
+
 @router.post("/vehicles/{plate}/tyres/{code}", status_code=202)
-def upload_tyre_photo(plate: str, code: TyreCode, file: UploadFile = File()):
+def upload_tyre_photo(plate: str, code: TyreCode, file: UploadFile = File(), view: PhotoView = Form()):
+    """Guarda la foto del flanco o de la banda. Con las dos, encola el análisis de la rueda."""
     row = editable_inspection(plate)
-    vehicle = {"id": row["vehicle_id"]} if row["vehicle_id"] else None
-    job = enqueue_photo(row["plate"], POSITION_CODES[code], file, vehicle, row["id"])
-    return {"photo_id": job["id"]}
+    path = upload_image(f"{row['plate']}/{row['id']}/{code}", f"{view}-{token_urlsafe(4)}", file)
+    photo = db().table("inspection_photos").upsert(
+        {"inspection_id": row["id"], "code": code, "view": view, "image_path": path},
+        on_conflict="inspection_id,code,view",
+    ).execute().data[0]
+
+    paths = {
+        item["view"]: item["image_path"]
+        for item in db().table("inspection_photos").select("view,image_path")
+        .eq("inspection_id", row["id"]).eq("code", code).execute().data
+    }
+    if all(view_name in paths for view_name in VIEWS):
+        vehicle = {"id": row["vehicle_id"]} if row["vehicle_id"] else None
+        create_job(row["plate"], POSITION_CODES[code], paths["sidewall"], paths["tread"], vehicle, row["id"])
+    return {"photo_id": photo["id"]}
 
 
 @router.post("/vehicles/{plate}/video", status_code=202)

@@ -1,6 +1,6 @@
 # Rodi Vision · MVP de HackEPS 2026
 
-Prototipo web de inspección de entrada. El técnico se identifica con NFC o PIN, introduce la matrícula, hace una foto de cada rueda y graba un vídeo 360°. Revisa los resultados, corrige las medidas, selecciona los daños y abre el informe generado.
+Prototipo web de inspección de entrada. El técnico se identifica con NFC o PIN, introduce la matrícula, hace dos fotos de cada rueda (flanco y banda) y graba un vídeo 360°. Revisa los resultados, corrige las medidas, selecciona los daños y abre el informe generado.
 
 ## Arranque local
 
