@@ -25,3 +25,19 @@ def normalize_plate(plate: str) -> str:
 
 def first(rows):
     return rows[0] if rows else None
+
+
+DNI_LETTERS = "TRWAGMYFPDXBNJZSQVHLCKE"
+
+
+def valid_dni(value: str) -> bool:
+    """DNI (8 cifras + letra) o NIE (X/Y/Z + 7 cifras + letra) con la letra de control correcta."""
+    match = re.fullmatch(r"([XYZ]\d{7}|\d{8})([A-Z])", value)
+    if not match:
+        return False
+    number = int(match[1].replace("X", "0").replace("Y", "1").replace("Z", "2"))
+    return DNI_LETTERS[number % 23] == match[2]
+
+
+def normalize_document(value: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", value.upper())

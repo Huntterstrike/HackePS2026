@@ -131,6 +131,22 @@ export default function Inspection() {
     }
   }
 
+  // ¿Está la matrícula en la base de datos? true / false; null si la consulta falla (el error ya se muestra).
+  async function lookup(plate) {
+    setBusy(true);
+    setError('');
+    try {
+      await request('/vehicles/' + encodeURIComponent(plate));
+      return true;
+    } catch (failure) {
+      if (failure.status === 404) return false;
+      setError(failure.message);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function create(body) {
     return run(async () => {
       setInspection(await request('/inspections', { method: 'POST', body }));
@@ -184,18 +200,19 @@ export default function Inspection() {
     });
   }
 
-  const back = () => { setDirection('back'); setStep(step - 1); };
+  // Desde la primera rueda, «Atrás» vuelve al aviso de las ruedas giradas (no hay rueda 0).
+  const back = () => { setDirection('back'); if (step <= 1) setBriefed(false); else setStep(step - 1); };
   const next = () => { setDirection('forward'); setStep(step + 1); };
 
   let content;
   if (resuming) {
     content = <TyreLoader label={t('resuming')} />;
   } else if (!inspection) {
-    content = <VehicleForm busy={busy} create={create} />;
+    content = <VehicleForm busy={busy} lookup={lookup} create={create} />;
   } else if (inspection.status === 'confirmed') {
     content = <ConfirmedStep reportUrl={inspection.report.public_url} />;
   } else if (!briefed) {
-    content = <SteeringNotice onContinue={() => setBriefed(true)} />;
+    content = <SteeringNotice onContinue={() => { setStep(Math.max(step, 1)); setBriefed(true); }} />;
   } else if (step < VIDEO_STEP) {
     const code = codes[step - 1];
     content = <WheelStep key={step} code={code} depth={inspection.tyres.find((tyre) => tyre.code === code)?.depth}

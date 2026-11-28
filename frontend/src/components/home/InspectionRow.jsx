@@ -8,7 +8,7 @@ export default function InspectionRow({ item, onResume }) {
     <>
       <PlateBadge plate={item.plate} country={item.country} />
       <span className="row-main">
-        <strong>{item.make ? item.make + ' ' + item.model : t('unknown_vehicle')}</strong>
+        <strong>{item.make ? [item.make, item.model].filter(Boolean).join(' ') : t('unknown_vehicle')}</strong>
         <small>{new Date(item.created_at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })}</small>
       </span>
       <span className={'status-chip ' + item.status}>{t('status_' + item.status)}</span>

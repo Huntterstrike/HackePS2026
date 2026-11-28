@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Auth0Provider, useAuth0 } from '@auth0/auth0-react';
 import { setSession } from './api';
@@ -49,10 +49,13 @@ function App() {
   }, [technician]);
   // En la APK, el login vuelve por un enlace es.rodi.vision://… (ver auth0.js).
   useEffect(() => (auth ? listenForCallback(auth) : undefined), []);
-  // En la APK, el botón atrás de Android vuelve a la página anterior (p. ej. del informe al inicio); sin historial, sale.
+  // En la APK, el botón atrás de Android: dentro de una inspección vuelve al inicio; si no, a la página anterior
+  // (p. ej. del informe a la lista) y, sin historial, sale de la app.
+  const onBack = useRef(null);
   useEffect(() => {
     if (!NATIVE) return undefined;
-    const listener = NativeApp.addListener('backButton', ({ canGoBack }) => (canGoBack ? history.back() : NativeApp.exitApp()));
+    const listener = NativeApp.addListener('backButton', ({ canGoBack }) => (
+      onBack.current ? onBack.current() : canGoBack ? history.back() : NativeApp.exitApp()));
     return () => listener.then((handle) => handle.remove());
   }, []);
   // En el render, para que la primera petición ya lleve la sesión.
@@ -64,6 +67,13 @@ function App() {
     const username = tech.username ?? auth?.user?.nickname;
     const name = !tech.name || tech.name.includes('@') ? username.charAt(0).toUpperCase() + username.slice(1) : tech.name;
     setTech({ ...tech, name, username, picture: auth?.user?.picture, since: new Date().toISOString() });
+  }
+
+  // Sale de la inspección sin perderla: sigue en el backend y se retoma desde la lista de hoy.
+  function goHome() {
+    setInspecting(false);
+    forgetInspection();
+    if (window.location.pathname !== '/') window.location.assign('/');
   }
 
   function logout() {
@@ -82,11 +92,13 @@ function App() {
   else if (!signedIn) page = <Login auth={auth} onLogin={login} />;
   else if (!inspecting) page = <Home technician={technician} onStart={() => setInspecting(true)} />;
   else page = <Inspection />;
+  onBack.current = signedIn && inspecting && !reportPath ? goHome : null;
 
   return (
     <LangContext.Provider value={lang}>
       <Shell lang={lang} setLang={setLang} theme={theme} setTheme={setTheme}
-        technician={reportPath || !signedIn ? null : technician} logout={logout}>
+        technician={reportPath || !signedIn ? null : technician} logout={logout}
+        onHome={signedIn && (inspecting || reportPath) ? goHome : null}>
         {page}
       </Shell>
     </LangContext.Provider>

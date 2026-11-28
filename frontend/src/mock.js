@@ -113,18 +113,20 @@ function settle(inspection) {
   refreshStatus(inspection);
 }
 
-function fail(message) {
-  throw new Error(message);
+function fail(message, status) {
+  throw Object.assign(new Error(message), { status });
 }
 
 const routes = [
-  ['POST', /^\/inspections$/, (_, { plate, country = 'ES' }) => {
+  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, make, color, year }) => {
+    // Matrícula nueva: se da de alta con los datos del formulario (el DNI y el correo no se devuelven nunca).
+    if (!customers[plate] && make) customers[plate] = { make, model: null, color, year, owner_dni, owner_email };
     const customer = customers[plate] ?? {};
     inspections[plate] = {
       id: crypto.randomUUID(),
       status: 'draft',
       created_at: new Date().toISOString(),
-      vehicle: { plate, country, make: customer.make ?? null, model: customer.model ?? null },
+      vehicle: { plate, country, make: customer.make ?? null, model: customer.model ?? null, color: customer.color ?? null, year: customer.year ?? null },
       history: customer.history ?? [],
       threshold_mm: customer.threshold_mm ?? 1.6,
       tyres: codes.map((code) => ({
@@ -241,6 +243,12 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
     return token ? identifyWithAuth0(token, body.uid) : identify((item) => item.nfc_uid === body.uid.toLowerCase());
   }
   if (path === '/auth/pin') return identify((item) => item.pin === body.pin);
+  const vehicle = method === 'GET' && path.match(/^\/vehicles\/([^/]+)$/);
+  if (vehicle) {
+    const plate = decodeURIComponent(vehicle[1]);
+    const customer = customers[plate] ?? fail('Matrícula no encontrada.', 404);
+    return { plate, make: customer.make, model: customer.model };
+  }
   if (method === 'POST' && path === '/technicians') return register(body, token);
   if (method === 'GET' && path === '/inspections') {
     // Solo las del técnico que pregunta; las de ejemplo son de Gaizka.

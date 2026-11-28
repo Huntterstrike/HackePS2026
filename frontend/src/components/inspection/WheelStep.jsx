@@ -86,7 +86,7 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
             <p className="sr-only" role="alert">{t('below_threshold', { zones: below.map((key) => t(key)).join(', '), mm: mm.format(threshold) })}</p>
             <div className="captures evidence">
               {below.map((key) => (
-                <Capture key={key} label={t('photo_evidence', { zone: t(key), mm: mm.format(threshold) })} type="image" guide="tread"
+                <Capture key={key} label={t('photo_evidence', { zone: t(key), mm: mm.format(threshold) })} type="image" guide={null}
                   slot={slots[evidence(key)]} onFile={(file) => upload(evidence(key), '/tyres/' + code + '/evidence', file, { zone: ZONE[key] })} />
               ))}
             </div>

@@ -85,7 +85,7 @@ Pendiente de acordar con Eric (propuesta en su plan): `depth.wear_pattern`, `dep
 
 Cómo lo resuelve el backend:
 
-- La inspección vive en la tabla `inspections` de Supabase; `make`, `model` e `history` salen de `vehicles` y `vehicle_history`, y pueden venir a `null` o vacíos si la matrícula no está en la base de datos.
+- La inspección vive en la tabla `inspections` de Supabase; `make`, `model` e `history` salen de `vehicles` y `vehicle_history`, y pueden venir a `null` o vacíos si la matrícula no estaba en la base de datos: en ese caso `POST /inspections` la da de alta en `vehicles` (solo la matrícula) para que su histórico se guarde desde esta visita.
 - Las fotos se guardan en `inspection_photos` (una por rueda y vista; repetir una vista la sustituye y conserva su `id`). Cuando la rueda tiene las dos, se crea un trabajo en `tyre_jobs` con `image_path` = flanco y `tread_image_path` = banda (ver Cola de neumáticos). Si se repite una foto, los trabajos anteriores de esa rueda que el worker aún no había cogido se anulan (`failed`, `error: "superseded"`) y manda el último.
 - La rueda está en `pending` hasta tener las dos fotos, en `analysing` mientras el trabajo está `pending` o `processing`, y en `done` cuando termina. Si el worker falla o no puede medir, la rueda pasa igualmente a `done` con `spec` o `depth` a `null`, y `error` o `warnings` rellenos, para que el mecánico la complete a mano.
 - `previous_code`, `new_code` y `matches` comparan el código leído con el de la última visita (`matches` es `null` si no había). Se compara solo la medida: el DOT no cuenta (migración `10_tyre_code_ignores_dot.sql`). `warnings` reúne los avisos del worker (`spec.warnings` y `depth.warnings`), por ejemplo `low_quality_image`, para pedir repetir la foto.
