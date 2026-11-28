@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import { request } from '../api';
 import { useT } from '../i18n';
+import CarMap from '../components/inspection/CarMap';
 import DamageList from '../components/report/DamageList';
 import TyreList from '../components/report/TyreList';
+
+const BOOKING_URL = 'https://www.rodi.es/cita-previa/';
 
 // Informe público para el cliente (/r/{token}).
 export default function Report({ token }) {
@@ -26,8 +29,23 @@ export default function Report({ token }) {
         {report?.technician && <p className="hint">{t('inspected_by', { name: report.technician.name })}</p>}
       </div>
       {error ? <p role="alert" className="feedback error">{error}</p> :
-        !report ? <p role="status">{t('loading')}</p> : (
+        !report ? (
+          <section className="panel" role="status" aria-label={t('loading')}>
+            <span className="skeleton skeleton-summary" />
+            <div className="wheel-grid">{[1, 2, 3, 4].map((key) => <span key={key} className="skeleton skeleton-tile" />)}</div>
+          </section>
+        ) : (
           <section className="panel">
+            {report.summary && (
+              <div className="report-summary">
+                <CarMap status={Object.fromEntries(report.tyres.map((tyre) => [tyre.code, tyre.depth?.status ?? 'unknown']))} />
+                <div>
+                  <p className="intro-kicker">{t('recommendation')}</p>
+                  <p className={'headline ' + report.summary.worst_tyre_status}>{report.summary.headline}</p>
+                  <a className="button" href={BOOKING_URL} target="_blank" rel="noopener noreferrer">{t('book_appointment')}</a>
+                </div>
+              </div>
+            )}
             <TyreList tyres={report.tyres} />
             <DamageList damages={report.damages} />
           </section>

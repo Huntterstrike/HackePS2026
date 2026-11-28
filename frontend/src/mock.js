@@ -31,6 +31,23 @@ function tread([inner_mm, center_mm, outer_mm]) {
   return { inner_mm, center_mm, outer_mm, min_mm, status };
 }
 
+// Igual que report_summary del backend (backend/app/rules.py): recomendación por eje.
+const SEVERITY = ['illegal', 'replace', 'plan', 'unknown', 'ok'];
+const worst = (statuses) => statuses.reduce((a, b) => (SEVERITY.indexOf(a) <= SEVERITY.indexOf(b) ? a : b), 'ok');
+function summary(tyres, damages) {
+  const status = Object.fromEntries(tyres.map(({ code, depth }) => [code, depth?.status ?? 'unknown']));
+  const front = worst([status.dd, status.di]), rear = worst([status.td, status.ti]);
+  const axles = { delantero: front, trasero: rear };
+  const change = Object.keys(axles).filter((axle) => ['illegal', 'replace'].includes(axles[axle]));
+  const plan = Object.keys(axles).filter((axle) => axles[axle] === 'plan');
+  let headline = change.length === 2 ? 'Cambiar los cuatro neumáticos'
+    : change.length ? `Cambiar el eje ${change[0]}`
+    : plan.length ? 'Planificar el cambio ' + (plan.length === 2 ? 'de los cuatro neumáticos' : `del eje ${plan[0]}`)
+    : front === 'ok' && rear === 'ok' ? 'Neumáticos en buen estado' : 'Revisión de neumáticos incompleta';
+  if ([front, rear].includes('illegal')) headline += ' (por debajo del mínimo legal)';
+  return { worst_tyre_status: worst(Object.values(status)), damages_count: damages.length, headline };
+}
+
 // Inspecciones de ejemplo de esta mañana para que el inicio no salga vacío en la demo.
 const at = (hour, minute) => new Date(new Date().setHours(hour, minute, 0, 0)).toISOString();
 const examples = [
@@ -44,6 +61,8 @@ reports.set('demo-4821KLM', {
   damages: [],
   technician: { name: 'Gaizka' },
 });
+const demo = reports.get('demo-4821KLM');
+reports.set('demo-4821KLM', { ...demo, summary: summary(demo.tyres, demo.damages) });
 
 function refreshStatus(inspection) {
   const done = inspection.tyres.every((tyre) => tyre.analysis_status === 'done')
@@ -129,6 +148,7 @@ const routes = [
         vehicle: { make: inspection.vehicle.make, model: inspection.vehicle.model },
         tyres: inspection.tyres.map(({ code, depth }) => ({ code, depth })),
         damages: inspection.damages.filter((damage) => damage.confirmed),
+        summary: summary(inspection.tyres, inspection.damages.filter((damage) => damage.confirmed)),
         technician: inspection.technician,
       });
       inspection.status = 'confirmed';

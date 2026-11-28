@@ -3,6 +3,7 @@ import { useT } from '../../i18n';
 // Coche visto desde arriba (el frontal arriba), en el estilo de iconos de rodi.es: dos tonos y trazo grueso.
 // active: un código de rueda ('di') o una lista, que se pintan en amarillo; steer: grados de giro de las delanteras.
 // progress: { di: 'done' | 'current' | 'pending', … } para el avance de la inspección; onSelect(code) hace las ruedas pulsables.
+// status: { di: 'ok' | 'plan' | 'replace' | 'illegal' | 'unknown', … } pinta cada rueda con su semáforo.
 // La carrocería se dibuja encima y tapa la mitad interior de cada rueda, como el guardabarros.
 const wheels = { di: [24, 66], dd: [116, 66], ti: [24, 178], td: [116, 178] };
 const FRONT = ['di', 'dd'];
@@ -13,10 +14,11 @@ const turn = (code, steer) => {
   return FRONT.includes(code) && steer ? `rotate(${steer} ${x} ${y})` : undefined;
 };
 
-export default function CarMap({ active = [], steer = 0, arrows = false, progress, onSelect, className = 'carmap' }) {
+export default function CarMap({ active = [], steer = 0, arrows = false, progress, status, onSelect, className = 'carmap' }) {
   const { t } = useT();
   const highlighted = [].concat(active);
-  const tyreClass = (code) => (progress ? TYRE_CLASS[progress[code]] : highlighted.includes(code) ? 'tyre active' : 'tyre');
+  const tyreClass = (code) => (status ? 'tyre ' + status[code]
+    : progress ? TYRE_CLASS[progress[code]] : highlighted.includes(code) ? 'tyre active' : 'tyre');
   return (
     <svg className={className} viewBox="-8 -6 156 252" aria-hidden={onSelect ? undefined : true}>
       <defs>

@@ -421,3 +421,37 @@ a.inspection-row:hover .row-main strong { text-decoration: underline; }
 .plate-eu::after { content: '▾'; position: absolute; bottom: .1rem; right: .2rem; font-size: .6rem; opacity: .8; }
 .field { display: grid; gap: .35rem; }
 .field > label { font-weight: 650; font-size: .92rem; }
+
+/* Semáforo de cada rueda en el coche (revisión e informe). */
+.carmap .tyre.ok { fill: #1f9d6b; }
+.carmap .tyre.plan { fill: var(--accent); }
+.carmap .tyre.replace { fill: #e8892b; }
+.carmap .tyre.illegal { fill: #d64040; }
+.review-summary, .report-summary { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+.review-summary .carmap, .report-summary .carmap { flex: 0 0 4.5rem; height: 7.5rem; }
+.report-summary { padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.report-summary .headline { margin: .2rem 0 .75rem; font-size: 1.35rem; font-weight: 800; line-height: 1.2; }
+.report-summary .headline.illegal { color: var(--bad); }
+
+/* Medidor de profundidad: 0–8 mm, marcas en 1,6 (legal) y 3 mm. */
+.depth-meter { position: relative; height: .6rem; margin: .7rem 0 1.4rem; border-radius: 999px; background: var(--line); }
+.depth-meter-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: #1f9d6b; }
+.depth-meter.plan .depth-meter-fill { background: var(--accent); }
+.depth-meter.replace .depth-meter-fill { background: #e8892b; }
+.depth-meter.illegal .depth-meter-fill { background: #d64040; }
+.depth-meter-mark { position: absolute; top: -.2rem; bottom: -.2rem; width: 2px; background: var(--ink); }
+.depth-meter-mark small { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); color: var(--muted); font-size: .68rem; white-space: nowrap; }
+.depth-meter-mark.legal { background: #d64040; }
+.depth-meter-mark.legal small { color: #d64040; font-weight: 700; }
+
+/* QR del informe en la pantalla de éxito: fondo blanco siempre, para que se lea también en modo oscuro. */
+.report-qr { display: grid; justify-items: center; gap: .5rem; margin: 1.25rem 0 0; text-align: center; }
+.report-qr img { width: min(15rem, 70vw); padding: .5rem; border-radius: var(--radius); background: #fff; }
+
+/* Esqueletos de carga. */
+.skeleton { display: block; border-radius: var(--radius); background: var(--line); animation: skeleton 1.2s ease-in-out infinite; }
+.skeleton-summary { height: 7.5rem; margin-bottom: 1rem; }
+.skeleton-tile { height: 7rem; }
+.skeleton-row { height: 3rem; margin: .5rem 0; }
+@keyframes skeleton { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }

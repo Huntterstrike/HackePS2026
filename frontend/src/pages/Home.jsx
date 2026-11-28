@@ -36,7 +36,7 @@ export default function Home({ technician, onStart }) {
       <section className="panel">
         <h2>{t('today')}{list && <span className="count"> · {list.length}</span>}</h2>
         {error ? <p className="hint">{t('list_error')}</p>
-          : !list ? <p className="hint" role="status">{t('loading_list')}</p>
+          : !list ? <div role="status" aria-label={t('loading_list')}>{[1, 2].map((key) => <span key={key} className="skeleton skeleton-row" />)}</div>
           : list.length === 0 ? <p className="hint">{t('no_inspections')}</p>
           : <ul className="inspection-list">{list.map((item) => <li key={item.id}><InspectionRow item={item} /></li>)}</ul>}
       </section>

@@ -1,5 +1,6 @@
 import { useT } from '../../i18n';
 import DepthBadge from '../common/DepthBadge';
+import DepthMeter from '../common/DepthMeter';
 
 const zones = ['inner_mm', 'center_mm', 'outer_mm'];
 
@@ -11,7 +12,7 @@ export default function TyreReview({ tyre, busy, save }) {
     <article className="tile">
       <h3><span className="wheel-code">{code}</span> {t(code)}</h3>
       <p className="hint">{tyre.spec?.raw_text}</p>
-      {depth && <DepthBadge depth={depth} />}
+      {depth && <><DepthBadge depth={depth} /><DepthMeter depth={depth} /></>}
       <form onSubmit={(event) => {
         event.preventDefault();
         const numbers = new FormData(event.currentTarget);

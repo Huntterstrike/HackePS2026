@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useT } from '../../i18n';
 import BottomBar from '../common/BottomBar';
+import CarMap from './CarMap';
 import TyreLoader from '../common/TyreLoader';
 import TyreReview from './TyreReview';
 
@@ -13,8 +14,13 @@ export default function ReviewStep({ inspection, busy, update, back }) {
     {/* Fuera del panel para que no le afecte la animación de entrada del paso */}
     {confirming && busy && <TyreLoader overlay label={t('generating_report')} />}
     <section className="panel">
-      <h2>{t('review')}</h2>
-      <p className="hint">{t('review_hint')}</p>
+      <div className="review-summary">
+        <CarMap status={Object.fromEntries(inspection.tyres.map((tyre) => [tyre.code, tyre.depth?.status ?? 'unknown']))} />
+        <div>
+          <h2>{t('review')}</h2>
+          <p className="hint">{t('review_hint')}</p>
+        </div>
+      </div>
       <div className="wheel-grid">
         {inspection.tyres.map((tyre) => (
           <TyreReview key={tyre.code} tyre={tyre} busy={busy}
