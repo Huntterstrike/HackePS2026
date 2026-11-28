@@ -621,3 +621,17 @@ button.heat-less { display: block; margin: .6rem auto 0; color: var(--muted); }
 .status-chip.assigned { background: var(--accent); color: var(--on-accent); }
 .feedback.ok { background: var(--ok-bg); color: var(--ok); }
 .assign-field { padding-top: .75rem; border-top: 1px solid var(--line); }
+/* Recepción: tarjetas de mecánicos con su carga; el recomendado resaltado. */
+fieldset.assign-field { margin: .5rem 0 0; border: 0; padding: 0; }
+.assign-field legend { padding: 0; font-weight: 650; font-size: .92rem; margin-bottom: .45rem; }
+.mechanic-list { display: grid; gap: .5rem; }
+.mechanic-card { position: relative; display: grid; grid-template-columns: auto 1fr; column-gap: .6rem; row-gap: .25rem; align-items: center;
+  padding: .65rem .75rem; border: 2px solid var(--line); border-radius: var(--radius); background: var(--paper); cursor: pointer; }
+.mechanic-card:has(input:checked) { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
+.mechanic-card:has(input:focus-visible) { outline: 3px solid var(--ink); outline-offset: 2px; }
+.mechanic-card input { grid-row: span 3; width: 1.25rem; height: 1.25rem; min-height: 0; accent-color: var(--accent); }
+.mechanic-name { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-weight: 700; }
+.recommended-tag { padding: .05rem .45rem; border-radius: 999px; background: var(--ok-bg); color: var(--ok); font-size: .72rem; font-style: normal; font-weight: 800; }
+.mechanic-load { display: block; height: .35rem; border-radius: 999px; background: var(--line); overflow: hidden; }
+.mechanic-load i { display: block; height: 100%; background: var(--accent); }
+.mechanic-card small { color: var(--muted); font-size: .78rem; }

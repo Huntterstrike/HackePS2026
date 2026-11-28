@@ -98,5 +98,13 @@ def register(payload: Register, request: Request):
 
 @technicians_router.get("/technicians")
 def list_mechanics():
-    """Mecánicos del taller, para que recepción les asigne las entradas."""
-    return db().table("technicians").select("id,name").eq("role", "tecnico").order("name").execute().data
+    """Mecánicos del taller con su carga de hoy, para que recepción asigne la entrada. `busy`: coches en curso o por
+    revisar; `done`: confirmados hoy. El recomendado es el más libre (y, si empatan, el que menos ha hecho hoy)."""
+    mechanics = db().table("technicians").select("id,name").eq("role", "tecnico").order("name").execute().data
+    load = {mechanic["id"]: {"busy": 0, "done": 0} for mechanic in mechanics}
+    for row in db().rpc("today_inspections", {"p_technician_id": None}).execute().data or []:
+        counts = load.get((row.get("technician") or {}).get("id"))
+        if counts is not None:
+            counts["done" if row["status"] == "confirmed" else "busy"] += 1
+    best = min(mechanics, key=lambda m: (load[m["id"]]["busy"], load[m["id"]]["done"]), default=None)
+    return [{**mechanic, **load[mechanic["id"]], "recommended": mechanic is best} for mechanic in mechanics]

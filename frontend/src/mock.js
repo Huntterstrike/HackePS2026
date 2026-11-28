@@ -274,7 +274,13 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
   }
   if (method === 'POST' && path === '/technicians') return register(body, token);
   if (method === 'GET' && path === '/technicians') {
-    return technicians.filter((item) => item.role === 'tecnico').map(({ id, name }) => ({ id, name }));
+    // Carga de hoy de cada mecánico, como el backend: en curso / hechos, y el más libre recomendado.
+    const list = technicians.filter((item) => item.role === 'tecnico').map(({ id, name }) => {
+      const mine = Object.values(inspections).filter((item) => item.technician?.id === id);
+      return { id, name, busy: mine.filter((item) => item.status !== 'confirmed').length, done: mine.filter((item) => item.status === 'confirmed').length };
+    });
+    const best = [...list].sort((a, b) => a.busy - b.busy || a.done - b.done)[0];
+    return list.map((item) => ({ ...item, recommended: item === best }));
   }
   if (method === 'GET' && path === '/inspections') {
     // Solo las del técnico que pregunta (recepción ve todas); las de ejemplo son de Gaizka.

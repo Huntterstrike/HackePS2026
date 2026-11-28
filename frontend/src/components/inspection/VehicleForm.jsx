@@ -107,14 +107,24 @@ export default function VehicleForm({ lookup, create, busy, mechanics = null }) 
                   required={!known} placeholder="2019" defaultValue={known?.year ?? ''} />
               </div>
             </div>
+            {/* Recepción: un mecánico por tarjeta con su carga de hoy; el más libre viene recomendado y elegido. */}
             {mechanics && (
-              <div className="field assign-field">
-                <label htmlFor="assigned_to">{t('assign_to')}</label>
-                <select id="assigned_to" name="assigned_to" required defaultValue="">
-                  <option value="" disabled>{t('choose_mechanic')}</option>
-                  {mechanics.map((mechanic) => <option key={mechanic.id} value={mechanic.id}>{mechanic.name}</option>)}
-                </select>
-              </div>
+              <fieldset className="assign-field">
+                <legend>{t('assign_to')}</legend>
+                <div className="mechanic-list">
+                  {mechanics.map((mechanic) => (
+                    <label key={mechanic.id} className={'mechanic-card' + (mechanic.recommended ? ' recommended' : '')}>
+                      <input type="radio" name="assigned_to" value={mechanic.id} defaultChecked={mechanic.recommended} required />
+                      <span className="mechanic-name">
+                        {mechanic.name}
+                        {mechanic.recommended && <em className="recommended-tag">⭐ {t('recommended')}</em>}
+                      </span>
+                      <span className="mechanic-load" aria-hidden="true"><i style={{ width: Math.min(mechanic.busy ?? 0, 4) * 25 + '%' }} /></span>
+                      <small>{t('mechanic_load', { busy: mechanic.busy ?? 0, done: mechanic.done ?? 0 })}</small>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
             )}
           </div>
         )}

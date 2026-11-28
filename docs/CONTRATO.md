@@ -345,7 +345,7 @@ Los técnicos tienen `role`: `recepcion` o `tecnico` (mecánico). Recepción reg
 
 | Método y ruta | Entrada | Salida |
 | --- | --- | --- |
-| `GET /api/v1/technicians` | — | `200 [{id, name}]`: los mecánicos, para asignarles la entrada |
+| `GET /api/v1/technicians` | — | `200 [{id, name, busy, done, recommended}]`: los mecánicos con su carga de hoy (`busy` = en curso o por revisar, `done` = confirmados); `recommended` = el más libre (empate: el que menos ha hecho) |
 | `POST /api/v1/inspections` | lo de siempre + `assigned_to` (id del mecánico) | `201 Inspection` con `technician` = el mecánico; se guarda `received_by` = quien la registró |
 
 `GET /inspections`: recepción ve todas las del taller; el mecánico, las suyas. Cada fila lleva `technician: {id, name}` y `received` (la registró recepción). El frontend muestra «Asignada» al mecánico y, al tocarla, empieza por las ruedas. Usuario de demo: «Marta (recepción)», PIN `5678` (migración `16_reception_assignment.sql`).
