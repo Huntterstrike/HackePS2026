@@ -2,7 +2,8 @@
 
 1. Al confirmar con `send: true`, el backend marca `delivery.status = sending` y, en segundo plano,
    hace POST al webhook de n8n con los datos del cliente, el resumen y los enlaces.
-2. n8n envía el correo y llama a `callback_url` con `{status: sent | failed, ...}`.
+2. n8n envía el correo y el Telegram (los que tengan dato) y llama a `callback_url` con
+   `{status: sent | failed, channel, channels: {email, telegram}, ...}`.
 3. El backend guarda el resultado en `delivery` (`sent` o `send_failed`).
 """
 
@@ -33,6 +34,10 @@ def set_delivery(inspection_id: str, status: str, **extra) -> dict:
     return delivery
 
 
+def telegram_chat_id(vehicle: dict) -> str | None:
+    return vehicle.get("owner_telegram_chat_id") or config.TELEGRAM_DEFAULT_CHAT_ID or None
+
+
 def build_payload(inspection: dict, vehicle: dict) -> dict:
     report = inspection["report"]
     base = config.PUBLIC_BASE_URL
@@ -43,6 +48,7 @@ def build_payload(inspection: dict, vehicle: dict) -> dict:
             "name": vehicle["owner_name"],
             "email": vehicle["owner_email"],
             "phone": vehicle["owner_phone"],
+            "telegram_chat_id": telegram_chat_id(vehicle),
         },
         "vehicle": {"plate": inspection["plate"], **report["vehicle"]},
         "technician": report.get("technician"),
@@ -77,11 +83,11 @@ def _send_report(inspection_id: str) -> None:
     vehicle = None
     if inspection["vehicle_id"]:
         vehicle = first(
-            db().table("vehicles").select("owner_name,owner_email,owner_phone")
+            db().table("vehicles").select("owner_name,owner_email,owner_phone,owner_telegram_chat_id")
             .eq("id", inspection["vehicle_id"]).execute().data
         )
-    if not vehicle or not vehicle["owner_email"]:
-        set_delivery(inspection_id, "send_failed", error="no_customer_email")
+    if not vehicle or not (vehicle["owner_email"] or telegram_chat_id(vehicle)):
+        set_delivery(inspection_id, "send_failed", error="no_customer_contact")
         return
     if not config.N8N_WEBHOOK_URL or not config.N8N_SECRET:
         set_delivery(inspection_id, "send_failed", error="n8n_not_configured")
@@ -110,9 +116,10 @@ def request_delivery(inspection: dict, background_tasks, force: bool = False) ->
 
 class DeliveryResult(BaseModel):
     status: Literal["sent", "failed"]
-    channel: str = "email"
+    channel: str = "email"  # canales que han funcionado, p. ej. "email,telegram"
     message_id: str | None = None
     error: str | None = None
+    channels: dict[str, dict] | None = None  # {email: {status, message_id, error}, telegram: {...}}
 
 
 @router.post("/inspections/{inspection_id}/delivery")
@@ -128,5 +135,6 @@ def delivery_callback(inspection_id: UUID, payload: DeliveryResult,
         fail(404, "inspection_not_found", "Inspección no encontrada.")
     status = "sent" if payload.status == "sent" else "send_failed"
     return set_delivery(
-        str(inspection_id), status, channel=payload.channel, message_id=payload.message_id, error=payload.error
+        str(inspection_id), status, channel=payload.channel, message_id=payload.message_id, error=payload.error,
+        channels=payload.channels,
     )

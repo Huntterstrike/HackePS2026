@@ -11,7 +11,7 @@ Implementa el **contrato v2** de [`docs/CONTRATO.md`](../docs/CONTRATO.md): el t
 | Análisis de neumáticos | Dos fotos por rueda → un trabajo en la cola. Probado con el worker falso; falta el worker real de Eric |
 | Vídeo 360° | Mock de `ai/vehicle360` (un daño de ejemplo al momento). Propuesta de integración en el contrato |
 | Informe público | Funciona (`/r/{token}`), con resumen y recomendación por eje. PDF pendiente |
-| Envío por n8n | Backend listo (webhook + callback). Workflow en [`infra/n8n/`](../infra/n8n/README.md), sin importar aún en un n8n real |
+| Envío por n8n | Correo + Telegram. Backend listo (webhook + callback por canal). Workflow creado en n8n Cloud y en [`infra/n8n/`](../infra/n8n/README.md); faltan credenciales y activarlo |
 
 **Estado de Supabase:** la base de datos funciona, con tablas, cola, bucket y datos de prueba. El backend solo la usa si tienes un `.env` con la service key (ver [Variables de entorno](#variables-de-entorno)); sin él, todo responde `503 supabase_not_configured` salvo `/health`.
 
@@ -95,6 +95,7 @@ PUBLIC_BASE_URL=https://xxxx.trycloudflare.com
 | `N8N_WEBHOOK_URL` | Production URL del webhook de n8n. Sin él, el envío queda en `send_failed` | — |
 | `N8N_SECRET` | Cabecera `X-Rodi-Secret` en los dos sentidos | — |
 | `PUBLIC_BASE_URL` | URL pública del front: enlace del correo y `callback_url` (con n8n Cloud, la del túnel) | `http://localhost:5173` |
+| `TELEGRAM_DEFAULT_CHAT_ID` | Chat de Telegram si el cliente no tiene `owner_telegram_chat_id` (demo) | — |
 
 El front también lee el `.env` de la raíz (solo las variables `VITE_*`, para Auth0).
 
@@ -167,7 +168,7 @@ La pieza compartida es **Supabase**, no mi portátil. Todo el que necesite datos
 Front (Gaizka) ──HTTP──▶ Backend (FastAPI :8000) ──▶ Supabase HackEPS26 ◀── Worker visión (Eric)
                            │        │                inspecciones, cola, fotos
                            │        └── ai/vehicle360/mock.py (Josep)
-                           └── webhook ──▶ n8n Cloud ── correo ──▶ Cliente (enlace /r/{token})
+                           └── webhook ──▶ n8n Cloud ── correo + Telegram ──▶ Cliente (enlace /r/{token})
                                               └── callback por el túnel HTTPS ──▶ Backend
 ```
 
@@ -212,7 +213,7 @@ La app sube el vídeo por URL firmada al bucket privado y avisa a la API para ej
 
 ## Pendiente
 
-- Probar el workflow de n8n en n8n Cloud con SMTP real y el túnel ([`infra/n8n/README.md`](../infra/n8n/README.md)).
+- Probar el workflow de n8n en n8n Cloud con SMTP y bot de Telegram reales y el túnel ([`infra/n8n/README.md`](../infra/n8n/README.md)).
 - Vídeo real: acordar la propuesta con Josep e implementarla (Storage + `video_jobs`).
 - Validar el JWT de Auth0.
 - Reglas: edad DOT > 5 años (`spec.dot.age_years`). PDF con QR (y adjuntarlo en n8n).
