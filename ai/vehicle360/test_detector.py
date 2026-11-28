@@ -136,3 +136,46 @@ class VideoDetectionTests(TestCase):
             self.assertEqual([item["id"] for item in result["review_only"]], ["d"])
             self.assertEqual([e["timestamp_s"] for e in result["damages"][0]["supporting_observations"]], [1.0, 1.5])
             self.assertTrue((output / "frames" / "1.0.jpg").is_file())
+            self.assertEqual([view["timestamp_s"] for view in result["damages"][0]["evidence_views"]], [1.5, 1.0])
+            self.assertEqual([view["timestamp_s"] for view in result["review_only"][0]["evidence_views"]], [1.5])
+
+    def test_evidence_selection_prefers_sharp_spaced_views_and_keeps_primary(self):
+        from ai.vehicle360.evidence import select_views
+
+        def view(seconds, sharpness):
+            return {"timestamp_s": seconds, "sharpness": sharpness, "frame_url": f"frames/{seconds}.jpg"}
+
+        primary = view(1.0, 5)
+        choices = [view(1.1, 100), view(1.5, 40), view(1.7, 80), view(2.3, 30)]
+        result = select_views(primary, choices)
+        self.assertEqual([item["timestamp_s"] for item in result], [1.0, 1.7, 2.3])
+
+    def test_scan_saves_supporting_frame_even_when_the_best_view_stays_the_same(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from ai.vehicle360.scan import infer_video
+
+        class MockSegmenter:
+            fixed_size = None
+            prepare_input = staticmethod(Segmenter.prepare)
+
+            def __init__(self, damage):
+                self.damage = damage
+                self.scores = iter((0.9, 0.8))
+
+            def detect(self, inputs, confidence):
+                detections = [Detection("scratch", next(self.scores), Box(32, 32, 64, 64))] if self.damage else []
+                return detections, np.ones((1, 8, 8))
+
+        frame = np.random.default_rng(20).integers(0, 256, (320, 320, 3), dtype=np.uint8)
+        frames = [(0, 0.0, frame), (15, 0.5, frame)]
+        with TemporaryDirectory() as temp, patch("ai.vehicle360.scan.iter_frames", return_value=iter(frames)):
+            output = Path(temp) / "result"
+            result = infer_video("mock", output, MockSegmenter(True), MockSegmenter(False), 2, 0.35, 0.3, 320)
+            self.assertEqual(len(result["damages"]), 1)
+            damage = result["damages"][0]
+            self.assertEqual(damage["evidence"]["timestamp_s"], 0.0)
+            self.assertEqual([view["timestamp_s"] for view in damage["evidence_views"]], [0.0, 0.5])
+            self.assertEqual(len(list((output / "frames").glob("*.jpg"))), 2)

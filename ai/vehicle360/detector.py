@@ -1,11 +1,13 @@
 import ast
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
 import numpy as np
 import onnxruntime as ort
+
+from ai.vehicle360.evidence import select_views
 
 
 DAMAGE_TYPES = {
@@ -183,12 +185,22 @@ class Observation:
     part: str | None
     frame: str
     bbox: tuple[float, float, float, float] = ()
+    sharpness: float = 0.0
+
+    def view(self):
+        return {
+            "timestamp_s": round(self.seconds, 3),
+            "frame_url": f"frames/{self.frame}",
+            "bbox": [round(coordinate, 5) for coordinate in self.bbox],
+            "sharpness": self.sharpness,
+        }
 
 
 @dataclass
 class Track:
     last: Observation
     best: Observation
+    views: list[dict] = field(default_factory=list)
 
 
 def merge(tracks, observation):
@@ -201,10 +213,12 @@ def merge(tracks, observation):
     match = max(compatible, key=lambda track: track.last.damage.box.iou(observation.damage.box),
                 default=None)
     if match is None or match.last.damage.box.iou(observation.damage.box) < 0.25:
-        tracks.append(Track(observation, observation))
+        tracks.append(Track(observation, observation, [observation.view()]))
         return
+    earlier_views = match.views or [match.best.view()]
     match.last = observation
     if (observation.part is not None, observation.damage.score) > (
         match.best.part is not None, match.best.damage.score
     ):
         match.best = observation
+    match.views = select_views(match.best.view(), [*earlier_views, observation.view()])

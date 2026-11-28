@@ -3,6 +3,8 @@ import json
 import shutil
 from pathlib import Path
 
+from ai.vehicle360.evidence import views_for
+
 
 def select_candidates(cardd, colcar):
     return [
@@ -36,15 +38,19 @@ def combine_video(cardd_dir, colcar_dir, output):
     assets.mkdir()
     damages = []
     for index, (source, candidate) in enumerate(candidates, 1):
-        source_file = Path(candidate["evidence"]["frame_url"]).name
-        destination = assets / f"{source}-{source_file}"
-        if not destination.exists():
-            shutil.copyfile(folders[source] / "frames" / source_file, destination)
+        views = []
+        for view in views_for(candidate):
+            source_file = Path(view["frame_url"]).name
+            destination = assets / f"{source}-{source_file}"
+            if not destination.exists():
+                shutil.copyfile(folders[source] / "frames" / source_file, destination)
+            views.append({**view, "frame_url": f"frames/{destination.name}"})
         damages.append({
             **candidate,
             "id": f"dmg_{index:03d}",
             "detector": source,
-            "evidence": {**candidate["evidence"], "frame_url": f"frames/{destination.name}"},
+            "evidence": views[0],
+            "evidence_views": views,
         })
     result = {
         "frames_analyzed": cardd["frames_analyzed"],

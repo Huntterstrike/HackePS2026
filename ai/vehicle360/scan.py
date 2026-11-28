@@ -7,6 +7,7 @@ from pathlib import Path
 import cv2
 
 from ai.vehicle360.detector import Box, Observation, Segmenter, assign_part, damage_type, merge
+from ai.vehicle360.evidence import crop_sharpness
 from ai.vehicle360.fetch_models import DEFAULT_MODELS, DETECTORS
 
 
@@ -96,6 +97,7 @@ def infer_video(
             part_input, part_transform = part_model.prepare_input(frame, size)
         panels, prototypes = part_model.detect(part_input, part_confidence)
         frame_name = f"{index:06d}.jpg"
+        frame_url = f"frames/{frame_name}"
         observations = []
         for damage in candidates:
             bbox = damage.box.xywh() if crops else damage_transform.normalized(damage.box)
@@ -105,10 +107,10 @@ def infer_video(
             original_box = damage.box if crops else Box(x, y, x + w, y + h)
             part_box = damage.box if same_input else part_transform.pixel_box(original_box)
             part = assign_part(part_box, panels, prototypes, part_input.shape[2:])
-            observations.append(Observation(seconds, damage, part, frame_name, bbox))
+            observations.append(Observation(seconds, damage, part, frame_name, bbox, crop_sharpness(frame, bbox)))
         for observation in observations:
             merge(tracks, observation)
-        if any(track.best.frame == frame_name for track in tracks):
+        if any(view["frame_url"] == frame_url for track in tracks for view in track.views):
             ok, jpeg = cv2.imencode(".jpg", frame)
             if not ok:
                 raise RuntimeError("No s'ha pogut desar el fotograma.")
@@ -117,7 +119,7 @@ def infer_video(
     if not frames_analyzed:
         raise ValueError("El vídeo no conté fotogrames que es puguin llegir.")
 
-    selected_frames = {track.best.frame for track in tracks}
+    selected_frames = {Path(view["frame_url"]).name for track in tracks for view in track.views}
     for path in frames.glob("*.jpg"):
         if path.name not in selected_frames:
             path.unlink()
@@ -135,11 +137,8 @@ def infer_video(
             "confidence": round(damage.score, 4),
             "source": "auto",
             "confirmed": False,
-            "evidence": {
-                "timestamp_s": round(observation.seconds, 3),
-                "frame_url": f"frames/{observation.frame}",
-                "bbox": [round(coordinate, 5) for coordinate in observation.bbox],
-            },
+            "evidence": observation.view(),
+            "evidence_views": track.views,
         })
     return {"frames_analyzed": frames_analyzed, "damages": damages}
 

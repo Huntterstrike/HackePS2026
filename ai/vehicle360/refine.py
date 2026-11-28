@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from ai.vehicle360.detector import Box
+from ai.vehicle360.evidence import review_sort_key, select_views, views_for
 
 
 def pixel_box(observation, size):
@@ -91,7 +92,8 @@ def refine_run(source: Path, output: Path):
     for item in candidates:
         model_class = item.get("model_class", "").replace("_", " ")
         if model_class in {"glass shatter", "lamp broken"}:
-            review.append({**item, "review_reason": "glass_or_light_needs_confirmation"})
+            review.append({**item, "evidence_views": views_for(item),
+                           "review_reason": "glass_or_light_needs_confirmation"})
         else:
             geometric.append(item)
 
@@ -115,12 +117,14 @@ def refine_run(source: Path, output: Path):
         best = max(group, key=lambda item: (item["part"] is not None, item["confidence"]))
         refined.append({
             **best,
+            "evidence_views": select_views(best["evidence"], [view for item in group for view in views_for(item)]),
             "supporting_observations": [
                 {"candidate_id": item["id"], "confidence": item["confidence"], **item["evidence"]}
                 for item in group
             ],
         })
-    refined.sort(key=lambda item: item["evidence"]["timestamp_s"])
+    refined.sort(key=review_sort_key)
+    review.sort(key=review_sort_key)
     result = {
         **previous,
         "damages": refined,
@@ -134,7 +138,7 @@ def refine_run(source: Path, output: Path):
     assets = output / "frames"
     output.mkdir(parents=True, exist_ok=False)
     assets.mkdir()
-    references = {Path(item["evidence"]["frame_url"]).name for item in candidates}
+    references = {Path(view["frame_url"]).name for item in candidates for view in views_for(item)}
     for name in sorted(references):
         shutil.copyfile(source / "frames" / name, assets / name)
     (output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

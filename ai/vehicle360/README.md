@@ -95,6 +95,13 @@ d'un mateix tipus i una peça compatible se solapen després d'alinear-les,
 el resultat conserva una detecció amb un fotograma principal i les altres
 vistes a `supporting_observations`.
 
+`evidence_views` conté fins a tres JPG per candidat, amb el fotograma
+principal al davant. Entre les captures disponibles, es prioritza la
+nitidesa del retall del dany i es deixa almenys 0,45 s entre vistes. Els
+candidats amb més d'una vista apareixen primer dins la seva llista de
+revisió. Una passada nova pot guardar vistes addicionals que els JSON
+antics no conservaven.
+
 El JSON separa les deteccions principals a `damages` i els avisos de vidre o
 far possiblement trencat a `review_only`. Les dues llistes conserven els JPG
 d'evidència. La cua separada és per a una revisió addicional i pot contenir
