@@ -179,3 +179,18 @@ class VideoDetectionTests(TestCase):
             self.assertEqual(damage["evidence"]["timestamp_s"], 0.0)
             self.assertEqual([view["timestamp_s"] for view in damage["evidence_views"]], [0.0, 0.5])
             self.assertEqual(len(list((output / "frames").glob("*.jpg"))), 2)
+
+    def test_gemini_response_requires_each_candidate_and_its_own_views(self):
+        from ai.vehicle360.gemini_review import validate_reply
+
+        candidates = {"scratch-a": {"a1", "a2"}, "scratch-b": {"b1"}}
+        reply = {"summary": "Dues marques.", "reviews": [
+            {"candidate_id": "scratch-a", "decision": "visible", "part": "rear_bumper",
+             "type": "scratch", "description": "Ratllada visible.", "view_ids": ["a2"]},
+            {"candidate_id": "scratch-b", "decision": "uncertain", "part": "", "type": "",
+             "description": "Imatge poc clara.", "view_ids": ["b1"]},
+        ]}
+        self.assertEqual(validate_reply(reply, candidates), reply)
+        reply["reviews"][0]["view_ids"] = ["b1"]
+        with self.assertRaises(ValueError):
+            validate_reply(reply, candidates)

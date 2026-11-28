@@ -112,6 +112,39 @@ reduir a 108 candidats principals i 47 avisos de revisió separada. Es van
 agrupar 12 observacions repetides. Les ratllades revisades dels para-xocs
 davanter i posterior van conservar les seves captures d'evidència.
 
+## Prova opcional amb Gemini
+
+Posa `GEMINI_API_KEY` al `.env` local. `.env.example` conté els noms de les
+variables. La prova fa servir Gemini 3.1 Flash-Lite per defecte i admet
+`GEMINI_MODEL` per configurar el model. [Claus de Gemini](https://ai.google.dev/gemini-api/docs/api-key)
+· [Model de prova](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite)
+
+Prepara una carpeta local amb un manifest i els JPG revisats i retallats
+per eliminar matrícules i persones. Cada candidat té entre una i tres vistes
+amb un identificador. La comanda només envia els JPG indicats al manifest.
+
+```json
+{
+  "cases": [
+    {
+      "id": "inspeccio-prova",
+      "candidates": [
+        {"id": "marca-1", "views": [{"id": "vista-1", "file": "retall-1.jpg"}]}
+      ]
+    }
+  ]
+}
+```
+
+```powershell
+python -m ai.vehicle360.gemini_review data/raw/vehicle360/gemini-pilot/manifest.json --dry-run
+python -m ai.vehicle360.gemini_review data/raw/vehicle360/gemini-pilot/manifest.json --output data/raw/vehicle360/gemini-pilot/review.json
+```
+
+La resposta conté un resum i una decisió per candidat (`visible`, `discarded`
+o `uncertain`) amb la descripció i els identificadors de les vistes. Les
+decisions són propostes per a la revisió del mecànic.
+
 ## Resultats
 
 `result.json` conté el nombre de fotogrames analitzats i els candidats amb tipus, confiança, segon del vídeo i rectangle normalitzat `[x, y, amplada, alçada]`. Els JPG d'evidència són a `frames/`, al costat del JSON. Si el model no permet identificar una peça concreta, `part` queda a `null`. La gravetat queda pendent de revisió. La branca conté el detector executable i el MVP encara crida el mock.
