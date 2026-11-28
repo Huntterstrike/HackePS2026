@@ -607,3 +607,6 @@ button.heat-less { display: block; margin: .6rem auto 0; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .section-rib, .heat-detail { animation: none; } }
 /* Ficha de una matrícula conocida: aviso en verde en lugar del de alta. */
 .new-vehicle.known { color: var(--ok); font-weight: 600; }
+/* Informe: enviar al correo del cliente, al final. */
+.report-send { display: grid; gap: .6rem; margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.report-send h2 { margin: 0; }

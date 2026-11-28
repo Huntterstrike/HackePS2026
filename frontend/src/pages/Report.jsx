@@ -4,6 +4,7 @@ import { request } from '../api';
 import { useT } from '../i18n';
 import BottomBar from '../components/common/BottomBar';
 import CarMap from '../components/inspection/CarMap';
+import EmailReport from '../components/common/EmailReport';
 import DamageList from '../components/report/DamageList';
 import TyreList from '../components/report/TyreList';
 
@@ -52,6 +53,13 @@ export default function Report({ token, home }) {
             {report.video_analysis_status === 'failed'
               ? <p className="hint">{t('video_failed_review')}</p>
               : <DamageList damages={report.damages} vehicle={report.vehicle} />}
+            {/* Solo el técnico con sesión: enviar el informe al correo del cliente, al final del resumen. */}
+            {home && report.inspection_id && (
+              <div className="report-send">
+                <h2>{t('report_send_title')}</h2>
+                <EmailReport inspectionId={report.inspection_id} />
+              </div>
+            )}
           </section>
         )}
       {home && <BottomBar><a className="button secondary" href="/">{t('back_home')}</a></BottomBar>}
