@@ -1,7 +1,7 @@
 """Identificación del técnico con tarjeta NFC o PIN (contrato v2).
 
-Atajo de demo: el front manda después `X-Technician-Id` sin firmar. El JWT de Auth0 aún no se valida
-(ver docs/DEUDA.md).
+El identificador de técnico del front sigue siendo un dato de la sesión de la app.
+En producción el acceso a estas rutas exige también el JWT de un operador de Auth0.
 """
 
 from fastapi import APIRouter

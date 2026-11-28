@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { request } from '../api';
+import { request, uploadWalkaround } from '../api';
 import { useT } from '../i18n';
 import TyreLoader from '../components/common/TyreLoader';
 import ConfirmedStep from '../components/inspection/ConfirmedStep';
@@ -38,7 +38,9 @@ function slotsFrom(inspection) {
       if (tyre.photos?.[view] || tyre.analysis_status !== 'pending') slots['tyre-' + tyre.code + '-' + view] = { state: 'done' };
     }
   }
-  if (inspection.video) slots.video = { state: 'done' };
+  if (inspection.video && inspection.video.analysis_status !== 'uploading') {
+    slots.video = { state: inspection.video.analysis_status === 'failed' ? 'error' : 'done' };
+  }
   return slots;
 }
 
@@ -79,11 +81,32 @@ export default function Inspection() {
     else remember({ plate: inspection.vehicle.plate, step, briefed });
   }, [inspection?.vehicle.plate, inspection?.status, step, briefed, resuming]);
 
-  // El backend analiza en segundo plano: consultamos hasta que la inspección esté lista para revisar.
+  // El móvil puede pausar los temporizadores en segundo plano.
   useEffect(() => {
-    if (!inspection || step < VIDEO_STEP || inspection.status !== 'draft') return;
-    const timer = setInterval(() => reload().catch(() => {}), 2000);
-    return () => clearInterval(timer);
+    if (!base || step < VIDEO_STEP || inspection.status !== 'draft') return;
+    let stopped = false;
+    let pending = false;
+    const refresh = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const current = await request(base + '/inspection');
+        if (!stopped) setInspection(current);
+      } catch {
+        // La próxima consulta recupera los fallos de conexión puntuales.
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = setInterval(refresh, 2000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+    };
   }, [inspection?.status, step, base]);
 
   async function run(action) {
@@ -124,7 +147,8 @@ export default function Inspection() {
     data.set('file', file);
     try {
       try {
-        await request(base + suffix, { method: 'POST', body: data });
+        if (key === 'video' && import.meta.env.MODE !== 'mock') await uploadWalkaround(base, file);
+        else await request(base + suffix, { method: 'POST', body: data });
       } catch (failure) {
         // shortcut: el backend aún no tiene …/tyres/{rueda}/sidewall|tread; se reenvía a …/tyres/{rueda} con `view`. Quitar cuando las tenga.
         const view = suffix.match(/\/tyres\/\w+\/(sidewall|tread)$/)?.[1];
@@ -133,6 +157,7 @@ export default function Inspection() {
         await request(base + suffix.replace('/' + view, ''), { method: 'POST', body: data });
       }
       setSlot('done');
+      if (key === 'video') await reload();
     } catch (failure) {
       setSlot('error');
       setError(failure.message);
@@ -155,7 +180,10 @@ export default function Inspection() {
     content = <WheelStep key={step} code={codes[step - 1]} slots={slots}
       upload={upload} back={back} next={next} />;
   } else if (step === VIDEO_STEP) {
-    content = <VideoStep slot={slots.video} ready={inspection.status === 'ready_for_review'}
+    const videoStatus = inspection.video?.analysis_status;
+    const canReview = ['done', 'failed'].includes(videoStatus);
+    content = <VideoStep slot={slots.video} failed={videoStatus === 'failed'} canReview={canReview}
+      ready={inspection.status === 'ready_for_review'}
       upload={upload} back={back} next={next} />;
   } else {
     content = <ReviewStep inspection={inspection} busy={busy} update={update} back={back} />;
