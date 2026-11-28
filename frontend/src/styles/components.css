@@ -210,25 +210,21 @@ button.capture.error { border-color: var(--bad); }
 .steering-art { display: flex; align-items: center; justify-content: center; gap: 1rem; }
 .steering-car { width: 9.5rem; height: auto; }
 .steering-wheel { width: 6rem; height: auto; }
-.steering-wheel .rim { fill: none; stroke: var(--ink); stroke-width: 7; }
-.steering-wheel .hub { fill: var(--accent); stroke: var(--ink); stroke-width: 3; }
-.steering-wheel .spoke { stroke: var(--ink); stroke-width: 6; stroke-linecap: round; }
+.steering-wheel .rim { fill: var(--car-fill); stroke: var(--car-stroke); stroke-width: 7; }
+.steering-wheel .hub { fill: var(--car-stroke); }
+.steering-wheel .spoke { stroke: var(--car-stroke); stroke-width: 7; stroke-linecap: round; }
 
-/* Dibujo del coche (CarMap): colores por tema y rueda resaltada que late. */
-/* Colores de RODI: carrocería carbón como su cabecera; el amarillo solo marca lo importante. */
-:root { --car-body: #36373a; --car-roof: #2b2c2f; --car-glass: #8a8d93; --car-tyre: #141415; --car-line: #00000059; }
-:root[data-theme="dark"] { --car-body: #55575c; --car-roof: #46484c; --car-glass: #a9acb2; --car-tyre: #0b0b0c; --car-line: #00000080; }
-.carmap .body, .steering-car .body { fill: var(--car-body); stroke: var(--car-line); stroke-width: 2; }
-.carmap .roof, .steering-car .roof { fill: var(--car-roof); }
-.carmap .glass, .steering-car .glass { fill: var(--car-glass); }
-.carmap .crease, .steering-car .crease { fill: none; stroke: var(--car-line); stroke-width: 1.5; }
-.carmap .mirror, .steering-car .mirror { fill: var(--car-body); stroke: var(--car-line); stroke-width: 1.5; }
-.carmap .headlight, .steering-car .headlight { fill: #fff; stroke: var(--car-line); }
-.carmap .taillight, .steering-car .taillight { fill: #d8322b; }
-.carmap .tyre, .steering-car .tyre { fill: var(--car-tyre); }
-.carmap .tread, .steering-car .tread { fill: #ffffff33; }
-.tyre-ring { fill: none; stroke: var(--accent); stroke-width: 4; animation: ring 1.4s ease-in-out infinite; }
-@keyframes ring { 50% { stroke-opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .tyre-ring { animation: none; } }
-.steer-arrow { fill: none; stroke: var(--ink); stroke-width: 4; stroke-linecap: round; }
-.arrow-head { fill: var(--ink); }
+/* Dibujo del coche (CarMap): iconos de línea de rodi.es, gris claro con trazo carbón y la rueda activa en amarillo. */
+:root { --car-fill: #d5d8de; --car-stroke: #36373a; --car-glass: #36373a; }
+:root[data-theme="dark"] { --car-fill: #3c3d41; --car-stroke: #d5d8de; --car-glass: #141416; }
+.carmap, .steering-car, .steering-wheel { overflow: visible; }
+:is(.carmap, .steering-car) .body { fill: var(--car-fill); stroke: var(--car-stroke); stroke-width: 4; stroke-linejoin: round; }
+:is(.carmap, .steering-car) .glass { fill: var(--car-glass); }
+:is(.carmap, .steering-car) .detail { fill: none; stroke: var(--car-stroke); stroke-width: 3; stroke-linecap: round; }
+:is(.carmap, .steering-car) .tyre { fill: var(--car-stroke); }
+:is(.carmap, .steering-car) .tyre.active { fill: var(--accent); stroke: var(--car-stroke); stroke-width: 4; }
+.tyre-halo { fill: var(--accent); opacity: .3; animation: halo 1.4s ease-in-out infinite; }
+@keyframes halo { 50% { opacity: .08; } }
+@media (prefers-reduced-motion: reduce) { .tyre-halo { animation: none; } }
+.steer-arrow { fill: none; stroke: var(--car-stroke); stroke-width: 5; stroke-linecap: round; }
+.arrow-head { fill: var(--car-stroke); }
