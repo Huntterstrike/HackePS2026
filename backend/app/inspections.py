@@ -591,6 +591,10 @@ def confirm(plate: str, payload: ConfirmInspection, background_tasks: Background
         # Cada daño lleva su primera captura (`evidence`) para el modelo 3D y el PDF.
         damages = report_damages(row["damages"])
         tyres = [report_tyre(tyre) for tyre in view["tyres"]]
+        # Foto de la banda de cada rueda, para el mapa de calor del informe interactivo (se firma al abrirlo).
+        treads = {photo["code"]: photo["image_path"] for photo in db().table("inspection_photos")
+                  .select("code,image_path").eq("inspection_id", row["id"]).eq("view", "tread").execute().data}
+        tyres = [{**tyre, "tread_photo": treads.get(tyre["code"])} for tyre in tyres]
         video_status = view["video"]["analysis_status"]
         wet = bool(view["conditions"].get("wet"))
         summary = report_summary(tyres, damages, view["customer_threshold_mm"])
@@ -651,6 +655,17 @@ def get_report(token: str):
          if damage.get("evidence") else None}
         for damage in report.get("damages", [])
     ]
+    # Fotos de banda (bucket de neumáticos) para el mapa de calor: misma idea, sin la ruta interna.
+    tread_paths = sorted({tyre["tread_photo"] for tyre in report.get("tyres", []) if tyre.get("tread_photo")})
+    tread_urls = {}
+    if tread_paths:
+        try:
+            tread_urls = {item["path"]: item.get("signedURL") or item.get("signedUrl") for item in
+                          db().storage.from_(config.TYRE_BUCKET).create_signed_urls(tread_paths, config.SIGNED_URL_TTL)}
+        except StorageApiError:
+            tread_urls = {}
+    report["tyres"] = [{**{key: value for key, value in tyre.items() if key != "tread_photo"},
+                        "tread_photo_url": tread_urls.get(tyre.get("tread_photo"))} for tyre in report.get("tyres", [])]
     return report
 
 

@@ -323,3 +323,7 @@ Hasta que esté, el mock `mock_walkaround_damage()` define la forma del daño qu
 ### Coche 3D del informe
 
 Al confirmar, el backend pasa a Gemini el fotograma de la primera captura de un daño del 360° y guarda en `report.vehicle.body_type` la carrocería (`hatchback`, `sedan` o `suv`) y, si la ficha no tiene color, el que ve (`color`). Sin capturas o si Gemini falla: `hatchback` y el color de la ficha. Cada daño del informe lleva `id`, `part`, `location` y `evidence: {url, bbox}` (la captura se firma al abrir el informe); el frontend pinta un punto por daño en su pieza.
+
+### Mapa de calor de la banda en el informe
+
+Cada rueda del informe lleva `depth.wear_map` (de `ai/tyres`, 4 × 6, columnas de interior a exterior, 0 = nuevo, 1 = mínimo legal) y `depth.wear_pattern`. Al confirmar se guarda también la ruta de la foto de banda; `GET /reports/{token}` la devuelve firmada en `tyres[].tread_photo_url` (sin la ruta interna). El frontend pinta la banda con el mapa y, al tocarla, la amplía sobre la foto (en `tyre_bbox`).
