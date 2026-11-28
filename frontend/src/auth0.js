@@ -12,6 +12,8 @@ export const redirectUri = NATIVE ? CALLBACK : window.location.origin;
 const browser = NATIVE ? { openUrl: (url) => Browser.open({ url, windowName: '_self' }) } : {};
 
 export const login = (auth) => auth.loginWithRedirect(browser);
+// Abre Auth0 directamente en el formulario de registro (la conexión tiene que admitir altas).
+export const signup = (auth) => auth.loginWithRedirect({ ...browser, authorizationParams: { screen_hint: 'signup' } });
 export const logout = (auth) => auth.logout({ logoutParams: { returnTo: redirectUri }, ...browser });
 
 // En la APK, recoge la vuelta del login/logout y cierra el navegador del sistema.

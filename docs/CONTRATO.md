@@ -12,6 +12,8 @@ Flujo acordado por el equipo: el mecánico solo introduce la matrícula, porque 
 
 **Pendiente en el backend:**
 
+- **Alta de técnicos:** `POST /technicians` (ver «Identificación del técnico»). El frontend ya tiene «Crear cuenta» (registro de Auth0) y «¿Eres nuevo? Darme de alta» (nombre, PIN y tarjeta opcional); hoy, con el backend real, avisa de que el alta no está disponible. En Auth0 hay que dejar activas las altas de la conexión `Username-Password-Authentication`.
+
 - **Pie de rey (flujo nuevo, ver «Profundidad con pie de rey» más abajo):** la profundidad ya no sale de la foto. El frontend y el mock ya lo hacen así; faltan en el backend:
   - `POST /vehicles/{plate}/tyres/{code}/caliper` (audio → mm, síncrono).
   - `POST /vehicles/{plate}/tyres/{code}/evidence` (foto del pie de rey en una zona bajo el umbral).
@@ -101,6 +103,7 @@ El técnico se identifica al abrir la app acercando su tarjeta NFC al móvil, o 
 | --- | --- | --- |
 | `POST /api/v1/auth/nfc` | `{uid: "04:60:50:b0:8f:61:80"}` | `200 {technician: {id, name, username, employee_id, role, workshop}}` o `401` |
 | `POST /api/v1/auth/pin` | `{pin: "1234"}` | `200 {technician: {id, name, username, employee_id, role, workshop}}` o `401` |
+| `POST /api/v1/technicians` | `{name, pin, nfc_uid?}` (+ `Authorization: Bearer` si viene de Auth0) | `201 {technician: {…}}` como `/auth/pin`; `409 pin_taken` o `409 card_taken` si el PIN o la tarjeta ya son de otro técnico. Con token, guarda el `sub` de Auth0 para que su tarjeta valga en `/auth/nfc` |
 
 Los técnicos están en la tabla `technicians` (seed: `tec_1`, Gaizka, PIN `1234`). El frontend envía la cabecera `X-Technician-Id` en cada petición, también con Auth0 mientras el backend no valide el JWT, y el backend la guarda en `Inspection.technician = {id, name}` al crear la inspección. El informe público incluye `technician: {name}`.
 

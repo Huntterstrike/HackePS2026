@@ -9,9 +9,28 @@ const customers = {
   '1234ABC': { make: 'SEAT', model: 'León', threshold_mm: 3, history: [{ date: '2026-05-12', summary: 'Cambio de neumáticos delanteros' }] },
 };
 // Técnicos de la demo. El UID es el número de serie de la tarjeta NFC tal como lo da Web NFC.
+// Los que se dan de alta (POST /technicians) se guardan en localStorage para poder volver a entrar.
+const registered = (() => { try { return JSON.parse(localStorage.getItem('mock-technicians')) ?? []; } catch { return []; } })();
 const technicians = [
   { id: 'tec_1', name: 'Gaizka', username: 'gaizka', employee_id: 'RV-0427', role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
+  ...registered,
 ];
+function register({ name, pin, nfc_uid }, token) {
+  if (!name?.trim() || !/^[0-9]{4,8}$/.test(pin ?? '')) fail('Nombre y PIN (de 4 a 8 cifras) obligatorios.');
+  if (technicians.some((item) => item.pin === pin)) fail('Ese PIN ya lo usa otro técnico. Elige otro.');
+  const uid = nfc_uid?.toLowerCase();
+  if (uid && technicians.some((item) => item.nfc_uid === uid)) fail('Esa tarjeta ya está vinculada a otro técnico.');
+  const number = String(technicians.length + 1);
+  const created = {
+    id: 'tec_' + number, name: name.trim(), username: name.trim().toLowerCase().split(/\s+/)[0],
+    employee_id: 'RV-' + number.padStart(4, '0'), role: 'tecnico', workshop: 'RODI Lleida', nfc_uid: uid ?? null, pin,
+    auth0_sub: token ? claims(token).sub : null, // con Auth0, la tarjeta queda ligada a ese usuario
+  };
+  technicians.push(created);
+  registered.push(created);
+  try { localStorage.setItem('mock-technicians', JSON.stringify(registered)); } catch {}
+  return identify((item) => item === created);
+}
 // Las inspecciones se guardan en sessionStorage para que el plan B aguante una recarga de la página.
 const inspections = (() => { try { return JSON.parse(sessionStorage.getItem('mock-inspections')) ?? {}; } catch { return {}; } })();
 const persist = () => { try { sessionStorage.setItem('mock-inspections', JSON.stringify(inspections)); } catch {} };
@@ -197,6 +216,12 @@ function internalId(sub) {
 // Con Auth0, la tarjeta tiene que ser la del usuario que ha iniciado sesión.
 function identifyWithAuth0(token, uid) {
   const user = claims(token);
+  // Dado de alta desde la app: su tarjeta está en la lista del mock, no en app_metadata de Auth0.
+  const own = technicians.find((item) => item.auth0_sub === user.sub);
+  if (own && !user[CLAIM + 'nfc_uid']) {
+    if (own.nfc_uid !== uid.toLowerCase()) fail('Esta tarjeta no es la de tu usuario.');
+    return identify((item) => item === own);
+  }
   if (!user[CLAIM + 'nfc_uid']) fail('Tu usuario de Auth0 no tiene tarjeta asociada (falta app_metadata.nfc_uid o la Action).');
   if (user[CLAIM + 'nfc_uid'] !== uid.toLowerCase()) fail('Esta tarjeta no es la de tu usuario.');
   return { technician: {
@@ -216,6 +241,7 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
     return token ? identifyWithAuth0(token, body.uid) : identify((item) => item.nfc_uid === body.uid.toLowerCase());
   }
   if (path === '/auth/pin') return identify((item) => item.pin === body.pin);
+  if (method === 'POST' && path === '/technicians') return register(body, token);
   if (method === 'GET' && path === '/inspections') {
     const created = Object.values(inspections).map((item) => ({
       id: item.id, plate: item.vehicle.plate, country: item.vehicle.country, make: item.vehicle.make, model: item.vehicle.model,

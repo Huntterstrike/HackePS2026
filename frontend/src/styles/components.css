@@ -489,3 +489,10 @@ button.dictate.recording { background: #d64040; border-color: #d64040; color: #f
 .damage-review select, .damage-review textarea { width: 100%; padding: .5rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); font: inherit; }
 .damage-views { display: flex; flex-wrap: wrap; gap: .4rem; }
 .damage-views [aria-pressed="true"] { border-color: var(--ink); }
+
+/* Registro: «Crear cuenta» bajo «Iniciar sesión» y alta de técnico. */
+button.signup { margin-top: .75rem; }
+.register { display: grid; gap: .85rem; }
+.register label { display: grid; gap: .35rem; font-weight: 650; font-size: .92rem; }
+.register-card { margin: .25rem 0 -.5rem; font-weight: 650; font-size: .92rem; }
+.register .ready-note { margin-top: 0; }
