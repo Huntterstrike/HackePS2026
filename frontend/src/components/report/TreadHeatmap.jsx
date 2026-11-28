@@ -4,6 +4,9 @@ import { wearMap, wearPattern } from '../../wear';
 
 // En la foto de banda de las ruedas derechas el interior queda a la derecha (ai/tyres/README.md).
 const RIGHT = ['dd', 'td'];
+const NEW_MM = 8;
+const LEGAL_MM = 1.6;
+const GROOVES = [0.25, 0.5, 0.75]; // surcos longitudinales: cuatro nervios
 
 // Desgaste 0 (nuevo) → verde, 0,5 → amarillo, 1 (mínimo legal) → rojo.
 function heat(value) {
@@ -12,52 +15,135 @@ function heat(value) {
   return `hsl(${hue} 78% 47%)`;
 }
 
-// Mapa de calor del desgaste de la banda (depth.wear_map de ai/tyres: 4 × 6, columnas de interior a exterior).
-// Pequeño en la ficha de la rueda; al tocarlo se amplía encima de la foto real de la banda.
+// mm en una posición t (0 = interior, 1 = exterior), interpolando entre las tres zonas medidas.
+const mmAt = (depth, t) => (t <= 0.5
+  ? depth.inner_mm + (depth.center_mm - depth.inner_mm) * t * 2
+  : depth.center_mm + (depth.outer_mm - depth.center_mm) * (t - 0.5) * 2);
+
+// Banda vista desde arriba: nervios coloreados por el desgaste de cada columna, láminas y testigos.
+function TreadTop({ id, columns }) {
+  const ribs = [0, ...GROOVES, 1].slice(0, -1).map((start, index) => [start, [...GROOVES, 1][index]]);
+  return (
+    <svg className="tread-top" viewBox="0 0 300 84" aria-hidden="true">
+      <defs>
+        <linearGradient id={id} x1="0" x2="300" gradientUnits="userSpaceOnUse">
+          {columns.map((value, index) => <stop key={index} offset={index / (columns.length - 1)} stopColor={heat(value)} />)}
+        </linearGradient>
+        <pattern id={id + '-sipes'} width="16" height="84" patternUnits="userSpaceOnUse" patternTransform="skewX(-28)">
+          <rect x="0" y="0" width="3" height="84" fill="#0006" />
+        </pattern>
+      </defs>
+      <rect x="0" y="0" width="300" height="84" rx="12" fill="#1b1c1e" />
+      {ribs.map(([from, to]) => {
+        const x = 8 + from * 284 + (from ? 5 : 0);
+        const width = (to - from) * 284 - (from ? 5 : 0) - (to < 1 ? 5 : 0);
+        return (
+          <g key={from}>
+            <rect x={x} y="6" width={width} height="72" rx="6" fill={`url(#${id})`} />
+            <rect x={x} y="6" width={width} height="72" rx="6" fill={`url(#${id}-sipes)`} />
+            <rect x={x} y="6" width={width} height="8" rx="4" fill="#ffffff22" />
+          </g>
+        );
+      })}
+      {/* Testigos de desgaste (TWI) en el fondo de los surcos */}
+      {GROOVES.flatMap((groove) => [22, 62].map((y) => (
+        <rect key={groove + '-' + y} x={8 + groove * 284 - 3} y={y} width="6" height="5" rx="1.5" fill="#55585e" />
+      )))}
+    </svg>
+  );
+}
+
+// Corte del neumático: goma que queda en cada zona, a escala, con las líneas de nuevo y de mínimo legal.
+function TreadSection({ depth, t }) {
+  const base = 104;
+  const scale = 10; // px por mm
+  const steps = 48;
+  const x = (u) => 14 + u * 272;
+  const top = (u) => base - Math.max(mmAt(depth, u), 0) * scale;
+  const ribs = [0, ...GROOVES].map((from, index) => [from + (from ? 0.018 : 0), [...GROOVES, 1][index] - (index < 3 ? 0.018 : 0)]);
+  const legal = base - LEGAL_MM * scale;
+  const fresh = base - NEW_MM * scale;
+  return (
+    <svg className="tread-section" viewBox="0 0 300 132" role="img" aria-label={t('section_label', {
+      inner: depth.inner_mm, center: depth.center_mm, outer: depth.outer_mm })}>
+      <path d={`M2 ${base + 14} Q2 ${base - 6} 14 ${base} L286 ${base} Q298 ${base - 6} 298 ${base + 14} Z`} fill="#3a3c40" />
+      {ribs.map(([from, to]) => {
+        const points = Array.from({ length: steps + 1 }, (_, i) => from + ((to - from) * i) / steps);
+        const outline = points.map((u) => `${x(u)},${top(u)}`).join(' ');
+        return (
+          <polygon key={from} className="section-rib" points={`${x(from)},${base} ${outline} ${x(to)},${base}`}
+            fill={heat((NEW_MM - mmAt(depth, (from + to) / 2)) / (NEW_MM - LEGAL_MM))} />
+        );
+      })}
+      <line x1="10" x2="290" y1={fresh} y2={fresh} className="section-new" />
+      <line x1="10" x2="290" y1={legal} y2={legal} className="section-legal" />
+    </svg>
+  );
+}
+
+// Desgaste de la banda de una rueda (depth.wear_map de ai/tyres: 4 × 6, columnas de interior a exterior).
+// Compacto: banda dibujada y vida útil. Al tocarlo: corte del neumático y, si hay, la foto con el mapa encima.
 export default function TreadHeatmap({ code, depth, photoUrl }) {
   const { t, lang } = useT();
   const [open, setOpen] = useState(false);
   // Informes anteriores al mapa de Eric: se calcula con los mm de las tres zonas.
   const measured = [depth.inner_mm, depth.center_mm, depth.outer_mm].every((value) => typeof value === 'number');
   const map = depth.wear_map?.values?.length ? depth.wear_map : measured ? wearMap(depth.inner_mm, depth.center_mm, depth.outer_mm) : null;
-  if (!map) return null;
-  const pattern = depth.wear_pattern ?? map.wear_pattern ?? (measured && wearPattern(depth.inner_mm, depth.center_mm, depth.outer_mm));
+  if (!map || !measured) return null;
+  const pattern = depth.wear_pattern ?? map.wear_pattern ?? wearPattern(depth.inner_mm, depth.center_mm, depth.outer_mm);
   const mm = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
-  const onPhoto = open && Boolean(photoUrl);
-  const flip = onPhoto && RIGHT.includes(code);
-  const grid = (
-    <span className="heat-grid" style={{ gridTemplateColumns: `repeat(${map.values[0].length}, 1fr)` }}>
-      {map.values.flatMap((row, r) => (flip ? [...row].reverse() : row)
-        .map((value, c) => <span key={r + '-' + c} style={{ background: heat(value) }} />))}
-    </span>
-  );
+  const columns = map.values[0].map((_, col) => map.values.reduce((sum, row) => sum + row[col], 0) / map.values.length);
+  const minimum = Math.min(depth.inner_mm, depth.center_mm, depth.outer_mm);
+  const life = Math.round(Math.min(Math.max((minimum - LEGAL_MM) / (NEW_MM - LEGAL_MM), 0), 1) * 100);
+  const flip = RIGHT.includes(code);
   const [x, y, w, h] = map.tyre_bbox ?? [0, 0, 1, 1];
-  const sides = flip ? ['outer_mm', 'inner_mm'] : ['inner_mm', 'outer_mm'];
 
   return (
-    <div className="tread-heat">
-      <p className="heat-title">{t('heat_title')}</p>
-      <button type="button" className={'heat-toggle' + (open ? ' open' : '')} aria-expanded={open}
-        aria-label={t(open ? 'heat_close' : 'heat_open', { wheel: t(code) })} onClick={() => setOpen(!open)}>
-        {onPhoto ? (
-          <span className="heat-photo">
-            <img src={photoUrl} alt={t('tread_photo', { wheel: t(code) })} />
-            <span className="heat-overlay" style={{ left: x * 100 + '%', top: y * 100 + '%', width: w * 100 + '%', height: h * 100 + '%' }}>
-              {grid}
-              <span className="heat-side start">{t(sides[0])}</span>
-              <span className="heat-side end">{t(sides[1])}</span>
-            </span>
-          </span>
-        ) : <span className="heat-tread">{grid}</span>}
-      </button>
-      <div className="heat-zones" aria-label={t('heat_zones')}>
-        {['inner_mm', 'center_mm', 'outer_mm'].map((zone) => (
-          <span key={zone}><small>{t(zone)}</small> {mm.format(depth[zone])} mm</span>
-        ))}
+    <div className={'tread-heat' + (open ? ' open' : '')}>
+      <div className="heat-head">
+        <p className="heat-title">{t('heat_title')}</p>
+        <span className={'life-chip ' + (life < 20 ? 'low' : life < 45 ? 'mid' : 'ok')}>{t('life_left', { n: life })}</span>
       </div>
-      {pattern && <p className={'heat-pattern ' + pattern}>{t('wear_' + pattern)}</p>}
+      <button type="button" className="heat-toggle" aria-expanded={open}
+        aria-label={t(open ? 'heat_close' : 'heat_open', { wheel: t(code) })} onClick={() => setOpen(!open)}>
+        <TreadTop id={'tread-' + code} columns={columns} />
+        <span className="heat-zones" aria-label={t('heat_zones')}>
+          {['inner_mm', 'center_mm', 'outer_mm'].map((zone) => (
+            <span key={zone}><small>{t(zone)}</small> {mm.format(depth[zone])} mm</span>
+          ))}
+        </span>
+        {!open && <span className="heat-more">{t('heat_more')}</span>}
+      </button>
+      <p className={'heat-pattern ' + pattern}>{t('wear_' + pattern)}</p>
       {map.warnings?.includes('photo_caliper_mismatch') && <p className="hint">{t('photo_caliper_mismatch')}</p>}
-      {open && <p className="heat-legend" aria-hidden="true"><span>{t('heat_new')}</span><i /><span>{t('heat_legal')}</span></p>}
+      {open && (
+        <div className="heat-detail">
+          <p className="heat-subtitle">{t('section_title')}</p>
+          <TreadSection depth={depth} t={t} />
+          <p className="section-key" aria-hidden="true">
+            <span><i className="key-new" />{t('heat_new')} · {mm.format(NEW_MM)} mm</span>
+            <span><i className="key-legal" />{t('heat_legal')} · {mm.format(LEGAL_MM)} mm</span>
+          </p>
+          {photoUrl && (
+            <>
+              <p className="heat-subtitle">{t('tread_on_photo')}</p>
+              <span className="heat-photo">
+                <img src={photoUrl} alt={t('tread_photo', { wheel: t(code) })} />
+                <span className="heat-overlay" style={{ left: x * 100 + '%', top: y * 100 + '%', width: w * 100 + '%', height: h * 100 + '%' }}>
+                  <span className="heat-grid" style={{ gridTemplateColumns: `repeat(${columns.length}, 1fr)` }}>
+                    {map.values.flatMap((row, r) => (flip ? [...row].reverse() : row)
+                      .map((value, c) => <span key={r + '-' + c} style={{ background: heat(value) }} />))}
+                  </span>
+                  <span className="heat-side start">{t(flip ? 'outer_mm' : 'inner_mm')}</span>
+                  <span className="heat-side end">{t(flip ? 'inner_mm' : 'outer_mm')}</span>
+                </span>
+              </span>
+            </>
+          )}
+          <p className="heat-legend" aria-hidden="true"><span>{t('heat_new')}</span><i /><span>{t('heat_legal')}</span></p>
+          <button type="button" className="link heat-less" onClick={() => setOpen(false)}>{t('heat_less')}</button>
+        </div>
+      )}
     </div>
   );
 }

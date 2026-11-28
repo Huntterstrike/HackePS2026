@@ -565,31 +565,45 @@ button.comic-close:not(:disabled):hover { background: var(--accent); color: #111
 @keyframes comic-pop { from { opacity: 0; scale: .4; } }
 @media (prefers-reduced-motion: reduce) { .comic-bubble { animation: none; } }
 
-/* Mapa de calor del desgaste de la banda (informe). */
-.tread-heat { margin-top: .9rem; }
-.heat-title { margin: 0 0 .35rem; font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+/* Desgaste de la banda (informe): banda dibujada, vida útil, corte del neumático y foto con el mapa. */
+.tread-heat { margin-top: 1rem; }
+.heat-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .4rem; }
+.heat-title, .heat-subtitle { margin: 0; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.heat-subtitle { margin: .9rem 0 .35rem; }
+.life-chip { padding: .15rem .5rem; border-radius: 999px; font-size: .78rem; font-weight: 800; background: var(--ok-bg); color: var(--ok); }
+.life-chip.mid { background: var(--plan-bg); color: var(--plan); }
+.life-chip.low { background: var(--bad-bg); color: var(--bad); }
 button.heat-toggle { display: block; width: 100%; min-height: 0; padding: 0; border: 0; background: none; color: inherit;
-  text-transform: none; letter-spacing: normal; cursor: zoom-in; }
+  text-transform: none; letter-spacing: normal; text-align: left; cursor: pointer; }
 button.heat-toggle:not(:disabled):hover { background: none; color: inherit; }
-button.heat-toggle.open { cursor: zoom-out; }
-/* Banda dibujada: goma oscura, las separaciones entre celdas hacen de surcos. */
-.heat-tread { display: block; padding: 5px; border-radius: .7rem; background: #1d1e20; box-shadow: inset 0 0 0 2px #2d2f33; }
-.heat-grid { display: grid; gap: 3px; height: 4.2rem; }
-.heat-toggle.open .heat-grid { height: 9rem; }
-.heat-grid > span { border-radius: 3px; }
-.heat-tread .heat-grid > span { box-shadow: inset 0 -3px 0 #0003; }
+.tread-top { display: block; width: 100%; height: auto; filter: drop-shadow(0 3px 4px #0003); }
+.heat-zones { display: flex; justify-content: space-between; margin-top: .45rem; font-size: .88rem; font-weight: 700; }
+.heat-zones small { display: block; color: var(--muted); font-size: .68rem; font-weight: 600; text-transform: uppercase; }
+.heat-zones span:nth-child(2) { text-align: center; }
+.heat-zones span:last-child { text-align: right; }
+.heat-more { display: block; margin-top: .3rem; color: var(--muted); font-size: .75rem; text-align: center; }
+.heat-pattern { margin: .5rem 0 0; padding: .45rem .6rem; border-radius: var(--radius); background: var(--bg); font-size: .86rem; font-weight: 600; }
+.heat-pattern:not(.uniform) { background: var(--plan-bg); color: var(--plan); }
+.heat-detail { animation: heat-in .3s ease-out; }
+.tread-section { display: block; width: 100%; height: auto; }
+.section-rib { stroke: #111; stroke-width: 1.5; transform-origin: 50% 104px; animation: rib-grow .6s cubic-bezier(.3, 1.3, .5, 1); }
+.section-new { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 4; }
+.section-legal { stroke: #d64040; stroke-width: 2; stroke-dasharray: 6 4; }
+.section-key { display: flex; justify-content: center; gap: 1rem; margin: .2rem 0 0; font-size: .75rem; font-weight: 700; color: var(--muted); }
+.section-key span { display: flex; align-items: center; gap: .35rem; }
+.section-key i { display: inline-block; width: 1.4rem; border-top: 2px dashed #d64040; }
+.section-key .key-new { border-top: 2px dotted var(--muted); }
 .heat-photo { position: relative; display: block; border-radius: var(--radius); overflow: hidden; background: #000; }
 .heat-photo img { display: block; width: 100%; }
 .heat-overlay { position: absolute; display: block; }
-.heat-toggle .heat-overlay .heat-grid { height: 100%; opacity: .55; mix-blend-mode: multiply; } /* sobre la foto: toda la banda detectada */
+.heat-overlay .heat-grid { display: grid; gap: 3px; height: 100%; opacity: .55; mix-blend-mode: multiply; }
+.heat-overlay .heat-grid > span { border-radius: 3px; }
 .heat-side { position: absolute; bottom: .3rem; padding: .05rem .35rem; border-radius: 3px; background: #000a; color: #fff; font-size: .7rem; font-weight: 700; }
 .heat-side.start { left: .3rem; }
 .heat-side.end { right: .3rem; }
-.heat-zones { display: flex; justify-content: space-between; margin-top: .4rem; font-size: .85rem; font-weight: 700; }
-.heat-zones small { display: block; color: var(--muted); font-size: .7rem; font-weight: 600; text-transform: uppercase; }
-.heat-zones span:nth-child(2) { text-align: center; }
-.heat-zones span:last-child { text-align: right; }
-.heat-pattern { margin: .45rem 0 0; padding: .4rem .55rem; border-radius: var(--radius); background: var(--bg); font-size: .85rem; font-weight: 600; }
-.heat-pattern:not(.uniform) { background: var(--plan-bg); color: var(--plan); }
-.heat-legend { display: flex; align-items: center; gap: .5rem; margin: .45rem 0 0; font-size: .75rem; color: var(--muted); }
+.heat-legend { display: flex; align-items: center; gap: .5rem; margin: .6rem 0 0; font-size: .75rem; color: var(--muted); }
 .heat-legend i { flex: 1; height: .45rem; border-radius: 999px; background: linear-gradient(90deg, hsl(145 78% 47%), hsl(50 78% 47%), hsl(0 78% 47%)); }
+button.heat-less { display: block; margin: .6rem auto 0; color: var(--muted); }
+@keyframes rib-grow { from { transform: scaleY(0); } }
+@keyframes heat-in { from { opacity: 0; transform: translateY(-.4rem); } }
+@media (prefers-reduced-motion: reduce) { .section-rib, .heat-detail { animation: none; } }
