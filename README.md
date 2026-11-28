@@ -25,6 +25,8 @@ npm --prefix frontend run dev
 npm --prefix frontend run dev:mock
 ```
 
+**Auth0 (opcional).** Crea `frontend/.env` con `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID` y `VITE_AUTH0_AUDIENCE` (los da el panel de Auth0; pídeselos a Gaizka). Sin ese archivo la app arranca sin Auth0 y el técnico entra solo con la tarjeta NFC o el PIN. En el móvil, el NFC necesita HTTPS o el flag de Chrome `chrome://flags/#unsafely-treat-insecure-origin-as-secure` con la URL de Vite.
+
 Abre [localhost:5173](http://localhost:5173). Desde un móvil en la misma red, usa la dirección **Network** que muestra Vite. Introduce una matrícula inventada y selecciona fotos y un vídeo de prueba. Las cargas generan metadatos de ejemplo y todos los cambios se guardan en memoria hasta que se reinicia la API. El informe es web. El análisis real, las capturas de evidencia, el visor 3D, el PDF y n8n están pendientes.
 
 ## Ramas de trabajo
