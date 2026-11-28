@@ -14,6 +14,8 @@ export default function InspectionRow({ item, onResume }) {
       <span className={'status-chip ' + item.status}>{t('status_' + item.status)}</span>
     </>
   );
-  return <button type="button" className="inspection-row" onClick={onResume}
-    aria-label={t(item.report_url ? 'view_report' : 'resume_inspection') + ' ' + item.plate}>{content}</button>;
+  // Completada: abre su informe interactivo (coche 3D, daños, desgaste). Si no, retoma la inspección donde se dejó.
+  return item.report_url
+    ? <a className="inspection-row" href={item.report_url} aria-label={t('view_report') + ' ' + item.plate}>{content}</a>
+    : <button type="button" className="inspection-row" onClick={onResume} aria-label={t('resume_inspection') + ' ' + item.plate}>{content}</button>;
 }
