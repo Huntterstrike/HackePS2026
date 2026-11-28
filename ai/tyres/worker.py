@@ -1,0 +1,137 @@
+"""Worker de neumáticos: consume la cola `tyre_jobs` de Supabase (contrato de Arnau).
+
+    .venv\\Scripts\\python.exe -m ai.tyres.worker                 # escucha la cola sin parar
+    .venv\\Scripts\\python.exe -m ai.tyres.worker --once          # procesa como mucho un trabajo
+    .venv\\Scripts\\python.exe -m ai.tyres.worker --local flanco.jpg banda.jpg   # sin tocar la cola
+
+Por cada trabajo: reclama (`claim_tyre_job`), descarga flanco (`image_path`) y banda
+(`tread_image_path`), analiza el flanco (código + estado) y completa (`complete_tyre_job`).
+No devuelve `depth`: con el flujo nuevo los mm los dicta el operario con el pie de rey.
+Credenciales: SUPABASE_URL, SUPABASE_SERVICE_KEY y TYRE_BUCKET del `.env` local (no se sube).
+"""
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+from .models import TyreSpec
+from .sidewall_ai import SidewallAnalysis, analyze_sidewall
+
+WORKER_NAME = "eric-tyres-v1"
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
+def code_from_spec(spec: TyreSpec) -> str | None:
+    """Código comparable entre visitas: medida + índice/velocidad, sin DOT ('205/55R16 91V')."""
+    if spec.width_mm is None or spec.rim_in is None:
+        return None
+    size = f"{spec.width_mm}/{spec.aspect_ratio}R{spec.rim_in}" if spec.aspect_ratio else f"{spec.width_mm}R{spec.rim_in}"
+    service = f"{spec.load_index}{spec.speed_rating}" if spec.load_index and spec.speed_rating else ""
+    return f"{size} {service}".strip()
+
+
+def build_result(analysis: SidewallAnalysis, tread_received: bool, seconds: float) -> dict:
+    """`p_result` del trabajo. El backend lee `spec` (y sus `warnings`); el resto es para el informe."""
+    spec = analysis.spec.model_dump()
+    spec["brand"], spec["model"] = analysis.brand, analysis.model
+    return {
+        "spec": spec,
+        "sidewall_condition": analysis.condition.model_dump(),
+        "text_bbox": analysis.text_bbox,
+        "dot_bbox": analysis.dot_bbox,
+        "wear_map": None,  # bloque D: mapa de calor desde la foto de banda
+        "tread": {"received": tread_received, "warnings": ["wear_map_pending"] if tread_received else ["no_tread_photo"]},
+        "reader": analysis.reader,
+        "notes": analysis.notes,
+        "worker": WORKER_NAME,
+        "seconds": round(seconds, 1),
+    }
+
+
+def process_files(sidewall_path: Path, tread_path: Path | None) -> tuple[str | None, float, dict]:
+    start = time.time()
+    analysis = analyze_sidewall(sidewall_path)
+    result = build_result(analysis, tread_path is not None, time.time() - start)
+    return code_from_spec(analysis.spec), analysis.spec.confidence, result
+
+
+def supabase_client():
+    import os
+
+    from dotenv import load_dotenv
+    from supabase import create_client
+
+    load_dotenv(ENV_FILE)
+    url, key = os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_KEY", "")
+    if not url or not key:
+        sys.exit("Faltan SUPABASE_URL y SUPABASE_SERVICE_KEY en el .env local.")
+    return create_client(url, key), os.getenv("TYRE_BUCKET", "tyre-images")
+
+
+def download(bucket, path: str, folder: Path) -> Path:
+    target = folder / Path(path).name
+    target.write_bytes(bucket.download(path))
+    return target
+
+
+def handle_job(client, bucket_name: str, job: dict) -> None:
+    bucket = client.storage.from_(bucket_name)
+    print(f"→ {job['id']} {job.get('plate')} {job.get('position')}", flush=True)
+    try:
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            sidewall = download(bucket, job["image_path"], folder)
+            tread = download(bucket, job["tread_image_path"], folder) if job.get("tread_image_path") else None
+            code, confidence, result = process_files(sidewall, tread)
+        done = client.rpc("complete_tyre_job", {
+            "p_id": job["id"], "p_new_code": code, "p_confidence": confidence, "p_result": result,
+        }).execute().data
+        row = done[0] if done else {}
+        print(f"  hecho en {result['seconds']} s: {code} ({result['reader']}) flanco={result['sidewall_condition']['status']}"
+              f" matches={row.get('matches')}", flush=True)
+    except Exception as exc:  # noqa: BLE001 — un trabajo roto no tumba el worker
+        traceback.print_exc()
+        try:
+            client.rpc("fail_tyre_job", {"p_id": job["id"], "p_error": f"{type(exc).__name__}: {exc}"[:500]}).execute()
+        except Exception:  # noqa: BLE001 — si no se puede marcar, la cola lo recupera a los 5 min
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Worker de neumáticos para la cola tyre_jobs")
+    parser.add_argument("--once", action="store_true", help="procesa como mucho un trabajo y sale")
+    parser.add_argument("--interval", type=float, default=2.0, help="segundos entre consultas a la cola")
+    parser.add_argument("--local", nargs="+", type=Path, metavar="FOTO",
+                        help="flanco [banda]: procesa fotos locales y muestra el resultado, sin tocar la cola")
+    args = parser.parse_args(argv)
+
+    if args.local:
+        code, confidence, result = process_files(args.local[0], args.local[1] if len(args.local) > 1 else None)
+        print(json.dumps({"p_new_code": code, "p_confidence": confidence, "p_result": result},
+                         ensure_ascii=False, indent=2))
+        return 0
+
+    client, bucket_name = supabase_client()
+    print(f"{WORKER_NAME} escuchando tyre_jobs…", flush=True)
+    while True:
+        try:
+            jobs = client.rpc("claim_tyre_job").execute().data
+        except Exception as exc:  # noqa: BLE001 — sin red o Supabase caído: reintenta
+            print(f"  sin conexión con la cola ({type(exc).__name__}); reintento en {args.interval} s", flush=True)
+            jobs = []
+        if jobs:
+            handle_job(client, bucket_name, jobs[0])
+        elif args.once:
+            print("  no hay trabajos pendientes", flush=True)
+        if args.once:
+            return 0
+        if not jobs:
+            time.sleep(args.interval)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

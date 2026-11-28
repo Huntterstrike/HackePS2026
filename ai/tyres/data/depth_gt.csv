@@ -1,0 +1,5 @@
+tyre,position,zone,depth_mm,method,photos_tread,photo_coin,notes
+R1,A,exterior,2.0,moneda+regla,IMG_1212;IMG_1213,,medida manual 28/11; precisión ~0.5 mm
+R1,A,centro,3.0,moneda+regla,IMG_1212;IMG_1213,,medida manual 28/11; precisión ~0.5 mm
+R1,A,interior,2.0,moneda+regla,IMG_1212;IMG_1213,,medida manual 28/11; precisión ~0.5 mm
+R2,A,?,3.3,moneda en foto (coin.py; elipse ajustada),,IMG_1208,una sola ranura (¿cuál?); a mano con círculo aproximado salía 2.7; puede ser algo mayor si la foto se hizo desde arriba
