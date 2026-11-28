@@ -34,7 +34,7 @@
 .bar div { height: 100%; background: var(--accent); transition: width .25s; }
 
 .wheel-head { display: flex; gap: 1rem; align-items: center; }
-.carmap { flex: 0 0 4.5rem; height: 7.5rem; }
+.carmap { flex: 0 0 5.5rem; height: 9rem; overflow: visible; }
 
 .capture {
   position: relative;
@@ -84,7 +84,25 @@
 
 
 /* Matrícula: campo grande y placa con la franja azul de la UE. */
-input.plate { font-size: 1.6rem; font-weight: 700; text-transform: uppercase; letter-spacing: .12em; text-align: center; }
+/* Campo de matrícula con forma de placa española (blanca también en modo oscuro, como la real). */
+.plate-field { display: flex; border: 3px solid #111; border-radius: .55rem; background: #fff; overflow: hidden; box-shadow: 0 3px 0 #0000001f; }
+.plate-field:focus-within { outline: 3px solid var(--accent); outline-offset: 3px; }
+.plate-eu { flex: 0 0 2.6rem; display: grid; place-items: center; align-content: center; gap: .15rem; background: #003399; color: #fff; font-size: 1.05rem; font-weight: 700; }
+.plate-eu svg { width: 1.5rem; height: 1.5rem; fill: #ffcc00; }
+input.plate {
+  min-height: 4.25rem;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+  color: #111;
+  font-size: 2.1rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .14em;
+  text-align: center;
+}
+input.plate::placeholder { color: #c4c6ca; }
+input.plate:focus-visible { outline: none; }
 .vehicle-summary { display: flex; align-items: center; gap: .75rem; }
 .vehicle-summary .hint { font-size: .9rem; }
 .plate-badge {
@@ -372,3 +390,14 @@ a.inspection-row:hover .row-main strong { text-decoration: underline; }
 .camera video.hidden { visibility: hidden; }
 .camera-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; }
 .camera-loading .tyre-rubber { fill: #3a3b3e; }
+
+/* Avance de las ruedas en el coche: hecha en verde con ✓, actual en amarillo, pendientes en gris. */
+.carmap .tyre.done { fill: var(--ok); stroke: var(--car-stroke); stroke-width: 3; }
+.tyre-check circle { fill: var(--ok); stroke: var(--paper); stroke-width: 3; }
+.tyre-check path { fill: none; stroke: var(--bg); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.tyre-hit { fill: transparent; cursor: pointer; }
+.tyre-hit:focus-visible { outline: none; stroke: var(--ink); stroke-width: 3; stroke-dasharray: 5 4; }
+
+/* Silueta de ayuda en los recuadros de captura vacíos. */
+.capture-art { position: absolute; top: 42%; left: 50%; width: 4.5rem; height: 4.5rem; transform: translate(-50%, -50%); fill: none; stroke: var(--line); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.capture-art-arrow { stroke: var(--muted); }

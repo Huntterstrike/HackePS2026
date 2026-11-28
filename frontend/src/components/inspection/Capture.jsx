@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import CameraCapture from './CameraCapture';
+import CaptureArt from './CaptureArt';
 import VideoRecorder from './VideoRecorder';
 import { NO_POSTER } from './videoPoster';
 
@@ -30,6 +31,7 @@ export default function Capture({ label, type, guide, slot, onFile }) {
   return (
     <>
       <button type="button" className={'capture ' + (state ?? 'empty')} onClick={() => setCamera(true)}>
+        {!slot?.preview && <CaptureArt kind={type === 'video' ? 'video' : guide} />}
         {slot?.preview && (type === 'image'
           ? <img src={slot.preview} alt="" />
           : <video src={slot.preview + '#t=0.1'} muted playsInline preload="metadata" poster={NO_POSTER} />)} {/* #t=0.1: muestra el primer fotograma */}

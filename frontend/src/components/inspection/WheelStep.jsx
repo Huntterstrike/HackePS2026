@@ -5,16 +5,21 @@ import CarMap from './CarMap';
 
 // Dos fotos por rueda: flanco (la rueda entera de frente) y banda (la banda de rodadura).
 const views = ['sidewall', 'tread'];
+const CODES = ['di', 'dd', 'ti', 'td'];
 
 // Paso de una rueda. El backend analiza en segundo plano, así que se puede avanzar en cuanto se eligen las dos fotos.
-export default function WheelStep({ code, slots, upload, back, next }) {
+export default function WheelStep({ code, slots, upload, back, next, goTo }) {
   const { t } = useT();
+  const taken = (wheel, view) => ['uploading', 'done'].includes(slots['tyre-' + wheel + '-' + view]?.state);
   const key = (view) => 'tyre-' + code + '-' + view;
-  const ready = views.every((view) => ['uploading', 'done'].includes(slots[key(view)]?.state));
+  const ready = views.every((view) => taken(code, view));
+  // Avance de las 4 ruedas: hecha cuando tiene sus dos fotos.
+  const progress = Object.fromEntries(CODES.map((wheel) => [wheel,
+    wheel === code ? 'current' : views.every((view) => taken(wheel, view)) ? 'done' : 'pending']));
   return (
     <section className="panel">
       <div className="wheel-head">
-        <CarMap active={code} />
+        <CarMap progress={progress} onSelect={goTo} />
         <div>
           <h2><span className="wheel-code">{code}</span> {t(code)}</h2>
           <p className="hint">{t('wheel_hint')}</p>

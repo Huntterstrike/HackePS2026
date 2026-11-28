@@ -152,8 +152,8 @@ export default function Inspection() {
   } else if (!briefed) {
     content = <SteeringNotice onContinue={() => setBriefed(true)} />;
   } else if (step < VIDEO_STEP) {
-    content = <WheelStep key={step} code={codes[step - 1]} slots={slots}
-      upload={upload} back={back} next={next} />;
+    content = <WheelStep key={step} code={codes[step - 1]} slots={slots} upload={upload} back={back} next={next}
+      goTo={(code) => { const target = codes.indexOf(code) + 1; setDirection(target < step ? 'back' : 'forward'); setStep(target); }} />;
   } else if (step === VIDEO_STEP) {
     content = <VideoStep slot={slots.video} ready={inspection.status === 'ready_for_review'}
       upload={upload} back={back} next={next} />;
