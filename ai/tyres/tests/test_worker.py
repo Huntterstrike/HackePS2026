@@ -51,4 +51,4 @@ def test_resultado_con_el_contrato_de_arnau():
     assert isinstance(result["spec"]["warnings"], list)  # el backend los muestra al front
     assert result["sidewall_condition"]["status"] == "warning"
     assert result["sidewall_condition"]["findings"][0]["type"] == "crack"
-    assert result["tread"]["warnings"] == ["wear_map_pending"]
+    assert result["tread"]["warnings"] == [] and result["wear_map"] is None

@@ -34,17 +34,20 @@ def code_from_spec(spec: TyreSpec) -> str | None:
     return f"{size} {service}".strip()
 
 
-def build_result(analysis: SidewallAnalysis, tread_received: bool, seconds: float) -> dict:
+def build_result(analysis: SidewallAnalysis, tread_received: bool, seconds: float,
+                 wear_map: dict | None = None, tread_warnings: list[str] | None = None) -> dict:
     """`p_result` del trabajo. El backend lee `spec` (y sus `warnings`); el resto es para el informe."""
     spec = analysis.spec.model_dump()
     spec["brand"], spec["model"] = analysis.brand, analysis.model
+    if tread_warnings is None:
+        tread_warnings = [] if tread_received else ["no_tread_photo"]
     return {
         "spec": spec,
         "sidewall_condition": analysis.condition.model_dump(),
         "text_bbox": analysis.text_bbox,
         "dot_bbox": analysis.dot_bbox,
-        "wear_map": None,  # bloque D: mapa de calor desde la foto de banda
-        "tread": {"received": tread_received, "warnings": ["wear_map_pending"] if tread_received else ["no_tread_photo"]},
+        "wear_map": wear_map,  # mapa de calor de la banda (relativo); se ajusta con los mm dictados
+        "tread": {"received": tread_received, "warnings": tread_warnings},
         "reader": analysis.reader,
         "notes": analysis.notes,
         "worker": WORKER_NAME,
@@ -79,16 +82,37 @@ def invalid_photo_result(problem: str, tread_received: bool) -> dict:
     return build_result(analysis, tread_received, 0.0)
 
 
-def process_files(sidewall_path: Path, tread_path: Path | None) -> tuple[str | None, float, dict]:
+def analyze_tread_photo(tread_path: Path | None, position: str | None) -> tuple[dict | None, list[str]]:
+    """Mapa de calor de la foto de banda. Nunca tumba el trabajo: los fallos van a `warnings`."""
+    if tread_path is None:
+        return None, ["no_tread_photo"]
+    problem = image_problem(tread_path)
+    if problem:
+        return None, [problem]
+    from . import gemini
+    from .sidewall import open_pil
+    from .tread_ai import analyze_tread
+
+    if not gemini.available():
+        return None, ["wear_map_unavailable"]
+    try:
+        return analyze_tread(open_pil(tread_path), position, photo_id=tread_path.stem)
+    except gemini.GeminiError:
+        return None, ["wear_map_unavailable"]
+
+
+def process_files(sidewall_path: Path, tread_path: Path | None,
+                  position: str | None = None) -> tuple[str | None, float, dict]:
     start = time.time()
-    tread_ok = tread_path is not None and image_problem(tread_path) is None
+    wear_map, tread_warnings = analyze_tread_photo(tread_path, position)
+    tread_ok = tread_path is not None and "invalid_image" not in tread_warnings
     problem = image_problem(sidewall_path)
     if problem:
-        return None, 0.0, invalid_photo_result(problem, tread_ok)
+        result = invalid_photo_result(problem, tread_ok)
+        result["wear_map"], result["tread"]["warnings"] = wear_map, tread_warnings
+        return None, 0.0, result
     analysis = analyze_sidewall(sidewall_path)
-    result = build_result(analysis, tread_ok, time.time() - start)
-    if tread_path is not None and not tread_ok:
-        result["tread"]["warnings"] = ["invalid_image"]
+    result = build_result(analysis, tread_ok, time.time() - start, wear_map, tread_warnings)
     return code_from_spec(analysis.spec), analysis.spec.confidence, result
 
 
@@ -122,7 +146,7 @@ def handle_job(client, bucket_name: str, job: dict) -> None:
             folder = Path(temp)
             sidewall = download(bucket, job["image_path"], folder)
             tread = download(bucket, job["tread_image_path"], folder) if job.get("tread_image_path") else None
-            code, confidence, result = process_files(sidewall, tread)
+            code, confidence, result = process_files(sidewall, tread, job.get("position"))
         done = client.rpc("complete_tyre_job", {
             "p_id": job["id"], "p_new_code": code, "p_confidence": confidence, "p_result": result,
         }).execute().data
@@ -143,10 +167,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--interval", type=float, default=2.0, help="segundos entre consultas a la cola")
     parser.add_argument("--local", nargs="+", type=Path, metavar="FOTO",
                         help="flanco [banda]: procesa fotos locales y muestra el resultado, sin tocar la cola")
+    parser.add_argument("--position", choices=("front_left", "front_right", "rear_left", "rear_right"),
+                        help="con --local: rueda, para orientar el mapa de calor de interior a exterior")
     args = parser.parse_args(argv)
 
     if args.local:
-        code, confidence, result = process_files(args.local[0], args.local[1] if len(args.local) > 1 else None)
+        code, confidence, result = process_files(args.local[0], args.local[1] if len(args.local) > 1 else None,
+                                                 args.position)
         print(json.dumps({"p_new_code": code, "p_confidence": confidence, "p_result": result},
                          ensure_ascii=False, indent=2))
         return 0
