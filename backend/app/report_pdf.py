@@ -60,6 +60,10 @@ TRAFFIC = {
     "unknown": colors.HexColor("#5f5e5a"),
 }
 STATUS_COLOR = {"confirmed": RED, "pending": OCHRE}
+ESTIMATED_ES = {  # depth.estimate.method: mm sin pie de rey
+    "twi_photo": "Profundidad estimada por foto, sin medir con el pie de rey.",
+    "parallax": "Profundidad estimada por vídeo, sin medir con el pie de rey.",
+}
 MARK_RGB = (200, 30, 40)
 BLANK = "_" * 26
 FOOTER = "Documento generado por Rodi Vision a partir del vídeo 360° y de la revisión de neumáticos."
@@ -518,6 +522,10 @@ def tyre_card(tyre: dict | None, code: str, image, st: dict, width: float) -> Ta
                 f"Interior {mm_es(depth['inner_mm'])} · centro {mm_es(depth['center_mm'])} · "
                 f"exterior {mm_es(depth['outer_mm'])} mm", st["card"]),
         ]
+        # Sin pie de rey los mm son una estimación (foto del testigo o vídeo): el cliente lo tiene que saber.
+        method = (depth.get("estimate") or {}).get("method")
+        if method in ESTIMATED_ES:
+            text.append(Paragraph(ESTIMATED_ES[method], st["card"]))
     else:
         text.append(Paragraph("Profundidad sin medir", st["card"]))
     size = " · ".join(part for part in (spec.get("raw_text"), " ".join(
