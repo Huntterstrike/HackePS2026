@@ -132,8 +132,12 @@ mapa = anchor_wear_map(result["wear_map"], inner_mm, center_mm, outer_mm)
 # warnings ["photo_caliper_mismatch"] si la foto y lo dictado difieren 2 mm o más
 ```
 
-Orientación: se supone la foto de banda hecha desde delante de la rueda (izquierdas: el
-interior queda a la izquierda de la foto; derechas, a la derecha).
+Orientación: Gemini dice en qué lado de la foto queda el interior (`inner_side`): el flanco y la
+llanta que se ven son siempre los de fuera, y el interior da a los bajos y al paso de rueda. Si no lo
+deja claro (primer plano solo de banda, banda en horizontal), se usa la regla del protocolo, foto
+desde delante de la rueda: izquierdas con el interior a la izquierda de la foto y derechas a la
+derecha. Esa regla falla si la foto se hace desde el otro lado, por ejemplo una trasera desde detrás
+del coche. El mapa lleva `inner_side` e `inner_side_source` (`photo` o `position`).
 
 ### Profundidad con el vídeo de la banda (`tread_video.py`, revisión automática)
 
