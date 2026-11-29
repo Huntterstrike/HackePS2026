@@ -3,6 +3,7 @@ import { request } from '../api';
 import { useT } from '../i18n';
 import InspectionRow from '../components/home/InspectionRow';
 import RegisterForm from '../components/login/RegisterForm';
+import StaffCards from '../components/home/StaffCards';
 import { localizedError } from '../localizedCopy';
 import { resumeInspection } from './Inspection';
 
@@ -71,6 +72,7 @@ export default function Home({ technician, onStart, reception = false, notice })
           {t('add_technician')}
         </button>
       ))}
+      {reception && <StaffCards />}
       <section className="panel">
         <h2>{t(reception ? 'entries_today' : 'today')}{list && <span className="count"> · {list.length}</span>}</h2>
         {error ? <p className="hint">{t('list_error')}</p>

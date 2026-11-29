@@ -31,6 +31,10 @@ class Register(BaseModel):
     nfc_uid: str | None = Field(default=None, max_length=64)
 
 
+class LinkCard(BaseModel):
+    nfc_uid: str = Field(min_length=1, max_length=64)
+
+
 CARD_FIELDS = "id,name,username,employee_id,role,workshop"
 
 
@@ -62,13 +66,19 @@ def login_pin(payload: PinLogin, request: Request):
     return identify("pin", payload.pin.strip(), request)
 
 
+def reception_workshop(request: Request, technician_id: str | None) -> dict:
+    """Centro de la petición si quien la hace es recepción de ese centro; si no, 403."""
+    workshop = current_workshop(request)
+    requester = technician_by_id(technician_id)
+    if not requester or requester["role"] != "recepcion" or requester["workshop_id"] != workshop["id"]:
+        fail(403, "reception_only", "Las altas y las tarjetas del equipo las gestiona recepción.")
+    return workshop
+
+
 @technicians_router.post("/technicians", status_code=201)
 def register(payload: Register, request: Request, x_technician_id: str | None = Header(default=None)):
     """Alta de un técnico: la hace recepción, en su centro (nombre, PIN y, si tiene, su tarjeta NFC)."""
-    workshop = current_workshop(request)
-    requester = technician_by_id(x_technician_id)
-    if not requester or requester["role"] != "recepcion" or requester["workshop_id"] != workshop["id"]:
-        fail(403, "reception_only", "El alta de técnicos la hace recepción.")
+    workshop = reception_workshop(request, x_technician_id)
     name = payload.name.strip()
     if not name:
         fail(422, "invalid_name", "Escribe tu nombre.")
@@ -102,3 +112,27 @@ def list_mechanics(request: Request):
             counts["done" if row["status"] == "confirmed" else "busy"] += 1
     best = min(mechanics, key=lambda m: (load[m["id"]]["busy"], load[m["id"]]["done"]), default=None)
     return [{**mechanic, **load[mechanic["id"]], "recommended": mechanic is best} for mechanic in mechanics]
+
+
+@technicians_router.get("/technicians/staff")
+def list_staff(request: Request, x_technician_id: str | None = Header(default=None)):
+    """Personal del centro (recepción y mecánicos) y si tiene tarjeta, para que recepción las vincule."""
+    workshop = reception_workshop(request, x_technician_id)
+    rows = (db().table("technicians").select("id,name,role,nfc_uid").eq("workshop_id", workshop["id"])
+            .order("name").execute().data)
+    return [{"id": row["id"], "name": row["name"], "role": row["role"], "has_card": bool(row["nfc_uid"])} for row in rows]
+
+
+@technicians_router.put("/technicians/{technician_id}/card")
+def link_card(technician_id: str, payload: LinkCard, request: Request, x_technician_id: str | None = Header(default=None)):
+    """Recepción vincula (o cambia) la tarjeta NFC de alguien de su centro; la anterior deja de valer."""
+    workshop = reception_workshop(request, x_technician_id)
+    target = technician_by_id(technician_id)
+    if not target or target["workshop_id"] != workshop["id"]:
+        fail(404, "technician_not_found", "Ese técnico no es de este centro.")
+    uid = payload.nfc_uid.strip().lower()
+    owner = first(db().table("technicians").select("id").eq("nfc_uid", uid).limit(1).execute().data)
+    if owner and owner["id"] != technician_id:
+        fail(409, "card_taken", "Esa tarjeta ya está vinculada a otro técnico.")
+    db().table("technicians").update({"nfc_uid": uid}).eq("id", technician_id).execute()
+    return {"id": technician_id, "name": target["name"], "role": target["role"], "has_card": True}

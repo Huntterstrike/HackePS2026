@@ -98,6 +98,7 @@ const errorKeys = {
   reception_only: 'error_reception_only',
   pin_taken: 'error_pin_taken',
   card_taken: 'error_card_taken',
+  technician_not_found: 'error_technician_not_found',
   invalid_dni: 'dni_invalid',
   invalid_dot: 'dot_invalid',
   inspection_not_found: 'error_not_found',
