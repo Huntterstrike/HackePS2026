@@ -61,21 +61,22 @@ const ANALYSIS_MS = 1500;
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Revisión automática: fotograma de la banda enderezado (dibujado) y dónde caen sus 4 ranuras, como devuelve
-// ai/tyres/tread_video.py (`overlay`). Interior a la izquierda en di y td (delanteras desde delante, traseras desde detrás).
-const GROOVE_X = [0.24, 0.42, 0.58, 0.76];
-const TREAD_FRAME = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
-  <rect width="400" height="300" fill="#3b3c3f"/><rect x="20" width="360" height="300" fill="#2a2b2e"/>
-  ${Array.from({ length: 12 }, (_, i) => `<path d="M20 ${i * 26 + 8} l360 -14" stroke="#1d1e20" stroke-width="3"/>`).join('')}
-  ${GROOVE_X.map((x) => `<rect x="${x * 400 - 9}" width="18" height="300" fill="#121314"/>`).join('')}</svg>`);
-function treadOverlay(code, inner_mm, center_mm, outer_mm) {
-  const left = code === 'di' || code === 'td';
-  const byImage = left ? [inner_mm, center_mm, center_mm, outer_mm] : [outer_mm, center_mm, center_mm, inner_mm];
-  const zones = left ? ['inner', 'center', 'center', 'outer'] : ['outer', 'center', 'center', 'inner'];
-  const grooves = GROOVE_X.map((x, i) => ({ x, width: 0.045, mm: byImage[i], zone: zones[i],
-    strips: [0.2, 0, -0.1, -0.3].map((delta) => Math.round((byImage[i] + delta) * 10) / 10) }));
-  return { frame: 'straightened', band: [0.05, 0.95], inner_side: left ? 'left' : 'right', rows: 4, grooves,
-    wear_grid: wearMap(inner_mm, center_mm, outer_mm).values };
+// Revisión automática: foto del testigo de una ranura (dibujada) con las tres líneas, como devuelve
+// ai/tyres/groove_photo.py: cara clara (lo que queda de dibujo), canto del testigo, cara del testigo y fondo.
+const GROOVE_SCALE = 2.9; // k de la calibración (ai/tyres/data/groove_photo_calibration.json)
+function groovePhoto(mm) {
+  const twi = 0.5;
+  const face = 0.1;
+  const surface = twi - ((mm / 1.6 - 1) / GROOVE_SCALE) * face;
+  const y = (v) => Math.round(v * 400);
+  const frame_url = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400">
+  <rect width="300" height="400" fill="#4a4b4e"/><rect x="95" width="110" height="400" fill="#202124"/>
+  <rect x="110" y="${y(surface)}" width="80" height="${y(twi - surface)}" fill="#9a9b9e"/>
+  <rect x="110" y="${y(twi)}" width="80" height="${y(face)}" fill="#5c5d60"/>
+  <circle cx="150" cy="${y(twi + face / 2)}" r="9" fill="none" stroke="#3a3b3e" stroke-width="3"/>
+  <rect x="110" y="${y(twi + face)}" width="80" height="${400 - y(twi + face)}" fill="#18191b"/></svg>`);
+  return { depth_mm: mm, lines: { surface: Math.round(surface * 1000) / 1000, twi, floor: twi + face },
+    band: [0.32, 0.68], scale: GROOVE_SCALE, confidence: 'high', warnings: [], frame_url };
 }
 
 function tread([inner_mm, center_mm, outer_mm]) {
@@ -219,20 +220,21 @@ const routes = [
     const [inner_mm, center_mm, outer_mm] = depths[code];
     return { inner_mm, center_mm, outer_mm, transcript: `interior ${inner_mm}, centro ${center_mm}, exterior ${outer_mm}` };
   }],
-  // Revisión automática: el vídeo de la banda da los mm (aquí, los de ejemplo con un poco de error) y su mejor
-  // fotograma hace de foto de la banda.
-  ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/tread-video$/, async (inspection, _, code) => {
-    await wait(2500);
+  // Revisión automática: la foto del testigo de una ranura da sus mm (aquí, los de ejemplo de esa zona con un
+  // poco de error). La primera ranura hace de foto de la banda.
+  ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/groove-photo$/, async (inspection, data, code) => {
+    await wait(700);
+    const groove = Number(data.get('groove'));
     const tyre = inspection.tyres.find((item) => item.code === code);
-    const photo = { id: crypto.randomUUID(), url: null };
-    tyre.photos.tread = photo;
-    if (tyre.photos.sidewall) analyse(tyre);
-    const [inner_mm, center_mm, outer_mm] = depths[code].map((value, index) => Math.round((value + [0.3, -0.2, 0.1][index]) * 10) / 10);
-    const overlay = treadOverlay(code, inner_mm, center_mm, outer_mm);
-    const estimate = { method: 'parallax', confidence: 0.62, confidence_label: 'medium', frames_used: 8, warnings: [], photo_id: photo.id, overlay };
-    tyre.depth = { ...tread([inner_mm, center_mm, outer_mm]), source: 'video_auto', estimate };
-    return { inner_mm, center_mm, outer_mm, min_mm: tyre.depth.min_mm, status: tyre.depth.status,
-      wear_pattern: tyre.depth.wear_pattern, ...estimate, frame_url: TREAD_FRAME };
+    if (groove === 1) {
+      tyre.photos.tread = { id: crypto.randomUUID(), url: null };
+      if (tyre.photos.sidewall) analyse(tyre);
+    }
+    const [inner, center, outer] = depths[code];
+    const mm = Math.round(([inner, center, center, outer][groove - 1] + [0.2, -0.1, 0.1, -0.2][groove - 1]) * 10) / 10;
+    // La ranura 2 sale como en la foto real N1_g2: sin encontrar la superficie (valor supuesto, el prior lo corrige).
+    const doubtful = groove === 2 ? { depth_mm: Math.round((mm + 1.4) * 10) / 10, confidence: 'medium', warnings: ['surface_not_found'] } : {};
+    return { groove, ...groovePhoto(mm), ...doubtful, frame_path: `${inspection.plate}/${inspection.id}/${code}/groove-${groove}-mock.jpg` };
   }],
   ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/evidence$/, (inspection, data, code) => {
     const tyre = inspection.tyres.find((item) => item.code === code);
@@ -246,9 +248,12 @@ const routes = [
     analyse(inspection.video);
     return { video_id: inspection.video.id };
   }],
-  ['PATCH', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)$/, (inspection, { depth, source = 'manual' }, code) => {
+  ['PATCH', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)$/, (inspection, { depth, source = 'manual', grooves }, code) => {
     const tyre = inspection.tyres.find((item) => item.code === code);
-    const estimate = source === 'video_auto' ? tyre.depth?.estimate : undefined; // «Siguiente» sin tocar los mm del vídeo
+    // Fotos de las ranuras: método, confianza (media si el técnico movió alguna línea) y las ranuras.
+    const estimate = source === 'photo_auto'
+      ? { method: 'twi_photo', confidence_label: grooves?.some((g) => g.adjusted) ? 'medium' : 'high', grooves }
+      : source === 'video_auto' ? tyre.depth?.estimate : undefined; // «Siguiente» sin tocar los mm del vídeo
     tyre.depth = { ...tread([depth.inner_mm, depth.center_mm, depth.outer_mm]), source, ...(estimate && { estimate }) };
     return tyre;
   }],

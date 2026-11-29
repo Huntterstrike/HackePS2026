@@ -82,8 +82,8 @@ export default function TyreReview({ tyre, busy, save, saveSpec, reviewSidewall,
           <button className="secondary" disabled={busy}>{t('manual_spec_save')}</button>
         </form>
       )}
-      {depth?.source === 'video_auto' && (
-        <p className="hint"><span className="estimate-badge">{t('estimated_video')}</span>{' '}
+      {['video_auto', 'photo_auto'].includes(depth?.source) && (
+        <p className="hint"><span className="estimate-badge">{t(depth.source === 'photo_auto' ? 'estimated_photo' : 'estimated_video')}</span>{' '}
           {depth.estimate?.confidence_label && t('confidence_of', { confidence: t('confidence_' + depth.estimate.confidence_label) })}</p>
       )}
       {depth && <><DepthBadge depth={depth} /><DepthMeter depth={depth} /></>}
