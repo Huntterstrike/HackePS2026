@@ -3,6 +3,8 @@ import { mockRequest } from './mock';
 // En el navegador la API va por el proxy de Vite (/api); en la APK no hay proxy y hace falta la URL del
 // backend (VITE_API_URL, p. ej. http://10.32.141.94:8000). El HTTP nativo de Capacitor evita CORS.
 const API = (import.meta.env.VITE_API_URL ?? '') + '/api/v1';
+// URL absoluta de una ruta de la API, para enlaces que abre el navegador (p. ej. el PDF del informe).
+export const apiUrl = (path) => API + path;
 
 // Técnico identificado y, si hay Auth0, la función que da su access token.
 let technician = null;
