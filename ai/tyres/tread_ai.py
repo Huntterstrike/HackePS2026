@@ -23,6 +23,7 @@ from .tread import LEGAL_MIN_MM, NEW_DEPTH_MM, WEAR_MAP_COLS, WEAR_MAP_ROWS, wea
 
 LEFT_POSITIONS = {"front_left", "rear_left", "di", "ti"}
 TWI_STATES = ["yes", "no", "unknown"]
+SIDES = ["left", "right", "unknown"]  # lado de la imagen donde queda el interior de la banda
 
 PROMPT = f"""Eres un mecánico revisando la foto de la banda de rodadura de un neumático (la superficie
 que pisa el suelo, con las ranuras).
@@ -38,7 +39,12 @@ que pisa el suelo, con las ranuras).
    importa más dónde se gasta más que el valor exacto.
 4. twi_at_surface: "yes" si algún testigo de desgaste (resalte de 1,6 mm dentro de la ranura) está a ras
    de la banda, "no" si se ven por debajo, "unknown" si no se ven.
-5. notes: una frase corta en español sobre el desgaste que ves.
+5. inner_side: lado de la imagen donde queda el borde INTERIOR de la banda, el que mira hacia el coche
+   (paso de rueda, bajos, suspensión). El flanco con letras y la llanta que se ven en la foto son siempre
+   los de fuera, así que el interior es el lado contrario. "left" o "right" si la banda va de arriba abajo
+   en la foto y se distingue; "unknown" si la banda va de lado a lado, si es un primer plano sin flanco,
+   llanta ni coche, o si no se puede saber.
+6. notes: una frase corta en español sobre el desgaste que ves.
 No supongas nada que no se vea en la foto."""
 
 SCHEMA = {
@@ -48,9 +54,10 @@ SCHEMA = {
         "tread_box_2d": {"type": "array", "items": {"type": "number"}},
         "wear": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
         "twi_at_surface": {"type": "string", "enum": TWI_STATES},
+        "inner_side": {"type": "string", "enum": SIDES},
         "notes": {"type": "string"},
     },
-    "required": ["visible", "tread_box_2d", "wear", "twi_at_surface", "notes"],
+    "required": ["visible", "tread_box_2d", "wear", "twi_at_surface", "inner_side", "notes"],
 }
 
 
@@ -75,13 +82,20 @@ def normalize_grid(wear) -> list[list[float]] | None:
     return grid
 
 
-def orient(grid: list[list[float]], position: str | None) -> tuple[list[list[float]], str]:
-    """Columnas de interior a exterior. Foto desde delante de la rueda: en las ruedas izquierdas
-    el interior queda a la izquierda de la imagen; en las derechas, a la derecha."""
-    if position in LEFT_POSITIONS:
+def orient(grid: list[list[float]], position: str | None,
+           inner_side: str | None = None) -> tuple[list[list[float]], str]:
+    """Columnas de interior a exterior.
+
+    Si la foto dice dónde está el interior (`inner_side`: el lado contrario al flanco y la llanta que se
+    ven), manda la foto. Si no, la regla del protocolo, foto desde delante de la rueda: en las ruedas
+    izquierdas el interior queda a la izquierda de la imagen; en las derechas, a la derecha. Esa regla
+    falla si la foto se hace desde el otro lado (p. ej. una trasera desde detrás del coche)."""
+    if inner_side not in ("left", "right"):
+        if position is None:
+            return grid, "unknown_side"
+        inner_side = "left" if position in LEFT_POSITIONS else "right"
+    if inner_side == "left":
         return grid, "image_left_is_inner"
-    if position is None:
-        return grid, "unknown_side"
     return [list(reversed(row)) for row in grid], "image_right_is_inner"
 
 
@@ -119,9 +133,12 @@ def wear_map_from_reply(reply: dict, position: str | None, photo_id: str | None)
         return None, ["wear_map_unavailable"]
     from .sidewall_ai import box_to_bbox
 
-    grid, orientation = orient(grid, position)
+    photo_side = reply.get("inner_side") if reply.get("inner_side") in ("left", "right") else None
+    grid, orientation = orient(grid, position, photo_side)
     if orientation == "unknown_side":
         warnings.append("tread_side_unknown")
+    # Lado de la imagen con el interior, para pintar el mapa sobre la foto (el front da la vuelta si es "right").
+    inner_side = {"image_left_is_inner": "left", "image_right_is_inner": "right"}.get(orientation)
     twi = reply.get("twi_at_surface") if reply.get("twi_at_surface") in TWI_STATES else "unknown"
     if twi == "yes":
         warnings.append("twi_at_surface")  # alarma: posible rueda por debajo de 1,6 mm
@@ -135,9 +152,12 @@ def wear_map_from_reply(reply: dict, position: str | None, photo_id: str | None)
         "source": "photo",
         "confidence": "low",  # ver docstring: hasta ajustarlo con los mm dictados es orientativo
         "orientation": orientation,
+        "inner_side": inner_side,
+        "inner_side_source": "photo" if photo_side else ("position" if inner_side else None),
         "photo_level": round(level, 2),
         "photo_level_mm": round(wear_to_mm(level), 1),
-        "photo_wear_pattern": pattern_from_grid(grid, position),
+        # Con el lado conocido (por la foto o por la posición) el patrón tiene sentido.
+        "photo_wear_pattern": pattern_from_grid(grid, None if inner_side is None else "known"),
         "twi_at_surface": twi,
         "notes": str(reply.get("notes") or "")[:200],
     }
