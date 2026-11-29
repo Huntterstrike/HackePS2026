@@ -722,3 +722,9 @@ button.add-technician { margin: -.25rem 0 1rem; }
 .walker-lens { fill: var(--ink); }
 .walkaround figcaption { margin-bottom: -.2rem; color: var(--ok); font-size: .85rem; font-weight: 800; }
 .walkaround .walkaround-car { flex: none; }
+/* Revisión de un vistazo: veredicto arriba y ruedas sin avisos plegadas. */
+.review-verdict { margin: .75rem 0; padding: .8rem 1rem; border-radius: var(--radius); font-size: 1.15rem; font-weight: 900; text-align: center; }
+.review-verdict.ok { background: var(--ok-bg); color: var(--ok); }
+.review-verdict.pending { background: var(--plan-bg); color: var(--plan); }
+.tyres-ok { margin: .5rem 0 1rem; }
+.tyres-ok summary { cursor: pointer; padding: .65rem 0; color: var(--ok); font-weight: 800; }

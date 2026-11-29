@@ -5,6 +5,14 @@ import DepthMeter from '../common/DepthMeter';
 const zones = ['inner_mm', 'center_mm', 'outer_mm'];
 const FINDINGS = ['crack', 'cut', 'bulge', 'puncture', 'abrasion', 'other'];
 
+// ¿Hay algo que el mecánico deba mirar? Sin medida, a cambiar, aviso que pide actuar o flanco sin decidir.
+export function tyreNeedsReview(tyre) {
+  const warnings = tyre.warnings ?? [];
+  return !tyre.depth || ['replace', 'illegal'].includes(tyre.depth.status) || tyre.simulated
+    || ['invalid_image', 'low_quality_image', 'size_not_read', 'twi_at_surface'].some((name) => warnings.includes(name))
+    || (['warning', 'damaged'].includes(tyre.sidewall_condition?.status) && !tyre.sidewall_review);
+}
+
 // Tarjeta de una rueda en la revisión: el mecánico corrige las tres profundidades y, si la IA ha marcado
 // algo en el flanco, lo confirma o lo descarta (solo lo confirmado llega al informe del cliente).
 // Avisos del worker (docs/CONTRATO.md): cada uno con qué hacer; si es la foto, `retake` vuelve a esa rueda.
