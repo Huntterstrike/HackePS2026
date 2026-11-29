@@ -19,6 +19,16 @@ export default function VideoRecorder({ label, onVideo, onClose, onFallback, max
   const [seconds, setSeconds] = useState(null); // null = sin grabar
   const [light, setLight] = useState(null); // linterna: null = no se ha pedido, true encendida, false no disponible
   const [error, setError] = useState(!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder);
+  // Vídeo de la banda: se graba con el móvil en horizontal; en vertical se pide girarlo (solo antes de grabar).
+  const landscapeOnly = guide === 'tread';
+  const [portrait, setPortrait] = useState(() => landscapeOnly && window.matchMedia?.('(orientation: portrait)').matches);
+  useEffect(() => {
+    if (!landscapeOnly || !window.matchMedia) return undefined;
+    const query = window.matchMedia('(orientation: portrait)');
+    const onChange = () => setPortrait(query.matches);
+    query.addEventListener?.('change', onChange);
+    return () => query.removeEventListener?.('change', onChange);
+  }, [landscapeOnly]);
 
   useEffect(() => {
     if (error) return;
@@ -91,6 +101,12 @@ export default function VideoRecorder({ label, onVideo, onClose, onFallback, max
             onPlaying={() => setReady(true)} />
           {/* Vídeo de la banda: la banda entera, de borde a borde (de su ancho sale la escala en mm). */}
           {ready && guide && <div className={'camera-guide ' + (guide === 'tread' ? 'tread-video' : guide)} aria-hidden="true" />}
+          {ready && portrait && !recording && (
+            <div className="camera-turn" role="status">
+              <svg viewBox="0 0 100 100" aria-hidden="true"><rect x="34" y="14" width="32" height="72" rx="7" /><path d="M46 76 H54" /></svg>
+              <span>{t('record_turn_landscape')}</span>
+            </div>
+          )}
           <div className="record-hint">
             {recording
               ? <span className="rec" role="timer"><span className="rec-dot" aria-hidden="true" />{clock}</span>

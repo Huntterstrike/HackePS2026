@@ -137,8 +137,15 @@ del coche. El mapa lleva `inner_side` e `inner_side_source` (`photo` o `position
 
 ### Profundidad con el vídeo de la banda (`tread_video.py`, revisión automática)
 
-Solo OpenCV, sin IA. El operario graba la banda entera a un palmo con la linterna encendida y **desliza** el
-móvil 5–10 cm a lo largo de la banda, sin girarlo. Al desplazarse la cámara, el fondo de una ranura (más
+Solo OpenCV, sin IA. El operario graba con el móvil **en horizontal a ras de suelo**, a un palmo de la parte
+baja de la banda (la que se ve entre el suelo y el paso de rueda), con la linterna encendida y los dos bordes
+de la banda en la imagen, y **desliza** el móvil 5–10 cm de lado a lado, sin girarlo. Delanteras desde delante
+con el volante girado y traseras desde detrás: el interior queda a la izquierda de la imagen en `di` y `td`.
+La distancia no tiene que ser exacta: la escala sale del ancho de la banda y la medida del neumático.
+
+Además de los mm, `estimate.overlay` trae el fotograma más nítido enderezado y recortado a la banda (se guarda
+como foto de la banda), dónde cae cada ranura, sus mm y los mm por franjas a lo largo de la banda, y un
+`wear_grid` 4 × 6 de interior a exterior: el desgaste se pinta sobre el neumático real. Al desplazarse la cámara, el fondo de una ranura (más
 lejos) se mueve en la imagen un poco menos que los tacos de al lado (paralaje):
 
     tacos: D_s = f·B / Z      fondo: D_b = f·B / (Z + d)      →      d = Z · (D_s − D_b) / D_b

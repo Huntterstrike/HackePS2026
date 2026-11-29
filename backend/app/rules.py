@@ -25,7 +25,10 @@ def with_wear_map(depth: dict | None, photo_map: dict | None) -> dict | None:
         from ai.tyres.tread_ai import anchor_wear_map
     except ImportError:
         return depth
-    wear_map = anchor_wear_map(photo_map, depth["inner_mm"], depth["center_mm"], depth["outer_mm"])
+    # Del vídeo sí vale la variación a lo largo de la banda (se mide); de la foto de Gemini era ruido.
+    video = bool(photo_map) and photo_map.get("source") == "video"
+    wear_map = anchor_wear_map(photo_map, depth["inner_mm"], depth["center_mm"], depth["outer_mm"],
+                               keep_photo_variation=video)
     return {**depth, "wear_map": wear_map, "wear_pattern": wear_map["wear_pattern"]}
 
 

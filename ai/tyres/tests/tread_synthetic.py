@@ -49,14 +49,15 @@ def render(depths=(3.0, 5.5, 7.0), cam_x=0.0, cam_y=0.0, pan=0.0, z0=260.0, size
     return cv2.cvtColor(np.clip(image, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
 
 
-def write_video(path, depths=(3.0, 5.5, 7.0), frames=28, slide_mm=45.0, pan_rad=0.0, across=False):
+def write_video(path, depths=(3.0, 5.5, 7.0), frames=28, slide_mm=45.0, pan_rad=0.0, across=False,
+                size=(540, 960)):
     """Vídeo MJPG: la cámara se desliza `slide_mm` a lo largo de la banda (o a lo ancho con `across`), o
-    solo gira `pan_rad` si `slide_mm` es 0."""
-    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 30, (540, 960))
+    solo gira `pan_rad` si `slide_mm` es 0. `size=(960, 540)`: móvil en horizontal."""
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 30, size)
     for i in range(frames):
         t = i / (frames - 1)
         move = slide_mm * t
         writer.write(render(depths, cam_x=move if across else 0.0, cam_y=0.0 if across else move,
-                            pan=pan_rad * t, seed=i))
+                            pan=pan_rad * t, size=size, seed=i))
     writer.release()
     return path
