@@ -291,6 +291,15 @@ def sidewall_reviews(row: dict) -> dict:
     return (row.get("conditions") or {}).get("sidewall_review") or {}
 
 
+def forget_sidewall_review(row: dict, code: str) -> dict:
+    """Foto del flanco nueva = lectura de la IA nueva: lo que el mecánico decidió de la anterior ya no vale."""
+    reviews = sidewall_reviews(row)
+    if code not in reviews:
+        return row
+    rest = {key: value for key, value in reviews.items() if key != code}
+    return save(row, conditions={**(row.get("conditions") or {}), "sidewall_review": rest})
+
+
 def entry_conditions(row: dict) -> dict:
     """Condiciones de la entrada para el informe, sin el modo de revisión ni la revisión del flanco."""
     return {key: value for key, value in (row.get("conditions") or {}).items()
@@ -387,9 +396,10 @@ def read_vehicle(plate: str):
     if not vehicle:
         fail(404, "vehicle_not_found", "Matrícula no encontrada.")
     dni = vehicle.pop("owner_dni") or ""
-    # Última visita con km apuntados (gte descarta los null), para comprobar el cuentakilómetros.
+    # Última visita confirmada con km apuntados (gte descarta los null), para comprobar el cuentakilómetros.
+    # Solo las confirmadas: un borrador a medias (km mal tecleados) no es una visita.
     last = first(db().table("inspections").select("odometer_km,created_at").eq("plate", plate)
-                 .neq("status", "abandoned").gte("odometer_km", 0)
+                 .eq("status", "confirmed").gte("odometer_km", 0)
                  .order("created_at", desc=True).limit(1).execute().data)
     return {
         **vehicle,
@@ -515,6 +525,7 @@ def upload_tyre_photo(plate: str, code: TyreCode, background_tasks: BackgroundTa
     if view == "sidewall":  # miniatura para el PDF, en segundo plano
         file.file.seek(0)
         background_tasks.add_task(save_thumbnail, path, file.file.read())
+        row = forget_sidewall_review(row, code)
     return {"photo_id": store_photo(row, code, view, path)}
 
 
