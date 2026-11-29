@@ -643,3 +643,11 @@ fieldset.assign-field { margin: .5rem 0 0; border: 0; padding: 0; }
   background: var(--paper); color: var(--ink); font: inherit; font-weight: 700; }
 /* Recepción: dar de alta un técnico. */
 button.add-technician { margin: -.25rem 0 1rem; }
+/* Revisión: DOT, avisos de la IA y flanco orientativo. */
+.tyre-dot { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin: .2rem 0 0; font-size: .88rem; font-weight: 650; }
+.ai-chip { padding: .05rem .45rem; border-radius: 999px; background: var(--plan-bg); color: var(--plan); font-size: .72rem; font-weight: 800; }
+.tyre-note { margin: .45rem 0 0; padding: .4rem .55rem; border-radius: var(--radius); background: var(--plan-bg); color: var(--plan); font-size: .84rem; font-weight: 600; }
+.tyre-note.danger { background: var(--bad-bg); color: var(--bad); }
+.sidewall-note { margin-top: .45rem; padding: .45rem .6rem; border-left: 4px solid #e8892b; border-radius: var(--radius); background: var(--replace-bg); color: var(--replace); }
+.sidewall-note p { margin: 0; font-weight: 700; font-size: .88rem; }
+.sidewall-note small { display: block; margin-top: .15rem; font-size: .75rem; }

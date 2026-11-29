@@ -9,9 +9,10 @@ from urllib.request import Request, urlopen
 from ai.vehicle360.gemini_review import settings
 
 
-def ask_json(content: bytes, mime: str, prompt: str, schema: dict, timeout: int = 30) -> dict:
-    """Devuelve el JSON de Gemini; ValueError si no está configurado o la llamada falla."""
-    key, model = settings()
+def ask_json(content: bytes, mime: str, prompt: str, schema: dict, timeout: int = 30, model: str | None = None) -> dict:
+    """Devuelve el JSON de Gemini (con `model` o el de GEMINI_MODEL); ValueError si no está configurado o falla."""
+    key, default_model = settings()
+    model = model or default_model
     if not key:
         raise ValueError("Gemini no está configurado.")
     if not re.fullmatch(r"gemini-[a-zA-Z0-9.-]+", model):

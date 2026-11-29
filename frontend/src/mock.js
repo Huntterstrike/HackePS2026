@@ -117,7 +117,13 @@ function analyse(target) {
 function settle(inspection) {
   const due = (target) => target?.analysis_status === 'analysing' && target.ready_at <= Date.now();
   for (const tyre of inspection.tyres.filter(due)) {
-    tyre.spec = { raw_text: '205/55 R16 91V DOT 3423' }; // los mm ya no salen de la foto: los mide el pie de rey
+    tyre.spec = { raw_text: '205/55 R16 91V DOT 3423', dot: { week: 34, year: 2023 } }; // los mm los mide el pie de rey
+    // Avisos de ejemplo como los del worker de neumáticos (ai/tyres): DOT leído por la IA, testigo a ras, sin fecha…
+    tyre.warnings = { ti: ['dot_from_ai', 'twi_at_surface'], td: ['dot_not_found'] }[tyre.code] ?? ['dot_from_ai'];
+    if (tyre.code === 'td') tyre.spec.dot = null;
+    tyre.sidewall_condition = tyre.code === 'td'
+      ? { status: 'warning', findings: [{ type: 'crack', severity: 'medium', description: 'Grieta fina cerca de la llanta' }] }
+      : { status: 'ok', findings: [] };
     tyre.analysis_status = 'done';
   }
   if (due(inspection.video)) {
@@ -223,8 +229,8 @@ const routes = [
 function identify(match) {
   const found = technicians.find(match) ?? fail('Tarjeta o PIN no reconocidos.');
   if ((found.workshop_id ?? 'lleida') !== workshop.id) fail(`Este técnico es de ${found.workshop}, no de ${workshop.name}.`, 403, 'other_workshop');
-  const { id, name, username, employee_id, role, workshop } = found;
-  return { technician: { id, name, username, employee_id, role, workshop } };
+  const { id, name, username, employee_id, role, workshop: centre } = found;
+  return { technician: { id, name, username, employee_id, role, workshop: centre } };
 }
 
 export async function mockRequest(path, { method = 'GET', body, technician: current, workshop: chosen } = {}) {

@@ -1,5 +1,7 @@
 """Pie de rey dictado: Gemini escucha el audio y devuelve los mm de cada zona (docs/CONTRATO.md)."""
 
+import os
+
 from backend.app.gemini_json import ask_json
 
 ZONES = ("inner_mm", "center_mm", "outer_mm")
@@ -39,7 +41,8 @@ def measurements(reply: dict) -> dict:
 
 
 def transcribe(audio: bytes, mime: str) -> dict:
-    return measurements(ask_json(audio, mime, PROMPT, SCHEMA))
+    # CALIPER_MODEL permite probar un modelo de audio (p. ej. gemini-3.5-transcribe) sin tocar el resto de Gemini.
+    return measurements(ask_json(audio, mime, PROMPT, SCHEMA, model=os.getenv("CALIPER_MODEL") or None))
 
 
 if __name__ == "__main__":
