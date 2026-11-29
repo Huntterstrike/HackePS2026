@@ -30,6 +30,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 | `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/caliper` | multipart `file` (audio `audio/webm` o `audio/mp4`, el dictado del pie de rey) | `200 {inner_mm, center_mm, outer_mm, transcript}`; **síncrono** (unos segundos). Una zona que no se entienda va a `null`. `422 dictation_not_understood` si no saca nada |
 | `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/evidence` | multipart `file` (JPEG/PNG/WebP) + `zone` (`inner`, `center` o `outer`) | `202 {photo_id}`; repetir una zona la sustituye |
 | `PATCH /api/v1/vehicles/{plate}/damages/{damage_id}` | `{confirmed: boolean}` | `200 Damage` |
+| `PATCH /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/spec` | `{size?: string, dot?: "WWYY"}` | `200 Tyre` con `spec.raw_text`/`spec.dot` escritos a mano (`spec.source: "manual"`) y sin los avisos `size_not_read`, `dot_not_found` ni `dot_from_ai`: para lo que la IA no lee ni repitiendo la foto. `422 invalid_dot` si la semana no es 01-53 o el año es futuro |
 | `PATCH /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/sidewall` | `{confirmed: boolean}` | `200 Tyre` con `sidewall_review` = `confirmed` o `dismissed`: el mecánico confirma o descarta lo que la IA vio en el flanco |
 | `POST /api/v1/vehicles/{plate}/confirm` | `{send: boolean}` | `200 {public_url, pdf_url, delivery}`; idempotente. Con `send: true` envía el informe por n8n |
 | `POST /api/v1/vehicles/{plate}/send` | — | `202 {public_url, pdf_url, delivery}`: reenvía el informe por n8n |
@@ -365,6 +366,8 @@ Los técnicos tienen `role`: `recepcion` o `tecnico` (mecánico). Recepción reg
 | Método y ruta | Entrada | Salida |
 | --- | --- | --- |
 | `GET /api/v1/technicians` | — | `200 [{id, name, busy, done, recommended}]`: los mecánicos con su carga de hoy (`busy` = en curso o por revisar, `done` = confirmados); `recommended` = el más libre (empate: el que menos ha hecho) |
+| `GET /api/v1/technicians/staff` | — | `200 [{id, name, role, has_card}]`: todo el personal del centro (recepción y mecánicos) y si tiene tarjeta NFC. Solo recepción del centro (`403 reception_only`) |
+| `PUT /api/v1/technicians/{id}/card` | `{nfc_uid}` | `200 {id, name, role, has_card: true}`: recepción vincula o cambia la tarjeta de alguien de su centro; la anterior deja de valer. `409 card_taken` si es de otro técnico, `404 technician_not_found` si no es del centro, `403 reception_only` |
 | `POST /api/v1/inspections` | lo de siempre + `assigned_to` (id del mecánico) | `201 Inspection` con `technician` = el mecánico; se guarda `received_by` = quien la registró |
 
 `GET /inspections`: recepción ve todas las del taller; el mecánico, las suyas. Cada fila lleva `technician: {id, name}` y `received` (la registró recepción). El frontend muestra «Asignada» al mecánico y, al tocarla, empieza por las ruedas. Usuario de demo: «Marta (recepción)», PIN `5678` (migración `16_reception_assignment.sql`).

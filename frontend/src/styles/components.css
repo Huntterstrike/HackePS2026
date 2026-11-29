@@ -729,3 +729,18 @@ button.add-technician { margin: -.25rem 0 1rem; }
 .tyres-ok { margin: .5rem 0 1rem; }
 .tyres-ok summary { cursor: pointer; padding: .65rem 0; color: var(--ok); font-weight: 800; }
 .email-report { display: grid; justify-items: center; gap: .5rem; margin-top: 1rem; text-align: center; }
+button.review-verdict { display: block; width: 100%; border: 0; text-transform: none; letter-spacing: 0; min-height: auto; }
+.manual-spec { display: grid; gap: .5rem; margin: .5rem 0; }
+.manual-spec-fields { display: grid; grid-template-columns: 2fr 1fr; gap: .5rem; }
+.manual-spec-fields label { display: grid; gap: .25rem; font-weight: 700; font-size: .85rem; }
+/* Recepción: tarjetas NFC del equipo. */
+.staff-cards summary { cursor: pointer; list-style: none; }
+.staff-cards summary::-webkit-details-marker { display: none; }
+.staff-cards summary h2::after { content: ' ▾'; color: var(--muted); }
+.staff-cards[open] summary h2::after { content: ' ▴'; }
+.staff-list { display: grid; gap: .75rem; margin: .5rem 0 0; padding: 0; list-style: none; }
+.staff-list li { display: grid; gap: .5rem; padding: .75rem 0; border-top: 1px solid var(--line); }
+.staff-row { display: flex; align-items: center; gap: .6rem; }
+.staff-name { display: grid; flex: 1; min-width: 0; }
+.staff-name small { color: var(--muted); }
+.staff-link { display: grid; gap: .5rem; }

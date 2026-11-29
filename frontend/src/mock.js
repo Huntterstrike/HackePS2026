@@ -24,9 +24,12 @@ const technicians = [
   { id: 'tec_tgn3', name: 'Sergi Ferrer', username: 'sergi', employee_id: 'RV-0203', role: 'tecnico', workshop: 'RODI Tarragona', workshop_id: 'tarragona', nfc_uid: null, pin: '4323' },
   ...registered,
 ];
-function register({ name, pin, nfc_uid }) {
+function receptionOnly() {
   const requester = technicians.find((item) => item.id === technician?.id);
-  if (requester?.role !== 'recepcion' || (requester.workshop_id ?? 'lleida') !== workshop.id) fail('El alta de técnicos la hace recepción.', 403, 'reception_only');
+  if (requester?.role !== 'recepcion' || (requester.workshop_id ?? 'lleida') !== workshop.id) fail('Las altas y las tarjetas del equipo las gestiona recepción.', 403, 'reception_only');
+}
+function register({ name, pin, nfc_uid }) {
+  receptionOnly();
   if (!name?.trim() || !/^[0-9]{4,8}$/.test(pin ?? '')) fail('Nombre y PIN (de 4 a 8 cifras) obligatorios.');
   if (technicians.some((item) => item.pin === pin)) fail('Ese PIN ya lo usa otro técnico. Elige otro.');
   const uid = nfc_uid?.toLowerCase();
@@ -231,6 +234,16 @@ const routes = [
     return tyre;
   }],
   // El mecánico confirma (sale en el informe) o descarta lo que la IA vio en el flanco.
+  ['PATCH', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/spec$/, (inspection, { size, dot }, code) => {
+    const tyre = inspection.tyres.find((item) => item.code === code);
+    const week = Number(dot?.slice(0, 2));
+    if (dot && !(/^\d{4}$/.test(dot) && week >= 1 && week <= 53)) fail('DOT no válido: semana (01-53) y año, p. ej. 3423.', 422, 'invalid_dot');
+    tyre.spec = { ...tyre.spec, source: 'manual', ...(size && { raw_text: size }),
+      ...(dot && { dot: { week, year: 2000 + Number(dot.slice(2)), age_years: new Date().getFullYear() - 2000 - Number(dot.slice(2)) } }) };
+    const drop = [...(size ? ['size_not_read'] : []), ...(dot ? ['dot_not_found', 'dot_from_ai'] : [])];
+    tyre.warnings = (tyre.warnings ?? []).filter((warning) => !drop.includes(warning));
+    return tyre;
+  }],
   ['PATCH', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/sidewall$/, (inspection, { confirmed }, code) => {
     const tyre = inspection.tyres.find((item) => item.code === code);
     tyre.sidewall_review = confirmed ? 'confirmed' : 'dismissed';
@@ -299,6 +312,21 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
       owner_dni_hint: dni ? '•'.repeat(Math.max(dni.length - 4, 0)) + dni.slice(-4) : null };
   }
   if (method === 'POST' && path === '/technicians') return register(body);
+  if (method === 'GET' && path === '/technicians/staff') {
+    receptionOnly();
+    return technicians.filter((item) => (item.workshop_id ?? 'lleida') === workshop.id)
+      .map(({ id, name, role, nfc_uid }) => ({ id, name, role, has_card: !!nfc_uid }));
+  }
+  const card = method === 'PUT' && path.match(/^\/technicians\/([^/]+)\/card$/);
+  if (card) {
+    receptionOnly();
+    const target = technicians.find((item) => item.id === card[1] && (item.workshop_id ?? 'lleida') === workshop.id)
+      ?? fail('Ese técnico no es de este centro.', 404, 'technician_not_found');
+    const uid = body.nfc_uid.toLowerCase();
+    if (technicians.some((item) => item.nfc_uid === uid && item.id !== target.id)) fail('Esa tarjeta ya está vinculada a otro técnico.', 409, 'card_taken');
+    target.nfc_uid = uid; // shortcut: en memoria, se pierde al recargar (las altas sí van a localStorage)
+    return { id: target.id, name: target.name, role: target.role, has_card: true };
+  }
   if (method === 'GET' && path === '/technicians') {
     // Carga de hoy de cada mecánico, como el backend: en curso / hechos, y el más libre recomendado.
     const list = technicians.filter((item) => item.role === 'tecnico' && (item.workshop_id ?? 'lleida') === workshop.id).map(({ id, name }) => {

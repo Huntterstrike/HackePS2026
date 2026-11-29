@@ -8,15 +8,18 @@ const FINDINGS = ['crack', 'cut', 'bulge', 'puncture', 'abrasion', 'other'];
 // ¿Hay algo que el mecánico deba mirar? Sin medida, a cambiar, aviso que pide actuar o flanco sin decidir.
 export function tyreNeedsReview(tyre) {
   const warnings = tyre.warnings ?? [];
+  const measured = ['manual', 'caliper_audio'].includes(tyre.depth?.source); // foto mala, pero el mecánico ha medido
   return !tyre.depth || ['replace', 'illegal'].includes(tyre.depth.status) || tyre.simulated
-    || ['invalid_image', 'low_quality_image', 'size_not_read', 'twi_at_surface'].some((name) => warnings.includes(name))
+    || (!measured && ['invalid_image', 'low_quality_image'].some((name) => warnings.includes(name)))
+    || ['size_not_read', 'twi_at_surface'].some((name) => warnings.includes(name))
     || (['warning', 'damaged'].includes(tyre.sidewall_condition?.status) && !tyre.sidewall_review);
 }
 
 // Tarjeta de una rueda en la revisión: el mecánico corrige las tres profundidades y, si la IA ha marcado
 // algo en el flanco, lo confirma o lo descarta (solo lo confirmado llega al informe del cliente).
 // Avisos del worker (docs/CONTRATO.md): cada uno con qué hacer; si es la foto, `retake` vuelve a esa rueda.
-export default function TyreReview({ tyre, busy, save, reviewSidewall, retake }) {
+// saveSpec({size, dot}): medida y DOT a mano cuando la IA no los lee, ni repitiendo la foto.
+export default function TyreReview({ tyre, busy, save, saveSpec, reviewSidewall, retake }) {
   const { t } = useT();
   const { depth, code } = tyre;
   const warnings = tyre.warnings ?? [];
@@ -37,8 +40,9 @@ export default function TyreReview({ tyre, busy, save, reviewSidewall, retake })
   const findings = [...new Set((sidewall?.findings ?? []).map((item) => (FINDINGS.includes(item.type) ? item.type : 'other')))]
     .map((type) => t('finding_' + type)).join(', ') || t('finding_other');
   const review = tyre.sidewall_review; // 'confirmed' | 'dismissed' | null
+  const missingSpec = !size || !dot?.week || photoProblem;
   return (
-    <article className="tile">
+    <article className="tile" id={'review-' + code}>
       <h3><span className="wheel-code">{code}</span> {t(code)}</h3>
       {size && <p className="hint">{size}</p>}
       {dot?.week && dot?.year && (
@@ -58,6 +62,25 @@ export default function TyreReview({ tyre, busy, save, reviewSidewall, retake })
             </li>
           ))}
         </ul>
+      )}
+      {saveSpec && missingSpec && (
+        <form className="manual-spec" onSubmit={(event) => {
+          event.preventDefault();
+          const fields = new FormData(event.currentTarget);
+          saveSpec({ size: fields.get('size').trim() || null, dot: fields.get('dot').trim() || null });
+        }}>
+          <p className="hint">{t('manual_spec_hint')}</p>
+          <div className="manual-spec-fields" key={size + (dot?.week ?? '')}>
+            <label>{t('manual_size')}
+              <input name="size" defaultValue={size} placeholder="205/55 R16 91V" maxLength={40} autoCapitalize="characters" />
+            </label>
+            <label>{t('manual_dot')}
+              <input name="dot" defaultValue={dot?.week ? String(dot.week).padStart(2, '0') + String(dot.year).slice(2) : ''}
+                placeholder="3423" inputMode="numeric" pattern="\d{4}" maxLength={4} />
+            </label>
+          </div>
+          <button className="secondary" disabled={busy}>{t('manual_spec_save')}</button>
+        </form>
       )}
       {depth?.source === 'video_auto' && (
         <p className="hint"><span className="estimate-badge">{t('estimated_video')}</span>{' '}
