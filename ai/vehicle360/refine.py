@@ -1,4 +1,5 @@
 import argparse
+from collections import Counter
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -17,14 +18,26 @@ def pixel_box(observation, size):
     return Box(x * width, y * height, (x + w) * width, (y + h) * height)
 
 
-def motion_overlap(previous, current, features, matcher):
-    first_points, first_desc, first_size = features(previous["evidence"]["frame_url"])
-    next_points, next_desc, next_size = features(current["evidence"]["frame_url"])
-    if first_desc is None or next_desc is None or len(next_desc) < 2:
-        return None
-    box = pixel_box(previous, first_size)
-    _, _, width, height = box.xywh()
-    margin_x, margin_y = width * 0.65, height * 0.65
+# Too few keypoints surround a thin mark to follow the camera, so the search widens step by
+# step up to this share of the frame.
+CONTEXT_STEPS = (0, 0.08, 0.16)
+# Boxes thinner than this share of the long side are padded before they are compared: a crack
+# a dozen pixels wide stops overlapping itself after the slightest drift.
+MIN_SIDE = 0.06
+# When the motion between two frames cannot be estimated, a mark that is alone in both, half
+# a second apart and about the same size, is taken to be the same mark.
+LONE_GAP = 0.6
+LONE_SIZE = 1.6
+LONE_SCORE = 0.2
+
+
+def padded(box, side):
+    grow_x = max(0, side - (box.x2 - box.x1)) / 2
+    grow_y = max(0, side - (box.y2 - box.y1)) / 2
+    return Box(box.x1 - grow_x, box.y1 - grow_y, box.x2 + grow_x, box.y2 + grow_y)
+
+
+def camera_motion(box, margin_x, margin_y, first_points, first_desc, next_points, next_desc, matcher):
     local = np.flatnonzero(
         (first_points[:, 0] >= box.x1 - margin_x) & (first_points[:, 0] <= box.x2 + margin_x)
         & (first_points[:, 1] >= box.y1 - margin_y) & (first_points[:, 1] <= box.y2 + margin_y)
@@ -48,25 +61,62 @@ def motion_overlap(previous, current, features, matcher):
         return None
     if not 0.55 <= np.linalg.norm(transform[:, 0]) <= 1.65:
         return None
+    return transform
+
+
+def motion_overlap(previous, current, features, matcher):
+    first_points, first_desc, first_size = features(previous["evidence"]["frame_url"])
+    next_points, next_desc, next_size = features(current["evidence"]["frame_url"])
+    if first_desc is None or next_desc is None or len(next_desc) < 2:
+        return None
+    box = pixel_box(previous, first_size)
+    _, _, width, height = box.xywh()
+    transform, tried = None, None
+    for context in CONTEXT_STEPS:
+        margins = max(width * 0.65, first_size[0] * context), max(height * 0.65, first_size[1] * context)
+        if margins == tried:
+            continue
+        tried = margins
+        transform = camera_motion(box, *margins, first_points, first_desc, next_points, next_desc, matcher)
+        if transform is not None:
+            break
+    if transform is None:
+        return None
 
     corners = np.float32([[(box.x1, box.y1), (box.x2, box.y1), (box.x1, box.y2), (box.x2, box.y2)]])
     projected = cv2.transform(corners, transform)[0]
     left, top = projected.min(axis=0)
     right, bottom = projected.max(axis=0)
-    return Box(left, top, right, bottom).iou(pixel_box(current, next_size))
+    side = MIN_SIDE * max(next_size)
+    return padded(Box(left, top, right, bottom), side).iou(padded(pixel_box(current, next_size), side))
 
 
 def model_class(candidate):
     return candidate.get("model_class", "").replace("_", " ")
 
 
-def duplicate_score(first, second, features, matcher, review_only):
+def lone_repeat(prior_view, current_view, label, crowd):
+    """The only mark of its class in two consecutive frames, with about the same size."""
+    if abs(prior_view["timestamp_s"] - current_view["timestamp_s"]) > LONE_GAP:
+        return False
+    if crowd[prior_view["frame_url"], label] != 1 or crowd[current_view["frame_url"], label] != 1:
+        return False
+    (_, _, width, height), (_, _, other_width, other_height) = prior_view["bbox"], current_view["bbox"]
+    return (
+        max(width, other_width) <= LONE_SIZE * min(width, other_width)
+        and max(height, other_height) <= LONE_SIZE * min(height, other_height)
+    )
+
+
+def duplicate_score(first, second, features, matcher, review_only, crowd):
     different_type = first["type"] != second["type"]
     if different_type and {first["type"], second["type"]} != {"scratch", "crack"}:
         return 0.0
     if review_only and model_class(first) != model_class(second):
         return 0.0
     different_part = first["part"] and second["part"] and first["part"] != second["part"]
+    label = model_class(first)
+    same_class = label == model_class(second)
 
     best = 0.0
     for prior_view in views_for(first):
@@ -94,16 +144,24 @@ def duplicate_score(first, second, features, matcher, review_only):
                 minimum = 0.60
             if overlap >= minimum:
                 best = max(best, overlap)
+            # A fast sweep or a blurred frame leaves no reliable motion estimate.
+            elif same_class and not different_part and lone_repeat(prior_view, current_view, label, crowd):
+                best = max(best, LONE_SCORE)
     return best
 
 
 def group_candidates(candidates, features, *, review_only=False):
     groups = []
     matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
+    crowd = Counter(
+        (view["frame_url"], model_class(item)) for item in candidates for view in views_for(item)
+    )
     for current in sorted(candidates, key=lambda item: item["evidence"]["timestamp_s"]):
         best_score, best_group = 0.0, None
         for group in groups:
-            score = max(duplicate_score(previous, current, features, matcher, review_only) for previous in group)
+            score = max(
+                duplicate_score(previous, current, features, matcher, review_only, crowd) for previous in group
+            )
             if score > best_score:
                 best_score, best_group = score, group
         if best_group is None:

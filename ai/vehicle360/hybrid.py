@@ -6,11 +6,16 @@ from pathlib import Path
 from ai.vehicle360.evidence import views_for
 
 
+# ColCar reads reflections on glass as dents.
+GLASS = {"windshield", "rear_window"}
+
+
 def select_candidates(cardd, colcar):
     return [
         ("cardd", item) for item in cardd if item["type"] != "dent"
     ] + [
-        ("colcar", item) for item in colcar if item["type"] == "dent" and item["part"] is not None
+        ("colcar", item) for item in colcar
+        if item["type"] == "dent" and item["part"] is not None and item["part"] not in GLASS
     ]
 
 
@@ -21,11 +26,11 @@ def combine_video(cardd_dir, colcar_dir, output):
         for directory in folders.values()
     ]
     cardd_settings, colcar_settings = cardd["settings"], colcar["settings"]
-    shared_settings = ("fps", "size", "confidence", "part_confidence")
+    # Each detector may run at its own rate and threshold; the frames must still be comparable.
+    shared_settings = ("size", "part_confidence")
     if (
         cardd_settings.get("detector", "cardd") != "cardd"
         or colcar_settings.get("detector") != "colcar"
-        or cardd["frames_analyzed"] != colcar["frames_analyzed"]
         or any(cardd_settings[key] != colcar_settings[key] for key in shared_settings)
         or any(settings.get("crops", False) for settings in (cardd_settings, colcar_settings))
     ):

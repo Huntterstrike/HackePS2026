@@ -191,7 +191,8 @@ class VideoDetectionTests(TestCase):
         new_dent = {"id": "c", "type": "dent", "part": "rear_bumper"}
         uncertain_dent = {"id": "d", "type": "dent", "part": None}
         unrelated = {"id": "e", "type": "scratch", "part": "hood"}
-        selected = select_candidates([scratch, old_dent], [new_dent, uncertain_dent, unrelated])
+        reflection = {"id": "f", "type": "dent", "part": "windshield"}
+        selected = select_candidates([scratch, old_dent], [new_dent, uncertain_dent, unrelated, reflection])
         self.assertEqual([(source, item["id"]) for source, item in selected], [
             ("cardd", "a"), ("colcar", "c"),
         ])
@@ -260,6 +261,35 @@ class VideoDetectionTests(TestCase):
             self.assertEqual(group_candidates([glass, glass_next, lamp], None, review_only=True), [[glass, glass_next], [lamp]])
         with patch("ai.vehicle360.refine.motion_overlap", return_value=None):
             self.assertEqual(group_candidates([glass, glass_next], None, review_only=True), [[glass], [glass_next]])
+
+    def test_refinement_joins_a_lone_thin_mark_when_the_camera_motion_is_unknown(self):
+        from unittest.mock import patch
+
+        from ai.vehicle360.refine import group_candidates, padded
+
+        def crack(key, seconds, bbox):
+            return {
+                "id": key, "type": "crack", "part": None, "model_class": "crack",
+                "evidence": {"timestamp_s": seconds, "frame_url": f"{seconds}.jpg", "bbox": bbox},
+            }
+
+        # The same crack swept across the frame in a blurred pass: no overlap, no motion estimate.
+        first = crack("a", 11.0, [0.53, 0.87, 0.03, 0.08])
+        second = crack("b", 11.5, [0.31, 0.82, 0.03, 0.08])
+        third = crack("c", 12.0, [0.14, 0.79, 0.04, 0.07])
+        with patch("ai.vehicle360.refine.motion_overlap", return_value=None):
+            self.assertEqual(group_candidates([first, second, third], None), [[first, second, third]])
+            # Another crack in one of the frames makes it unclear which one it is.
+            rival = crack("d", 11.5, [0.70, 0.40, 0.03, 0.08])
+            self.assertEqual(group_candidates([first, second, rival], None), [[first], [second], [rival]])
+            # A much larger mark, or one seen a second later, is not taken for the same.
+            large = crack("e", 11.5, [0.31, 0.60, 0.12, 0.30])
+            late = crack("f", 12.0, [0.31, 0.82, 0.03, 0.08])
+            self.assertEqual(group_candidates([first, large], None), [[first], [large]])
+            self.assertEqual(group_candidates([first, late], None), [[first], [late]])
+
+        # A box thinner than the minimum side is widened around its centre before comparing.
+        self.assertEqual(padded(Box(10, 10, 12, 50), 20).xywh(), (1, 10, 20, 40))
 
     def test_evidence_selection_prefers_sharp_spaced_views_and_keeps_primary(self):
         from ai.vehicle360.evidence import select_views
@@ -411,13 +441,37 @@ class VideoDetectionTests(TestCase):
             self.assertNotIn("4", reviews)
             self.assertTrue(all(item["review_status"] == "pending" for item in damages))
 
+    def test_review_crop_keeps_context_around_a_thin_mark(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from PIL import Image
+
+        from backend.app.gemini import save_crop
+
+        with TemporaryDirectory() as temp:
+            target = Path(temp) / "crop.jpg"
+            # A crack 32 × 154 px on a 1080 × 1920 frame, next to the bottom edge.
+            save_crop(Image.new("RGB", (1080, 1920)), [0.53, 0.87, 0.03, 0.08], target)
+            with Image.open(target) as crop:
+                self.assertAlmostEqual(crop.width, 432, delta=2)
+                self.assertAlmostEqual(crop.height, 432, delta=2)
+                # The candidate is framed in yellow, leaving the mark itself untouched.
+                pixels = np.asarray(crop.convert("RGB")).astype(int)
+                yellow = (pixels[..., 0] > 180) & (pixels[..., 1] > 150) & (pixels[..., 2] < 110)
+                self.assertTrue(yellow.any())
+                rows, columns = np.nonzero(yellow)
+                self.assertFalse(yellow[rows.min() + 12:rows.max() - 12, columns.min() + 12:columns.max() - 12].any())
+
     def test_refinement_can_follow_a_mark_across_a_changed_part_label(self):
         from unittest.mock import patch
 
         from ai.vehicle360.refine import group_candidates
 
-        first = {"type": "crack", "part": "trunk", "evidence": {"timestamp_s": 7.5, "bbox": [0.35, 0.55, 0.17, 0.05]}}
-        second = {"type": "crack", "part": "rear_window", "evidence": {"timestamp_s": 8, "bbox": [0.13, 0.59, 0.19, 0.05]}}
+        first = {"type": "crack", "part": "trunk",
+                 "evidence": {"timestamp_s": 7.5, "frame_url": "7.5.jpg", "bbox": [0.35, 0.55, 0.17, 0.05]}}
+        second = {"type": "crack", "part": "rear_window",
+                  "evidence": {"timestamp_s": 8, "frame_url": "8.jpg", "bbox": [0.13, 0.59, 0.19, 0.05]}}
         with patch("ai.vehicle360.refine.motion_overlap", return_value=0.65):
             self.assertEqual(group_candidates([first, second], None), [[first, second]])
         with patch("ai.vehicle360.refine.motion_overlap", return_value=0.30):
@@ -458,3 +512,61 @@ class VideoDetectionTests(TestCase):
         row["view_ids"] = ["one", "two"]
         result = validate_reply({"reviews": [row]}, {"mark": {"one", "two"}})["reviews"][0]
         self.assertEqual(result["decision"], "discarded")
+
+    def test_gemini_discards_a_plain_non_damage_from_a_single_view(self):
+        from ai.vehicle360.gemini_review import validate_reply
+
+        def review(reason):
+            row = {"candidate_id": "mark", "decision": "discarded", "reason": reason, "part": "front_left_door",
+                   "type": "unknown", "location": "unknown", "view_ids": ["one"]}
+            return validate_reply({"reviews": [row]}, {"mark": {"one"}})["reviews"][0]
+
+        # A door handle or the floor is not damage whatever the angle; a reflection may hide a scratch.
+        self.assertEqual(review("standard_part")["decision"], "discarded")
+        self.assertEqual(review("background")["decision"], "discarded")
+        self.assertEqual(review("reflection")["decision"], "uncertain")
+        self.assertEqual(review("reflection")["reason"], "reflection")
+        with self.assertRaises(ValueError):
+            review("a hunch")
+
+    def test_each_detector_keeps_its_own_rate_and_threshold(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from ai.vehicle360.hybrid import combine_video
+        from ai.vehicle360.scan import infer_videos
+
+        class RecordingModel:
+            fixed_size = None
+            prepare_input = staticmethod(Segmenter.prepare)
+
+            def __init__(self, label):
+                self.label, self.thresholds = label, []
+
+            def detect(self, inputs, confidence):
+                self.thresholds.append(confidence)
+                return [Detection(self.label, 0.9, Box(32, 32, 96, 96))], np.ones((1, 8, 8))
+
+        frame = np.random.default_rng(11).integers(0, 256, (320, 320, 3), dtype=np.uint8)
+        frames = [(index * 7, index / 4, frame) for index in range(5)]
+        scratches, dents, parts = RecordingModel("scratch"), RecordingModel("dent"), RecordingModel("hood")
+        with TemporaryDirectory() as temp, patch("ai.vehicle360.scan.iter_frames", return_value=iter(frames)) as read:
+            root = Path(temp)
+            models = {"cardd": (root / "cardd", scratches), "colcar": (root / "colcar", dents)}
+            rates, thresholds = {"cardd": 4, "colcar": 2}, {"cardd": 0.30, "colcar": 0.35}
+            results = infer_videos("mock", models, parts, rates, thresholds, 0.3, 320)
+            read.assert_called_once_with("mock", 4)
+            self.assertEqual(scratches.thresholds, [0.30] * 5)
+            self.assertEqual(dents.thresholds, [0.35] * 3)  # every other sampled frame
+            self.assertEqual({name: result["frames_analyzed"] for name, result in results.items()},
+                             {"cardd": 5, "colcar": 3})
+            # Results taken at different rates and thresholds still combine.
+            for name, result in results.items():
+                result["settings"] = {"fps": rates[name], "size": 320, "confidence": thresholds[name],
+                                      "part_confidence": 0.3, "detector": name}
+                (root / name / "result.json").write_text(json.dumps(result), encoding="utf-8")
+            combine_video(root / "cardd", root / "colcar", root / "combined")
+            combined = json.loads((root / "combined" / "result.json").read_text(encoding="utf-8"))
+            self.assertEqual([item["detector"] for item in combined["damages"]], ["cardd"])
