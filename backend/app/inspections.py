@@ -31,7 +31,7 @@ from backend.app.gemini_json import classify_body
 from backend.app.common import db, fail, first, normalize_document, normalize_plate, valid_dni
 from backend.app.delivery import effective_delivery, request_delivery
 from backend.app.report_content import bodywork_text, local_date, report_damages, undamaged_groups
-from backend.app.signing import sign_many
+from backend.app.signing import sign, sign_many
 from backend.app.report_pdf import ensure_pdf, generate_pdf_task, pdf_url, save_thumbnail
 from backend.app.rules import below_threshold, report_summary, tread_result, with_wear_map
 from backend.app.tyres import CODES, POSITION_CODES, create_job, find_vehicle, last_code, upload_bytes, upload_image
@@ -218,10 +218,24 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
         tyre["depth"] = tread_result(manual, manual.get("source", "manual"))
         if manual.get("estimate"):  # revisión automática: método, confianza y avisos del vídeo
             tyre["depth"]["estimate"] = manual["estimate"]
+            photo_map = video_wear_map(manual["estimate"]) or photo_map
         if all((photos or {}).get(view) for view in VIEWS):
             tyre["analysis_status"] = "done"
     tyre["depth"] = with_wear_map(tyre["depth"], photo_map)
     return tyre
+
+
+def video_wear_map(estimate: dict) -> dict | None:
+    """Mapa de calor del vídeo de la banda (ai/tyres/tread_video.py, `overlay`): franjas medidas a lo largo de
+    la banda sobre el fotograma enderezado, que es la foto de la banda. `with_wear_map` conserva esa variación
+    y ajusta las columnas a los mm guardados (así una corrección a mano mueve el mapa entero)."""
+    overlay = estimate.get("overlay")
+    if not isinstance(overlay, dict) or not overlay.get("wear_grid"):
+        return None
+    x0, x1 = overlay.get("band") or (0.0, 1.0)
+    return {"source": "video", "photo_id": estimate.get("photo_id"), "values": overlay["wear_grid"],
+            "tyre_bbox": [x0, 0.0, x1 - x0, 1.0], "inner_side": overlay.get("inner_side"),
+            "inner_side_source": "position" if overlay.get("inner_side") else None}
 
 
 def inspection_view(row: dict, *, with_evidence=False, bundle: dict | None = None) -> dict:
@@ -620,15 +634,24 @@ def measure_tread_from_video(plate: str, code: TyreCode, file: UploadFile = File
     measured = {zone: result.depth[zone] for zone in ZONE_NAMES}
     estimate = {key: result.estimate.get(key) for key in
                 ("method", "confidence", "confidence_label", "frames_used", "pairs_used", "raw_mm", "spread_mm",
-                 "scale", "calibration")}
+                 "scale", "calibration", "overlay")}
     estimate["scale"] = {**(estimate["scale"] or {}), "tyre_width_source": width_source or "assumed"}
     estimate.update(warnings=result.warnings, photo_id=photo_id)
     row = save(row, depth_manual={**row["depth_manual"], code: {**measured, "source": "video_auto", "estimate": estimate}})
     if frame_path:
         attach_video_evidence(row, code, measured, frame_path)
+    # Para pintar el desgaste sobre el fotograma en la pantalla de captura (enderezado y recortado a la banda).
+    frame_url = None
+    if frame_path and estimate.get("overlay"):
+        try:
+            frame_url = sign(config.TYRE_BUCKET, frame_path, config.SIGNED_URL_TTL)
+        except Exception:  # noqa: BLE001 — sin URL se enseñan solo los mm
+            frame_url = None
     return {**measured, "min_mm": result.depth["min_mm"], "status": result.depth["status"],
+            "wear_pattern": result.depth["wear_pattern"],
             "confidence": estimate["confidence"], "confidence_label": estimate["confidence_label"],
-            "method": estimate["method"], "warnings": result.warnings, "photo_id": photo_id}
+            "method": estimate["method"], "warnings": result.warnings, "photo_id": photo_id,
+            "overlay": estimate.get("overlay"), "frame_url": frame_url}
 
 
 def tyre_width(row: dict, code: str) -> tuple[float | None, str | None]:

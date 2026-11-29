@@ -30,6 +30,16 @@ Lo que necesita el vídeo: la linterna (el fondo de la ranura tiene que tener lu
 banda entera en el encuadre de lado a lado (escala) y desplazamiento, no giro: un giro puro no da
 paralaje (`no_parallax`) y un giro mezclado hace que la medida se quede corta.
 
+Protocolo (revisión automática): móvil en horizontal a ras de suelo, a un palmo de la parte baja de la banda
+(la que siempre se ve, entre el suelo y el paso de rueda), deslizándolo 5–10 cm de lado a lado. La distancia
+no tiene que ser exacta: la escala sale del ancho de la banda en la imagen y la medida del neumático.
+Delanteras desde delante (con el volante girado), traseras desde detrás: por eso el interior queda a la
+izquierda de la imagen en la delantera izquierda y en la trasera derecha (`orient_zones`).
+
+Además de los mm devuelve el fotograma de referencia enderezado (ranuras en vertical) y recortado a la banda,
+con dónde cae cada ranura y sus mm por franjas a lo largo de la banda (`overlay`), para pintar el desgaste
+sobre el neumático real.
+
 Uso:
     python -m ai.tyres.tread_video measure banda.mp4 --position di --width-mm 205 [--debug carpeta/]
     python -m ai.tyres.tread_video calibrate --input videos/ --truth medidas.csv [--write]
@@ -47,8 +57,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .tread import tread_status, wear_pattern
-from .tread_ai import LEFT_POSITIONS
+from .tread import LEGAL_MIN_MM, NEW_DEPTH_MM, WEAR_MAP_COLS, WEAR_MAP_ROWS, tread_status, wear_pattern
 
 ZONES = ("inner_mm", "center_mm", "outer_mm")
 CALIBRATION_FILE = Path(__file__).resolve().parent / "data" / "tread_video_calibration.json"
@@ -70,6 +79,11 @@ MIN_FLOW_PX = 6.0           # por debajo, la tira no se ha movido lo bastante
 MIN_CONTRAST, MIN_WIDTH, MAX_WIDTH = 0.06, 0.012, 0.25
 NO_PARALLAX_MM = 0.35       # ranuras claras pero todas ~0 mm: el móvil ha girado, no se ha desplazado
 MAX_MM = 12.0
+# Ruedas con el interior a la izquierda de la imagen: delanteras grabadas desde delante, traseras desde detrás.
+INNER_LEFT_POSITIONS = {"di", "front_left", "td", "rear_right"}
+OVERLAY_MARGIN = 0.05        # margen a cada lado de la banda en el fotograma recortado
+STRIP_SPAN = (0.12, 0.88)    # filas de la imagen donde se siguen las tiras
+GROOVE_MATCH = 0.06          # una ranura de un par es la de referencia si está a menos (fracción de banda)
 VIDEO_SUFFIXES = {"video/webm": ".webm", "video/mp4": ".mp4", "video/quicktime": ".mov"}
 
 
@@ -284,7 +298,7 @@ def _profile_at(norm: np.ndarray, degrees: float) -> dict | None:
     grooves = find_grooves(np.median(rows[:, x0:x1], axis=0))
     if len(grooves) < 2:
         return None
-    return {"rotation": degrees, "band": (x0, x1), "edges_visible": edges, "grooves": grooves,
+    return {"rotation": degrees, "band": (x0, x1), "width": rotated.shape[1], "edges_visible": edges, "grooves": grooves,
             "strength": sum(g["contrast"] for g in grooves[:4])}
 
 
@@ -378,8 +392,8 @@ def pair_parallax(a: np.ndarray, b: np.ndarray, profile: dict, shift: np.ndarray
         right = (int(centre + half + gap), int(centre + half + gap + side))
         if left[0] < 0 or right[1] > w:
             continue
-        ratios = []
-        for y in range(int(h * 0.12), int(h * 0.88) - STRIP_ROWS, STRIP_ROWS):
+        ratios, strips = [], []
+        for y in range(int(h * STRIP_SPAN[0]), int(h * STRIP_SPAN[1]) - STRIP_ROWS, STRIP_ROWS):
             rows = (y, y + STRIP_ROWS)
             sides = [match_strip(ra, rb, cols, rows, guess, SEARCH_PX) for cols in (left, right)]
             if any(s is None for s in sides):
@@ -394,8 +408,10 @@ def pair_parallax(a: np.ndarray, b: np.ndarray, profile: dict, shift: np.ndarray
             along = float(floor @ surface) / moved  # desplazamiento del fondo en la dirección del de los tacos
             if along > 0:
                 ratios.append((moved - along) / along)
+                strips.append(((y + STRIP_ROWS / 2) / h, ratios[-1]))  # (fila de la imagen 0–1, ratio)
         if len(ratios) >= 4:
-            out.append({"x": groove["x"], "ratio": float(np.median(ratios)), "contrast": groove["contrast"]})
+            out.append({"x": groove["x"], "ratio": float(np.median(ratios)), "contrast": groove["contrast"],
+                        "strips": strips})
     return out
 
 
@@ -410,14 +426,95 @@ def load_calibration(path: Path = CALIBRATION_FILE) -> dict:
         return dict(IDENTITY)
 
 
+def inner_on_left(position: str | None) -> bool | None:
+    """Si el interior de la banda queda a la izquierda de la imagen (None si no se sabe la rueda)."""
+    return None if position is None else position in INNER_LEFT_POSITIONS
+
+
 def orient_zones(values: list, position: str | None) -> tuple[list, list[str]]:
-    """De izquierda/centro/derecha de la imagen a interior/centro/exterior. Grabando desde delante de la
-    rueda: en las izquierdas el interior queda a la izquierda de la imagen; en las derechas, al revés."""
-    if position is None:
+    """De izquierda/centro/derecha de la imagen a interior/centro/exterior. Delanteras grabadas desde
+    delante y traseras desde detrás: el interior queda a la izquierda en la delantera izquierda y en la
+    trasera derecha, y a la derecha en las otras dos."""
+    left = inner_on_left(position)
+    if left is None:
         return list(values), ["tread_side_unknown"]
-    if position in LEFT_POSITIONS:
-        return list(values), []
-    return list(reversed(values)), []
+    return (list(values) if left else list(reversed(values))), []
+
+
+def mm_to_wear(mm: float) -> float:
+    """0 = dibujo nuevo (8 mm), 1 = mínimo legal (1,6 mm)."""
+    return round(min(max((NEW_DEPTH_MM - mm) / (NEW_DEPTH_MM - LEGAL_MIN_MM), 0.0), 1.0), 3)
+
+
+def match_grooves(reference: dict, measured: list[list[dict]]) -> list[dict]:
+    """Junta, para cada ranura del fotograma de referencia, los ratios y las tiras de todos los pares (cada
+    par trae sus ranuras en fracción de su banda, que apenas cambia al deslizar el móvil)."""
+    joined = [{"x": g["x"], "width": g["width"], "ratios": [], "strips": []} for g in reference["grooves"]]
+    for grooves in measured:
+        for groove in grooves:
+            best = min(joined, key=lambda ref: abs(ref["x"] - groove["x"]))
+            if abs(best["x"] - groove["x"]) <= GROOVE_MATCH:
+                best["ratios"].append(groove["ratio"])
+                best["strips"] += groove["strips"]
+    return [groove for groove in joined if groove["ratios"]]
+
+
+def build_overlay(reference: dict, grooves: list[dict], frame: np.ndarray | None, position: str | None,
+                  to_mm) -> tuple[dict | None, np.ndarray | None]:
+    """Fotograma de referencia enderezado y recortado a la banda, y dónde pintar cada ranura con sus mm.
+
+    Coordenadas en fracciones (0–1) del fotograma recortado. `grooves` va de izquierda a derecha de la
+    imagen, con su zona ya orientada; `inner_side` dice en qué lado de la imagen queda el interior.
+    `strips`: mm de la ranura en WEAR_MAP_ROWS franjas de arriba abajo (None si esa franja no se pudo seguir).
+    `wear_grid`: mapa de calor WEAR_MAP_ROWS × WEAR_MAP_COLS (0 = nuevo, 1 = mínimo legal), columnas de
+    interior a exterior, interpolando entre ranuras en cada franja."""
+    if reference is None or not grooves:
+        return None, None
+    x0f, x1f = (edge / reference["width"] for edge in reference["band"])
+    cx0, cx1 = max(0.0, x0f - OVERLAY_MARGIN), min(1.0, x1f + OVERLAY_MARGIN)
+    cy0, cy1 = STRIP_SPAN
+    crop_x = lambda x: (x - cx0) / (cx1 - cx0)  # noqa: E731 — fracción del fotograma → fracción del recorte
+    left = inner_on_left(position)
+    out = []
+    for groove in sorted(grooves, key=lambda g: g["x"]):
+        rows = [[] for _ in range(WEAR_MAP_ROWS)]
+        for y, ratio in groove["strips"]:
+            row = int((y - cy0) / (cy1 - cy0) * WEAR_MAP_ROWS)
+            rows[min(max(row, 0), WEAR_MAP_ROWS - 1)].append(to_mm(ratio))
+        third = min(int(groove["x"] * 3), 2)
+        out.append({
+            "x": round(crop_x(x0f + groove["x"] * (x1f - x0f)), 4),
+            "width": round(groove["width"] * (x1f - x0f) / (cx1 - cx0), 4),
+            "band_x": groove["x"],  # posición en la banda (0 = borde izquierdo de la imagen)
+            "mm": round(to_mm(float(np.median(groove["ratios"]))), 1),
+            "strips": [round(float(np.median(r)), 1) if r else None for r in rows],
+            "zone": None if left is None else ("inner", "center", "outer")[third if left else 2 - third],
+        })
+
+    # Mapa de calor de interior a exterior: en cada franja, mm interpolados entre ranuras.
+    ordered = out if left is not False else list(reversed(out))
+    xs = [g["band_x"] if left is not False else 1 - g["band_x"] for g in ordered]
+    cols = [(col + 0.5) / WEAR_MAP_COLS for col in range(WEAR_MAP_COLS)]
+    grid = []
+    for row in range(WEAR_MAP_ROWS):
+        values = [g["strips"][row] if g["strips"][row] is not None else g["mm"] for g in ordered]
+        grid.append([mm_to_wear(float(np.interp(c, xs, values))) for c in cols])
+    for groove in out:
+        del groove["band_x"]
+    overlay = {
+        "frame": "straightened",
+        "band": [round(crop_x(x0f), 4), round(crop_x(x1f), 4)],
+        "inner_side": None if left is None else ("left" if left else "right"),
+        "rows": WEAR_MAP_ROWS,
+        "grooves": out,
+        "wear_grid": grid,
+    }
+    crop = None
+    if frame is not None:
+        straight = rotate(frame, reference["rotation"])
+        h, w = straight.shape[:2]
+        crop = straight[int(h * cy0):int(h * cy1), int(w * cx0):int(w * cx1)].copy()
+    return overlay, crop
 
 
 def confidence_of(pairs: int, spread: float | None, calibrated: bool, warnings: list[str]) -> float:
@@ -441,13 +538,17 @@ class VideoTreadResult:
     depth: dict | None                      # {inner_mm, center_mm, outer_mm, min_mm, status, wear_pattern}
     estimate: dict                          # método, confianza, pares, escala y mm sin calibrar por zona
     warnings: list[str] = field(default_factory=list)
-    best_frame: np.ndarray | None = None    # BGR, se guarda como foto de la banda
+    best_frame: np.ndarray | None = None    # BGR, el fotograma más nítido tal cual
+    overlay_frame: np.ndarray | None = None  # BGR, ese fotograma enderezado y recortado a la banda (`overlay`)
 
     def best_frame_jpeg(self, quality: int = 90) -> bytes | None:
-        if self.best_frame is None:
+        """Foto de la banda que se guarda: el fotograma de `overlay` si se midió (las coordenadas de las
+        ranuras son de esa imagen); si no, el más nítido tal cual."""
+        frame = self.overlay_frame if self.overlay_frame is not None and self.overlay_frame.size else self.best_frame
+        if frame is None:
             return None
         cv2 = _cv2()
-        ok, buffer = cv2.imencode(".jpg", self.best_frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        ok, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
         return buffer.tobytes() if ok else None
 
     def as_dict(self) -> dict:
@@ -548,7 +649,16 @@ def measure_tread_video(path: str | Path, position: str | None = None, *, tyre_w
     })
     depth = {"inner_mm": inner, "center_mm": center, "outer_mm": outer, "min_mm": minimum,
              "status": tread_status(minimum), "wear_pattern": wear_pattern(inner, center, outer)}
-    return VideoTreadResult(depth, estimate, list(dict.fromkeys(warnings)), best)
+
+    # Desgaste sobre el neumático: ranuras del fotograma más nítido con los mm de todos los pares.
+    def to_mm(ratio: float) -> float:
+        return min(max(calibration["scale"] * distance * ratio + calibration["offset_mm"], 0.0), MAX_MM)
+
+    base = reference or next((p for p in profiles.values() if p), None)
+    overlay, crop = (build_overlay(base, match_grooves(base, measured), best if reference else None, position, to_mm)
+                     if base else (None, None))
+    estimate["overlay"] = overlay
+    return VideoTreadResult(depth, estimate, list(dict.fromkeys(warnings)), best, crop)
 
 
 def measure_tread_video_bytes(data: bytes, mime: str, position: str | None = None, **kwargs) -> VideoTreadResult:
