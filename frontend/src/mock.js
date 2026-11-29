@@ -131,14 +131,18 @@ reports.set('demo-4821KLM', {
     })),
   // Daños de ejemplo para el coche 3D del informe (en el backend, las capturas llegan firmadas en evidence.url).
   damages: [
-    { id: 'd1', part: 'front_bumper', type: 'scratch', severity: null, location: 'lower_area', description: 'Rayada en el parachoques delantero, en la parte baja.', evidence: null },
-    { id: 'd2', part: 'rear_left_door', type: 'dent', severity: null, location: 'center', description: 'Abolladura en la puerta trasera izquierda.', evidence: null },
-    { id: 'd3', part: 'taillight_right', type: 'broken_part', severity: null, location: 'center', description: 'Piloto trasero derecho roto.', evidence: null },
+    // description_generated: la frase sale de tipo, pieza y zona, así se traduce al idioma de la app (como en el backend).
+    { id: 'd1', part: 'front_bumper', type: 'scratch', severity: null, location: 'lower_area', description: 'Rayada en el parachoques delantero, en la parte baja.', description_generated: true, description_type: 'scratch', description_location: 'lower_area', evidence: null },
+    { id: 'd2', part: 'rear_left_door', type: 'dent', severity: null, location: 'center', description: 'Abolladura en la puerta trasera izquierda.', description_generated: true, description_type: 'dent', description_location: 'center', evidence: null },
+    { id: 'd3', part: 'taillight_right', type: 'broken_part', severity: null, location: 'center', description: 'Piloto trasero derecho roto.', description_generated: true, description_type: 'broken_part', description_location: 'center', evidence: null },
   ],
   technician: { name: 'Gaizka' },
 });
 const demo = reports.get('demo-4821KLM');
-reports.set('demo-4821KLM', { ...demo, summary: summary(demo.tyres, demo.damages) });
+// Preferencia de cambio del cliente (una flota que cambia a 5 mm): el front traduce el aviso con estos datos.
+reports.set('demo-4821KLM', { ...demo, summary: { ...summary(demo.tyres, demo.damages),
+  customer_threshold: { threshold_mm: 5, tyres: ['dd', 'ti', 'td'],
+    message: 'Según tu preferencia de cambio a 5 mm, conviene cambiar: delantera derecha, trasera izquierda y trasera derecha.' } } });
 
 function refreshStatus(inspection) {
   const done = inspection.tyres.every((tyre) => tyre.analysis_status === 'done')

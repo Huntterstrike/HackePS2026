@@ -35,12 +35,21 @@ export default function Report({ token, home }) {
     ? new Date(report.date + 'T12:00:00').toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' }) : null;
   const meta = [
     [t('report_date'), date],
-    [t('odometer'), report?.odometer_km != null ? new Intl.NumberFormat(lang).format(report.odometer_km) + ' km' : null],
+    [t('report_km'), report?.odometer_km != null ? new Intl.NumberFormat(lang).format(report.odometer_km) + ' km' : null],
     [t('report_order'), report?.order_number],
     [t('report_centre'), report?.centre],
   ].filter(([, value]) => value);
   const worst = STATUSES.includes(report?.summary?.worst_tyre_status) ? report.summary.worst_tyre_status : 'unknown';
-  const notice = report?.summary?.customer_threshold?.message;
+  // Preferencia de cambio del cliente: el backend manda la frase en castellano; con los datos se traduce aquí.
+  const threshold = report?.summary?.customer_threshold;
+  let notice = threshold?.message;
+  if (typeof threshold?.threshold_mm === 'number') {
+    const mm = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(threshold.threshold_mm);
+    const wheels = (threshold.tyres ?? []).map((code) => t(code).toLocaleLowerCase(lang));
+    notice = wheels.length
+      ? t('report_threshold', { mm, tyres: new Intl.ListFormat(lang, { type: 'conjunction' }).format(wheels) })
+      : t('report_threshold_none', { mm });
+  }
 
   return (
     <>
