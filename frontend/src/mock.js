@@ -119,7 +119,15 @@ function analyse(target) {
 function settle(inspection) {
   const due = (target) => target?.analysis_status === 'analysing' && target.ready_at <= Date.now();
   for (const tyre of inspection.tyres.filter(due)) {
-    tyre.spec = { raw_text: '205/55 R16 91V DOT 3423' }; // los mm ya no salen de la foto: los mide el pie de rey
+    // Los mm ya no salen de la foto: los mide el pie de rey. El DOT lo lee la IA (aviso dot_from_ai); en la
+    // trasera derecha esa cara no tiene fecha (dot_not_found) y en la delantera derecha la foto sale borrosa.
+    const withDot = tyre.code !== 'td';
+    tyre.spec = withDot
+      ? { raw_text: '205/55 R16 91V DOT 3423', dot: { week: 34, year: 2023, age_years: 3.3 } }
+      : { raw_text: '205/55 R16 91V', dot: null };
+    tyre.analyses = (tyre.analyses ?? 0) + 1; // al repetir las fotos ya no sale borrosa
+    tyre.warnings = [withDot ? 'dot_from_ai' : 'dot_not_found',
+      ...(tyre.code === 'dd' && tyre.analyses === 1 ? ['low_quality_image'] : [])];
     // La IA marca algo en el flanco de la trasera izquierda: el mecánico lo confirma o descarta en la revisión.
     tyre.sidewall_condition = tyre.code === 'ti'
       ? { status: 'warning', findings: [{ type: 'crack', severity: 'low', description: 'Cuarteado leve en el flanco' }] }
@@ -163,7 +171,7 @@ const routes = [
       odometer_km: odometer_km ?? null,
       tyres: codes.map((code) => ({
         code, photos: { sidewall: null, tread: null }, analysis_status: 'pending', spec: null, depth: null, evidence: [],
-        sidewall_condition: null, sidewall_review: null,
+        sidewall_condition: null, sidewall_review: null, warnings: [],
       })),
       video: null,
       damages: [],

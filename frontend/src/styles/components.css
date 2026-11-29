@@ -523,6 +523,15 @@ button.inspection-row:hover .row-main strong { text-decoration: underline; }
 .sidewall-check.dismissed { border-left-color: var(--line); background: var(--bg); }
 .sidewall-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
+/* Revisión: avisos del análisis de la rueda (foto no válida, medida sin leer, testigo a ras, DOT…). */
+/* DOT leído por la IA: la etiqueta pasa entera a la línea siguiente en vez de partirse. */
+.estimate-badge.dot-badge { display: inline-block; white-space: nowrap; }
+.tyre-warnings { display: grid; gap: .4rem; margin: .6rem 0; padding: 0; list-style: none; }
+.tyre-warnings li { display: grid; gap: .4rem; justify-items: start; padding: .5rem .75rem; border-radius: var(--radius);
+  border-left: 4px solid var(--line); background: var(--bg); }
+.tyre-warnings li.plan { border-left-color: var(--plan); background: var(--plan-bg); }
+.tyre-warnings li.bad { border-left-color: var(--bad); background: var(--bad-bg); }
+
 /* Informe: coche 3D con los daños. */
 .car3d {
   display: block;
