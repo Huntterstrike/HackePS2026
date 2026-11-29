@@ -17,7 +17,7 @@ main { max-width: 40rem; margin: auto; padding: 0 var(--space) 7rem; }
 }
 h1 { font-size: 1.9rem; line-height: 1.1; }
 h2 { font-size: 1.3rem; }
-.panel > h2, .wheel-head h2 { border-left: 4px solid var(--accent); padding-left: .6rem; } /* franja amarilla de las tarjetas de rodi.es */
+.panel > h2, .wheel-head h2, .team-head h2 { border-left: 4px solid var(--accent); padding-left: .6rem; } /* franja amarilla de las tarjetas de rodi.es */
 h3 { font-size: 1.05rem; }
 .hint { color: var(--muted); }
 .intro p, .intro .hint { color: #ffffffb3; }
