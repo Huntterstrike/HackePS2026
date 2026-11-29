@@ -12,7 +12,8 @@ const stateLabel = { uploading: 'uploading', done: 'received', error: 'retry' };
 // Botón grande de captura: abre la cámara de la app (foto guiada o grabación de vídeo),
 // muestra la previsualización local y el estado de la subida.
 // slot = { preview, state: 'uploading' | 'done' | 'error' } o undefined si aún no hay archivo.
-export default function Capture({ label, type, guide, slot, onFile }) {
+// Vídeo de la banda (revisión automática): guide 'tread', `torch` enciende la linterna y `maxSeconds` lo acorta.
+export default function Capture({ label, type, guide, slot, onFile, torch = false, maxSeconds, hint, fileName }) {
   const { t } = useT();
   const [camera, setCamera] = useState(false);
   const input = useRef(null);
@@ -46,7 +47,7 @@ export default function Capture({ label, type, guide, slot, onFile }) {
   return (
     <>
       <button type="button" className={'capture ' + (state ?? 'empty')} onClick={() => setCamera(true)}>
-        {!slot?.preview && <CaptureArt kind={type === 'video' ? 'video' : guide} />}
+        {!slot?.preview && <CaptureArt kind={type === 'video' && !guide ? 'video' : guide} />}
         {slot?.preview && (type === 'image'
           ? <img src={slot.preview} alt="" />
           : <video src={slot.preview + '#t=0.1'} muted playsInline preload="metadata" poster={NO_POSTER} />)} {/* #t=0.1: muestra el primer fotograma */}
@@ -58,7 +59,8 @@ export default function Capture({ label, type, guide, slot, onFile }) {
       {fileInput}
       {camera && (type === 'image'
         ? <CameraCapture label={label} guide={guide} onClose={() => setCamera(false)} onPhoto={done} onFallback={fallback} />
-        : <VideoRecorder label={label} onClose={() => setCamera(false)} onVideo={done} onFallback={fallback} />)}
+        : <VideoRecorder label={label} guide={guide} torch={torch} maxSeconds={maxSeconds} hint={hint} fileName={fileName}
+            onClose={() => setCamera(false)} onVideo={done} onFallback={fallback} />)}
     </>
   );
 }

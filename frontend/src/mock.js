@@ -135,7 +135,7 @@ function fail(message, status, code) {
 }
 
 const routes = [
-  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, make, color, year, assigned_to }) => {
+  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, make, color, year, assigned_to, review_mode = 'semi_manual' }) => {
     // Matrícula nueva: se da de alta con los datos del formulario (el DNI y el correo no se devuelven nunca).
     const given = Object.fromEntries(Object.entries({ make, color, year, owner_dni, owner_email }).filter(([, value]) => value != null));
     if (!customers[plate] && make) customers[plate] = { model: null, ...given };
@@ -148,6 +148,7 @@ const routes = [
       vehicle: { plate, country, make: customer.make ?? null, model: customer.model ?? null, color: customer.color ?? null, year: customer.year ?? null },
       history: customer.history ?? [],
       threshold_mm: customer.threshold_mm ?? 1.6,
+      review_mode, // 'semi_manual' (foto de la banda + pie de rey) o 'automatic' (vídeo de la banda con la linterna)
       tyres: codes.map((code) => ({
         code, photos: { sidewall: null, tread: null }, analysis_status: 'pending', spec: null, depth: null, evidence: [],
       })),
@@ -177,6 +178,19 @@ const routes = [
     const [inner_mm, center_mm, outer_mm] = depths[code];
     return { inner_mm, center_mm, outer_mm, transcript: `interior ${inner_mm}, centro ${center_mm}, exterior ${outer_mm}` };
   }],
+  // Revisión automática: el vídeo de la banda da los mm (aquí, los de ejemplo con un poco de error) y su mejor
+  // fotograma hace de foto de la banda.
+  ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/tread-video$/, async (inspection, _, code) => {
+    await wait(2500);
+    const tyre = inspection.tyres.find((item) => item.code === code);
+    const photo = { id: crypto.randomUUID(), url: null };
+    tyre.photos.tread = photo;
+    if (tyre.photos.sidewall) analyse(tyre);
+    const [inner_mm, center_mm, outer_mm] = depths[code].map((value, index) => Math.round((value + [0.3, -0.2, 0.1][index]) * 10) / 10);
+    const estimate = { method: 'parallax', confidence: 0.62, confidence_label: 'medium', frames_used: 8, warnings: [], photo_id: photo.id };
+    tyre.depth = { ...tread([inner_mm, center_mm, outer_mm]), source: 'video_auto', estimate };
+    return { inner_mm, center_mm, outer_mm, min_mm: tyre.depth.min_mm, status: tyre.depth.status, ...estimate };
+  }],
   ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/evidence$/, (inspection, data, code) => {
     const tyre = inspection.tyres.find((item) => item.code === code);
     const zone = data.get('zone');
@@ -191,7 +205,8 @@ const routes = [
   }],
   ['PATCH', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)$/, (inspection, { depth, source = 'manual' }, code) => {
     const tyre = inspection.tyres.find((item) => item.code === code);
-    tyre.depth = { ...tread([depth.inner_mm, depth.center_mm, depth.outer_mm]), source };
+    const estimate = source === 'video_auto' ? tyre.depth?.estimate : undefined; // «Siguiente» sin tocar los mm del vídeo
+    tyre.depth = { ...tread([depth.inner_mm, depth.center_mm, depth.outer_mm]), source, ...(estimate && { estimate }) };
     return tyre;
   }],
   ['PATCH', /^\/vehicles\/([^/]+)\/damages\/([^/]+)$/, (inspection, { status, confirmed, part, description, description_generated, description_type, description_location }, id) => {
@@ -223,8 +238,9 @@ const routes = [
 function identify(match) {
   const found = technicians.find(match) ?? fail('Tarjeta o PIN no reconocidos.');
   if ((found.workshop_id ?? 'lleida') !== workshop.id) fail(`Este técnico es de ${found.workshop}, no de ${workshop.name}.`, 403, 'other_workshop');
-  const { id, name, username, employee_id, role, workshop } = found;
-  return { technician: { id, name, username, employee_id, role, workshop } };
+  // `centre` y no `workshop`: con ese nombre tapaba el centro elegido de arriba y el login fallaba siempre.
+  const { id, name, username, employee_id, role, workshop: centre } = found;
+  return { technician: { id, name, username, employee_id, role, workshop: centre } };
 }
 
 export async function mockRequest(path, { method = 'GET', body, technician: current, workshop: chosen } = {}) {

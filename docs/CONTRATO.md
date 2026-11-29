@@ -102,6 +102,21 @@ Cómo lo resuelve el backend:
 - `tyres[].simulated`: `true` si el análisis lo hizo una copia antigua del worker falso (`result.worker = "fake"`, código `205/55 R16 91V DOT 3423` siempre). El front debería avisar ("Resultado simulado, repite las fotos") o el mecánico revisar la medida. Esas lecturas tampoco cuentan como `previous_code` de la siguiente visita (migración `14_last_code_ignores_fake.sql`, función `last_tyre_code`).
 - Rendimiento (migración `15_inspection_bundle.sql`): cada lectura de la inspección es **una** petición a Supabase (RPC `inspection_bundle` / `current_inspection_bundle`) y la lista de hoy otra (`today_inspections`). Las URLs firmadas de Storage se cachean en el proceso hasta 5 min antes de caducar (`backend/app/signing.py`), así que no cambian en cada GET.
 
+### Revisión automática: profundidad con el vídeo de la banda
+
+Tras los datos del cliente el técnico elige **revisión semi-manual** (lo de arriba: foto de la banda y pie de rey) o **revisión automática**: en cada rueda, foto del flanco y **vídeo de la banda con la linterna** (la banda entera a un palmo, deslizando el móvil 5–10 cm a lo largo de la banda sin girarlo). La profundidad de las tres zonas sale del vídeo **solo con OpenCV, por paralaje** (sin Gemini) y el resto del flujo (mapa de calor, vídeo 360°, revisión, informe) no cambia.
+
+- `POST /api/v1/inspections` acepta `review_mode`: `semi_manual` (por defecto) o `automatic`. `Inspection.review_mode` lo devuelve (las inspecciones de antes salen `semi_manual`).
+- `POST /api/v1/vehicles/{plate}/tyres/{code}/tread-video`: multipart `file` (`video/webm`, `video/mp4` o `video/quicktime`, ≤ 60 MB). **Síncrono** (3–5 s, como el dictado) → `200 {inner_mm, center_mm, outer_mm, min_mm, status, confidence, confidence_label, method, warnings, photo_id}`.
+  - El mejor fotograma se guarda como **foto de la banda** (`photo_id`): el análisis de la rueda arranca igual que con la foto y el mapa de calor se pinta sobre él. El vídeo se descarta.
+  - Los mm quedan guardados como `depth` con `source: "video_auto"` y `depth.estimate = {method: "parallax", confidence (0–1), confidence_label (low | medium | high), frames_used, pairs_used, raw_mm (sin calibrar), spread_mm, scale: {tyre_width_mm, tyre_width_source: sidewall | previous_visit | assumed, distance_mm, band_px}, calibration, warnings, photo_id}`. El operario puede corregirlos con el `PATCH …/tyres/{code}` de siempre (`source: "manual"`); si pulsa «Siguiente» sin tocarlos, el front manda `source: "video_auto"` y se conserva `estimate`.
+  - Zonas por debajo de `threshold_mm`: el fotograma queda como evidencia (`tyre_evidence` con `source: "video"`), no hace falta la foto del pie de rey. Si el operario corrige los mm a mano, vuelve a pedirse.
+  - Escala: la medida del neumático (205 en 205/55 R16) que ya ha leído el worker en el flanco de esta inspección o, si aún no ha terminado, la de la visita anterior; sin ninguna, 205 mm y `tyre_width_assumed`.
+  - `warnings`: `tyre_width_assumed`, `tread_edges_not_visible` (no se ven los dos bordes de la banda: escala a un palmo supuesto), `zone_interpolated` (una zona sin ranura medida sale de la media de las otras), `tread_orientation_rotated` (vídeo en horizontal: el interior puede ir cambiado), `tread_side_unknown`. Sin medida (`422`): `no_parallax` (el móvil ha girado en vez de desplazarse), `too_little_motion`, `grooves_not_found`, `video_too_short`, `video_unreadable`.
+  - Errores: `415 invalid_media_type`, `413 video_too_large`, `422 tread_not_measured` (con `warnings` y `photo_id`; el front deja escribir los mm), `503 tread_video_unavailable` (imagen sin OpenCV).
+- `GET /reports/{token}`: `depth.estimate` solo lleva `{method, confidence_label}`.
+- Cómo se calcula: [`ai/tyres/tread_video.py`](../ai/tyres/tread_video.py) y su sección en [`ai/tyres/README.md`](../ai/tyres/README.md).
+
 ### Identificación del técnico (v2)
 
 El técnico se identifica al abrir la app acercando su tarjeta NFC al móvil, o con un PIN como plan B, y la inspección queda firmada con su nombre. El UID es el número de serie de la tarjeta tal como lo da Web NFC: hexadecimal en minúsculas separado por `:`.

@@ -109,6 +109,9 @@ const errorKeys = {
   video_incomplete: 'error_video_upload',
   video_analysis_running: 'error_video_in_progress',
   invalid_media_type: 'error_media_type',
+  tread_not_measured: 'error_tread_not_measured',
+  tread_video_unavailable: 'error_tread_video_unavailable',
+  video_too_large: 'error_tread_video_too_large',
 };
 
 export function localizedError(error, t, fallback = 'error_generic') {

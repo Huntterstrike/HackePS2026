@@ -7,8 +7,8 @@ from fastapi import HTTPException
 from backend.app.db import SupabaseNotConfigured, get_client
 
 
-def fail(status, code, message, retryable=False):
-    raise HTTPException(status, {"code": code, "message": message, "retryable": retryable})
+def fail(status, code, message, retryable=False, **extra):
+    raise HTTPException(status, {"code": code, "message": message, "retryable": retryable, **extra})
 
 
 def db():
