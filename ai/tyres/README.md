@@ -137,20 +137,21 @@ del coche. El mapa lleva `inner_side` e `inner_side_source` (`photo` o `position
 
 ### Profundidad con la foto del testigo de cada ranura (`groove_photo.py`, revisión automática)
 
-Solo OpenCV, sin IA. Una foto de cerca por ranura, con el testigo en el centro y el móvil algo inclinado. El
-testigo mide 1,6 mm y hace de regla: se busca su canto (el borde horizontal corto más marcado, de claro a
-oscuro), la superficie (donde acaba la cara clara por encima) y el fondo (donde acaba la cara del testigo), y
-`mm = 1,6 × (1 + k × cara clara / cara del testigo)`. Si la marca redonda del testigo queda por encima del canto,
-la foto está hecha desde el otro lado y las líneas se leen al revés. El técnico ve las tres líneas y las mueve.
+Solo OpenCV, sin IA. Una foto de cerca por ranura (interior, centro y exterior) con el testigo y la pared de la
+ranura vista de lado. Tres líneas a lo largo de la ranura, como las etiqueta el técnico: **borde superior** (rojo,
+la arista del taco), **canto del testigo** (azul) y **nivel base** (verde). De la base al canto hay 1,6 mm, así
+que `mm = 1,6 × (base → borde) / (base → canto)`, medido en horizontal a media altura del testigo (el borde y la
+base se prolongan con la inclinación de la ranura). Sin factor de calibración (k = 1): la proporción es física.
 
-- `k` corrige el ángulo de la foto (la cara clara sale aplastada). Se ajusta con fotos medidas:
-  `python -m ai.tyres.groove_photo --input data/raw/tyres/grooves --truth data/raw/tyres/grooves/labels.csv --fit --write`
-  (`labels.csv`: `file,tyre,depth_mm`). Hoy: k = 2,9 con 2 fotos de un neumático de 5,0 mm. Hay que ampliarlo con
-  profundidades variadas.
-- Priors: entre 1 y 8,5 mm; en una rueda, ±2 mm alrededor de las ranuras fiables (confianza alta o líneas del
-  técnico), y una ranura con alguna línea supuesta toma la mediana de las fiables (`apply_tyre_prior`).
-- Evaluación (3 fotos de N1, 5,0 mm): sin prior 5,2 / 6,2 / 4,8 (error medio 0,53 mm); con prior 5,2 / 5,0 / 4,8
-  (0,13 mm). `--debug carpeta/` guarda las fotos con las líneas.
+- El canto del testigo se encuentra como el borde horizontal corto más marcado; el borde superior, el borde
+  vertical más fuerte fuera del testigo; la base, el de signo contrario dentro del testigo.
+- Incertidumbre por foto (`sigma_mm`): el error de situar cada borde (1,5 px) y de prolongarlo con la inclinación,
+  propagado a los mm; pocos px entre la base y el canto → mucho error. Confianza alta ≤ 0,8 mm, media ≤ 1,5.
+- Prior de la rueda (`apply_tyre_prior`): media de las 3 ranuras ponderada por 1/σ², cada ranura se acerca a ella
+  según su incertidumbre (1 mm entre ranuras), como mucho ±2 mm, todo entre 1 y 8,5 mm.
+- Evaluación (N1, 5,0 mm): foto 7,5 / 3,5 / 5,9 (error medio 1,63 mm) → con el prior 4,7 / 3,5 / 4,7 (0,70 mm). La
+  ranura 2 sale «segura» y se equivoca (la base cae en la línea de color del neumático): hacen falta más fotos
+  etiquetadas para afinar la detección. `--debug carpeta/` guarda las fotos con las líneas.
 
 ### Profundidad con el vídeo de la banda (`tread_video.py`, ya no lo usa el front)
 

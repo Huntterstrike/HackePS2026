@@ -109,8 +109,12 @@ class GrooveReading(BaseModel):
     """Una ranura medida con la foto de su testigo (POST …/groove-photo), con las líneas que ha dejado el técnico."""
     groove: int = Field(ge=1, le=3)                 # 1 = interior, 2 = centro, 3 = exterior
     depth_mm: float = Field(ge=0, le=30)
-    lines: dict[str, float] | None = None           # {surface, twi, floor} en fracción de la altura de la foto
-    adjusted: bool = False                          # el técnico ha movido alguna línea
+    # {axis: "x", surface, twi, floor (fracción del ancho de la foto), slope, y_measure, twi_y, y: [y0, y1]}
+    lines: dict[str, float | str | list[float]] | None = None
+    adjusted: bool = False                          # (ya no se usa: las líneas no se mueven)
+    raw_depth_mm: float | None = Field(default=None, ge=0, le=30)  # lo de la foto, antes del prior de la rueda
+    sigma_mm: float | None = Field(default=None, ge=0, le=10)      # incertidumbre de la foto
+    confidence: Literal["low", "medium", "high"] | None = None
     frame_path: str = Field(max_length=300)
 
 
@@ -775,7 +779,8 @@ def revise_tyre(plate: str, code: TyreCode, payload: ReviseTyre):
             fail(422, "invalid_grooves", "Faltan las fotos de las ranuras de esta rueda.")
         entry["estimate"] = {
             "method": "twi_photo",
-            "confidence_label": "high" if not any(g.adjusted for g in grooves) else "medium",
+            # La de la ranura menos segura (la rueda vale lo que su peor medida).
+            "confidence_label": min((g.confidence or "medium" for g in grooves), key=["low", "medium", "high"].index),
             "grooves": [g.model_dump() for g in grooves],
         }
         # Evidencia de cada zona: la foto de su ranura (interior = la primera, exterior = la última).
@@ -823,7 +828,8 @@ def measure_groove_photo(plate: str, code: TyreCode, file: UploadFile = File(), 
         frame_url = sign(config.TYRE_BUCKET, frame_path, config.SIGNED_URL_TTL)
     except Exception:  # noqa: BLE001 — sin URL el técnico no puede mover las líneas, pero los mm valen
         frame_url = None
-    return {"groove": groove, "depth_mm": result["depth_mm"], "lines": result["lines"], "band": result["groove"],
+    return {"groove": groove, "depth_mm": result["depth_mm"], "sigma_mm": result["sigma_mm"],
+            "lines": result["lines"], "band": result["groove"],
             "scale": result["scale"],  # k de la calibración: el front recalcula los mm al mover las líneas
             "confidence": result["confidence"], "warnings": result["warnings"], "frame_path": frame_path,
             "frame_url": frame_url}

@@ -255,22 +255,18 @@ button.capture.error { border-color: var(--bad); }
 .captures.grooves { grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); margin-top: .5rem; }
 .captures.grooves .capture { min-height: 6.5rem; }
 
-/* Revisión automática: foto del testigo de cada ranura con las tres líneas que se pueden arrastrar. */
+/* Revisión automática: foto original de la ranura con las tres líneas (rojo, azul, verde) que se arrastran. */
 .groove-measure { margin: .75rem 0 0; }
 .groove-measure figcaption { display: flex; justify-content: space-between; gap: .5rem; margin-bottom: .35rem; font-size: .9rem; }
-.groove-frame { position: relative; overflow: hidden; border-radius: var(--radius); background: #1b1c1e; touch-action: none; user-select: none; }
-.groove-frame img { display: block; width: 100%; max-height: 22rem; object-fit: contain; pointer-events: none; }
-.groove-line { position: absolute; left: 0; right: 0; height: 1.6rem; transform: translateY(-50%); cursor: ns-resize; }
-.groove-line::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 3px solid var(--line-colour); }
-.groove-line span {
-  position: absolute; right: .35rem; top: -.1rem; padding: 0 .35rem; border-radius: .3rem;
-  background: var(--line-colour); color: #000; font-size: .72rem; font-weight: 700;
-}
-.groove-line.surface { --line-colour: #3ccf7a; }
-.groove-line.twi { --line-colour: #f6d000; }
-.groove-line.floor { --line-colour: #ff6b5e; }
-.groove-line.active::before, .groove-line:focus-visible::before { border-top-width: 5px; }
-.groove-line:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+svg.groove-frame { display: block; width: 100%; height: min(22rem, 60dvh); border-radius: var(--radius); background: #1b1c1e;
+  touch-action: none; user-select: none; }
+.groove-line { cursor: ew-resize; outline: none; }
+.groove-line.active line:last-child, .groove-line:focus-visible line:last-child { stroke-width: 1.6%; filter: drop-shadow(0 0 3px #fff); }
+.groove-measure-row { stroke: #ffffffb3; stroke-dasharray: 8 6; }
+.groove-legend { display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin: .4rem 0 0; padding: 0; list-style: none; font-size: .8rem; }
+.groove-legend li { display: flex; align-items: center; gap: .35rem; }
+.groove-legend span { width: 1.1rem; height: .3rem; border-radius: 1rem; }
+.groove-formula { margin-top: .25rem; }
 
 /* Aviso del volante antes de las fotos. */
 .notice { display: grid; justify-items: center; gap: .75rem; text-align: center; padding-block: 1.5rem; }

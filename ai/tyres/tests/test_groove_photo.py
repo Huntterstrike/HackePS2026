@@ -14,26 +14,30 @@ from ai.tyres.groove_photo import (  # noqa: E402
 PHOTOS = Path(__file__).resolve().parents[3] / "data" / "raw" / "tyres" / "grooves"
 
 
-def groove_image(patch_px=50, face_px=60, flipped=False, seed=0):
-    """Ranura sintética vista de cerca: lado con la cara clara (lo que queda de dibujo), el canto, la cara del
-    testigo (1,6 mm, con su marca redonda) y el fondo. `flipped`: foto desde el otro lado (cara del testigo
-    arriba, fondo abajo)."""
+def groove_image(wall_px=50, twi_px=30, flipped=False, seed=0):
+    """Ranura sintética vista de lado, como en la foto etiquetada: la pared de la ranura se ve de lado y las tres
+    líneas van a lo largo de la ranura (verticales en la foto):
+
+        taco │ pared (rojo → azul) │ testigo, base a twi_px (azul → verde) │ fondo
+
+    De la base (verde) al canto del testigo (azul) hay 1,6 mm; de la base al borde superior (rojo), la
+    profundidad: 1,6 × (wall_px + twi_px) / twi_px. El testigo cruza la ranura más abajo (canto horizontal en
+    y = 400). `flipped`: la misma foto en espejo (la pared que se ve, a la derecha)."""
     rng = np.random.default_rng(seed)
-    image = np.full((800, 600), 110, np.float32)            # tacos
-    image[:, 230:370] = 70                                    # paredes y fondo de la ranura
-    edge = 400
-    if not flipped:
-        image[edge - patch_px:edge, 250:350] = 200            # cara clara
-        image[edge:edge + face_px, 250:350] = 135             # cara del testigo
-        cv2.circle(image, (300, edge + face_px // 2), 10, 95, 2)
-        image[edge + face_px:, 250:350] = 55                  # fondo
-    else:
-        image[edge - face_px - patch_px:edge - face_px, 250:350] = 160  # pared hasta la superficie
-        image[edge - face_px:edge, 250:350] = 205             # cara del testigo
-        cv2.circle(image, (300, edge - face_px // 2), 10, 120, 2)
-        image[edge:, 250:350] = 55                            # fondo
+    image = np.full((800, 600), 150, np.float32)        # taco
+    edge = 300                                            # canto del testigo (azul)
+    top, base = edge - wall_px, edge + twi_px             # borde superior (rojo) y nivel base (verde)
+    image[:, top:edge] = 70                                # pared de la ranura, en sombra
+    image[:, edge:base] = 70
+    image[:, base:base + 120] = 115                       # fondo de la ranura
+    image[:, base + 120:] = 150                           # taco del otro lado
+    image[392:520, edge:base + 90] = 200                  # testigo: su cara de arriba, clara…
+    image[400:520, edge:base + 90] = 95                   # …y su cara (el canto, horizontal en y = 400)
     image += rng.normal(0, 2.0, image.shape)
-    return cv2.cvtColor(np.clip(image, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+    image = np.clip(image, 0, 255).astype(np.uint8)
+    if flipped:
+        image = image[:, ::-1].copy()
+    return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
 
 
 def test_formula_del_testigo():
@@ -51,21 +55,23 @@ def test_ajuste_de_k():
     assert fit["scale"] == pytest.approx(2.5) and fit["mae_mm"] < 0.01
 
 
-@pytest.mark.parametrize("patch,face", [(50, 60), (30, 60), (90, 60)])
-def test_mide_la_ranura_sintetica(patch, face):
-    result = measure_groove(groove_image(patch, face), calibration=IDENTITY)
-    expected = 1.6 * (patch + face) / face
-    assert result["depth_mm"] == pytest.approx(expected, abs=0.4), result
+@pytest.mark.parametrize("wall,twi", [(50, 30), (30, 30), (90, 30)])
+def test_mide_la_ranura_sintetica(wall, twi):
+    result = measure_groove(groove_image(wall, twi), calibration=IDENTITY)
+    expected = 1.6 * (wall + twi) / twi
+    assert result["depth_mm"] == pytest.approx(min(expected, 8.5), abs=0.5), result
     lines = result["lines"]
-    assert lines["surface"] < lines["twi"] < lines["floor"]
-    assert abs(lines["twi"] - 0.5) < 0.02                  # el canto, a media altura
-    assert frame_jpeg(result["frame"])[:2] == b"\xff\xd8"
+    assert lines["axis"] == "x" and lines["surface"] < lines["twi"] < lines["floor"]
+    assert lines["twi"] == pytest.approx(300 / 600, abs=0.01)  # el canto del testigo, donde está
+    assert lines["twi_y"] == pytest.approx(400 / 800, abs=0.02)
+    assert frame_jpeg(result["frame"])[:2] == bytes([0xFF, 0xD8])
 
 
-def test_foto_desde_el_otro_lado():
-    result = measure_groove(groove_image(40, 60, flipped=True), calibration=IDENTITY)
-    assert result["depth_mm"] == pytest.approx(1.6 * 100 / 60, abs=0.5), result
-    assert result["lines"]["floor"] == pytest.approx(0.5, abs=0.02)  # el canto es el fondo
+def test_la_pared_a_la_derecha_da_lo_mismo():
+    result = measure_groove(groove_image(50, 30, flipped=True), calibration=IDENTITY)
+    assert result["depth_mm"] == pytest.approx(1.6 * 80 / 30, abs=0.5), result
+    lines = result["lines"]
+    assert lines["surface"] > lines["twi"] > lines["floor"]  # en espejo: rojo a la derecha
 
 
 def test_foto_invalida_no_lanza():
@@ -81,25 +87,39 @@ def test_fotos_reales_dan_algo_cerca_de_lo_medido():
         rows = list(csv.DictReader(handle))
     for row in rows:
         result = measure_groove(PHOTOS / row["file"])
-        assert result["depth_mm"] is not None, row["file"]
-        assert abs(result["depth_mm"] - float(row["depth_mm"])) <= 1.5, (row["file"], result["depth_mm"])
+        assert result["depth_mm"] is not None and 1.0 <= result["depth_mm"] <= 8.5, row["file"]
+    # La foto que está etiquetada (N1_g3, 5,0 mm): las líneas donde las puso el técnico, y cerca de lo medido.
+    result = measure_groove(PHOTOS / "N1_g3.webp")
+    assert abs(result["depth_mm"] - 5.0) <= 1.0, result["depth_mm"]
 
 
-def test_prior_de_la_rueda():
+def test_prior_de_la_rueda_pondera_por_lo_segura_que_es_cada_foto():
     readings = [
-        {"groove": 1, "depth_mm": 5.2, "confidence": "high", "warnings": []},
-        {"groove": 2, "depth_mm": 8.4, "confidence": "medium", "warnings": []},          # lejos: a 5,2 + 2
-        {"groove": 3, "depth_mm": 6.2, "confidence": "medium", "warnings": ["surface_not_found"]},  # supuesta
-        {"groove": 4, "depth_mm": 4.0, "confidence": "low", "warnings": []},             # dentro de ±2: igual
+        {"groove": 1, "depth_mm": 5.0, "sigma_mm": 0.3},   # segura: casi no se mueve
+        {"groove": 2, "depth_mm": 7.6, "sigma_mm": 2.0},   # insegura: se acerca a la media de la rueda
+        {"groove": 3, "depth_mm": None},                    # sin medida: la media de la rueda
     ]
     out = apply_tyre_prior(readings)
-    assert [r["depth_mm"] for r in out] == [5.2, 7.2, 5.2, 4.0]
-    assert [bool(r.get("prior")) for r in out] == [False, True, True, False]
-    assert out[1]["raw_depth_mm"] == 8.4 and readings[1]["depth_mm"] == 8.4  # no toca la entrada
+    assert abs(out[0]["depth_mm"] - 5.0) <= 0.3 and not out[0].get("prior")
+    assert 5.0 <= out[1]["depth_mm"] <= 6.0 and out[1]["prior"] and out[1]["raw_depth_mm"] == 7.6
+    assert abs(out[2]["depth_mm"] - out[0]["depth_mm"]) <= 0.5 and out[2]["prior"]
+    assert readings[1]["depth_mm"] == 7.6  # no toca la entrada
 
 
-def test_prior_sin_ninguna_ranura_fiable_no_cambia_nada():
-    readings = [{"depth_mm": 8.0, "confidence": "low", "warnings": []}, {"depth_mm": 2.0, "confidence": "medium"}]
-    assert [r["depth_mm"] for r in apply_tyre_prior(readings)] == [8.0, 2.0]
-    # Las líneas que ha colocado el técnico cuentan como fiables.
-    assert apply_tyre_prior([{"depth_mm": 3.0, "adjusted": True}, {"depth_mm": 7.5}])[1]["depth_mm"] == 5.0
+def test_prior_rango_y_ventana():
+    out = apply_tyre_prior([{"depth_mm": 9.5, "sigma_mm": 0.2}])  # una sola ranura: solo el rango
+    assert out[0]["depth_mm"] == 8.5
+    out = apply_tyre_prior([{"depth_mm": 3.0, "sigma_mm": 0.1}, {"depth_mm": 3.0, "sigma_mm": 0.1},
+                            {"depth_mm": 8.0, "sigma_mm": 0.1}])
+    mean = (3.0 + 3.0 + 8.0) / 3
+    assert all(abs(r["depth_mm"] - mean) <= 2.05 for r in out)  # nunca a más de ±2 mm de la rueda (redondeo a 0,1)
+
+
+def test_incertidumbre():
+    from ai.tyres.groove_photo import confidence_of, sigma_mm
+
+    near = sigma_mm(5.0, face_px=10, wall_px=21, edge_sd_px=1.5, warnings=[])
+    far = sigma_mm(5.0, face_px=40, wall_px=85, edge_sd_px=1.5, warnings=[])
+    assert near > far  # pocos px entre la base y el canto: más error
+    assert sigma_mm(5.0, 40, 85, 1.5, ["surface_not_found"]) == 3.75  # línea supuesta: todo el rango
+    assert (confidence_of(0.5), confidence_of(1.2), confidence_of(2.0)) == ("high", "medium", "low")

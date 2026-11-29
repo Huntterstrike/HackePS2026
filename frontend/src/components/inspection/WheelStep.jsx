@@ -169,7 +169,8 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
   function onSave() {
     if (source !== 'photo_auto') return save(numbers, source);
     return save(numbers, source, {
-      grooves: withPrior.map(({ groove, depth_mm, lines, adjusted, frame_path }) => ({ groove, depth_mm, lines, adjusted, frame_path })),
+      grooves: withPrior.map(({ groove, depth_mm, raw_depth_mm, sigma_mm, confidence, lines, frame_path }) =>
+        ({ groove, depth_mm, raw_depth_mm, sigma_mm, confidence, lines, frame_path })),
     });
   }
 
@@ -221,9 +222,8 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
           </div>
           {readings.filter((g) => g.frame_url).map((reading) => (
             <GrooveMeasure key={reading.groove} reading={reading}
-              priorMm={withPrior.find((g) => g.groove === reading.groove && g.prior)?.depth_mm ?? null}
               label={t('groove_photo', { n: reading.groove, zone: t(grooveZone(reading.groove, count)) })}
-              onChange={(changed) => applyGrooves(grooves.map((g) => (g.groove === changed.groove ? changed : g)))} />
+              priorMm={withPrior.find((g) => g.groove === reading.groove && g.prior)?.depth_mm ?? null} />
           ))}
         </>
       ) : (
