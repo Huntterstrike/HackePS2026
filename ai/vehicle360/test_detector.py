@@ -47,6 +47,29 @@ class VideoDetectionTests(TestCase):
         same_size, _ = Segmenter.prepare(stripes, 960)
         np.testing.assert_array_equal(Segmenter.prepare(stripes, 960, antialias=True)[0], same_size)
 
+    def test_gpu_goes_first_when_the_runtime_has_cuda_and_cpu_stays_as_fallback(self):
+        from unittest.mock import patch
+
+        from ai.vehicle360 import detector
+
+        choose = detector.execution_providers.__wrapped__
+        with_cuda = patch.object(detector.ort, "get_available_providers",
+                                 return_value=["CUDAExecutionProvider", "CPUExecutionProvider"])
+        with patch.object(detector.ort, "get_available_providers", return_value=["CPUExecutionProvider"]):
+            self.assertEqual(choose(), ["CPUExecutionProvider"])
+        # A CUDA build on a machine without a visible GPU must not ask for it.
+        with with_cuda, patch.object(detector, "cuda_devices", return_value=0):
+            self.assertEqual(choose(), ["CPUExecutionProvider"])
+        with (
+            with_cuda,
+            patch.object(detector, "cuda_devices", return_value=1),
+            patch.object(detector.ort, "preload_dlls", create=True) as preload,
+        ):
+            providers = choose()
+        preload.assert_called_once_with()
+        self.assertEqual(providers[0][0], "CUDAExecutionProvider")
+        self.assertEqual(providers[-1], "CPUExecutionProvider")
+
     def test_detection_only_copy_keeps_boxes_and_scores_and_drops_the_mask_branch(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
