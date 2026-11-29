@@ -176,27 +176,6 @@ def find_twi(gray: np.ndarray) -> dict | None:
 
 # --- 2. Las tres líneas ----------------------------------------------------------------------
 
-def _groove_slope(norm: np.ndarray, y_twi: int, xs: list[float], margin: int) -> tuple[float, bool]:
-    """Inclinación de la ranura (px de x por px de y) siguiendo los bordes encontrados en dos tramos de filas
-    por encima del testigo. 0 si no se puede seguir."""
-    cv2 = _cv2()
-    h, w = norm.shape
-    slopes = []
-    bands = [(y_twi - int(0.20 * h), y_twi - int(0.11 * h)), (y_twi - int(0.09 * h), y_twi - int(0.01 * h))]
-    for x in xs:
-        found = []
-        for y0, y1 in bands:
-            if y0 < 0 or y1 - y0 < 6:
-                break
-            gx = np.abs(cv2.Sobel(cv2.GaussianBlur(norm[y0:y1], (0, 0), 2.0), cv2.CV_32F, 1, 0, ksize=5).mean(axis=0))
-            lo, hi = max(0, int(x) - 2 * margin), min(w, int(x) + 2 * margin + 1)
-            if hi - lo < 3:
-                break
-            found.append((lo + int(np.argmax(gx[lo:hi])), (y0 + y1) / 2))
-        if len(found) == 2:
-            slopes.append((found[1][0] - found[0][0]) / (found[1][1] - found[0][1]))
-    return (float(np.clip(np.median(slopes), -0.3, 0.3)), True) if slopes else (0.0, False)
-
 def _trace(gx: np.ndarray, x: int, y_start: int, y_stop: int, sign: float) -> dict[int, float]:
     """Sigue un borde vertical hacia arriba (la ranura se curva con la rueda): en cada tramo de TRACE_STEP filas,
     el máximo del mismo signo a ±TRACE_SEARCH px del anterior. Devuelve {fila: x} de los tramos donde el borde

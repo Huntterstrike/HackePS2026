@@ -7,7 +7,7 @@ Lo que se evalúa es una **demo que funciona** y un **pitch claro** frente a los
 
 - Reto elegido: Rodi Vision · RODI Motor Services.
 - MVP: inspección de entrada con cuatro neumáticos, vuelta 360° e informe web.
-- Planning del equipo y criterios de evaluación: `rodi-vision-contexto.md`.
+- Planning del equipo y criterios de evaluación: `docs/PLANNING.md`.
 
 ## Equipo
 
@@ -17,8 +17,6 @@ Lo que se evalúa es una **demo que funciona** y un **pitch claro** frente a los
 | Arnau | Backend e integración | `backend/` | `feat/api-arnau` |
 | Eric | Neumáticos | `ai/tyres/` | `feat/ai-eric` |
 | Josep | Inspección 360° | `ai/vehicle360/` | `feat/ai-josep` |
-
-Cada persona puede indicar su rol en `CLAUDE.local.md` (ignorado por Git).
 
 ## Reglas de trabajo
 1. **Demo primero.** Ante la duda entre "bien hecho" y "funciona para la demo", gana lo segundo. Apunta el atajo en `docs/DEUDA.md`.
@@ -41,9 +39,3 @@ Cada persona puede indicar su rol en `CLAUDE.local.md` (ignorado por Git).
 ## Comandos
 - Arranque y configuración: `README.md`.
 - Compilación de la interfaz: `npm --prefix frontend run build`.
-
-## Skills del equipo
-- `/hack-kickoff`: analiza el reto y genera el plan, el contrato y los issues.
-- `/hack-scaffold`: monta el esqueleto del proyecto según el stack elegido.
-- `/hack-sync`: estado del equipo, bloqueos y siguiente tarea.
-- `/hack-demo`: guion de la demo, pitch, README y checklist de entrega.

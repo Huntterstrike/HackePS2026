@@ -1,6 +1,6 @@
 # Contrato de la API del MVP
 
-El [documento Rodi Vision](../rodi-vision-contexto.md) describe el contrato objetivo. **Este archivo manda sobre lo implementado.** La API publica su esquema interactivo en [localhost:8000/docs](http://localhost:8000/docs).
+El [documento Rodi Vision](PLANNING.md) describe el contrato objetivo. **Este archivo manda sobre lo implementado.** La API publica su esquema interactivo en [localhost:8000/docs](http://localhost:8000/docs).
 
 - Base `/api/v1`. `GET /health` → `200 {status: "ok"}`.
 - Todos los errores son JSON con la forma `{error: {code, message, retryable}}`, también los inesperados: `422 invalid_request` (datos mal formados, con `details`), `502 database_error` (Supabase rechazó la consulta), `503 supabase_not_configured` (falta el `.env`) y `500 internal_error`.
@@ -161,7 +161,7 @@ Cada rueda expone, además de `spec` (con `brand` y `model`), lo que devuelve el
 
 ## Envío del informe por n8n (implementado en el backend)
 
-Contrato D de [`rodi-vision-contexto.md`](../rodi-vision-contexto.md). Workflow importable y puesta en marcha en [`infra/n8n/`](../infra/n8n/README.md).
+Contrato D de [`PLANNING.md`](PLANNING.md). Workflow importable y puesta en marcha en [`infra/n8n/`](../infra/n8n/README.md).
 
 - `POST /vehicles/{plate}/confirm` con `{send: true}` congela el informe y lanza el envío. Con `send: false` solo confirma. Un segundo `confirm` no reenvía si ya está `sending` o `sent`. **El frontend todavía confirma con `send: false`**: hasta que lo cambie, el envío se lanza con `POST /vehicles/{plate}/send`.
 - `POST /vehicles/{plate}/send` reenvía siempre (botón "Reenviar").
@@ -359,7 +359,7 @@ Hoy el backend descarta el vídeo y pone un daño de ejemplo. Propuesta para int
 1. `POST /vehicles/{plate}/video` sube el vídeo al bucket privado `walkaround-videos` (`{matrícula}/{inspección}/walkaround.{ext}`), crea un trabajo en `video_jobs` y responde `202 {video_id}`. `video.analysis_status` pasa a `analysing`.
 2. El worker de Josep reclama con `claim_video_job()`, descarga el vídeo y lo analiza con el protocolo `front_start_ccw` (empezar frente al morro y rodear el coche en sentido antihorario).
 3. Sube los fotogramas de evidencia al bucket `walkaround-frames` y termina con `complete_video_job(p_id, p_damages, p_result?)`, o `fail_video_job(p_id, p_error)`.
-4. `p_damages` es una lista de `Damage` del [documento Rodi Vision](../rodi-vision-contexto.md) (`id`, `type`, `part` de `VehiclePart`, `severity`, `description`, `confidence`, `evidence: {timestamp_s, frame_path, bbox}`), con `confirmed: false`.
+4. `p_damages` es una lista de `Damage` del [documento Rodi Vision](PLANNING.md) (`id`, `type`, `part` de `VehiclePart`, `severity`, `description`, `confidence`, `evidence: {timestamp_s, frame_path, bbox}`), con `confirmed: false`.
 5. El backend deriva `video.analysis_status` y `damages` del último trabajo, como hace con las ruedas, y sirve los fotogramas con URL firmada en `evidence.frame_url`.
 
 Hasta que esté, el mock `mock_walkaround_damage()` define la forma del daño que espera el front.
