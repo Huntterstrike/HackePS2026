@@ -268,8 +268,10 @@ export default function Inspection({ reception = false, onAssigned }) {
       goTo={(code) => { const target = codes.indexOf(code) + 1; setDirection(target < step ? 'back' : 'forward'); setStep(target); }} />;
   } else if (step === VIDEO_STEP) {
     const videoStatus = inspection.video?.analysis_status;
-    const canReview = ['done', 'failed'].includes(videoStatus);
+    // Con el vídeo ya subido se puede ir revisando: los daños llegan a la revisión cuando acaba el análisis.
+    const canReview = !!videoStatus && videoStatus !== 'uploading';
     content = <VideoStep slot={slots.video} failed={videoStatus === 'failed'} canReview={canReview}
+      analysing={canReview && !['done', 'failed'].includes(videoStatus)}
       ready={inspection.status === 'ready_for_review'}
       upload={upload} back={back} next={next} />;
   } else {

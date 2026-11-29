@@ -12,6 +12,7 @@ export default function ReviewStep({ inspection, busy, update, back, retake }) {
   const { t } = useT();
   const [confirming, setConfirming] = useState(false);
   const ready = inspection.status === 'ready_for_review';
+  const videoAnalysing = !['done', 'failed'].includes(inspection.video?.analysis_status); // se llega antes de que acabe
   const mainDamages = [];
   const secondaryDamages = [];
   for (const damage of inspection.damages) {
@@ -57,7 +58,7 @@ export default function ReviewStep({ inspection, busy, update, back, retake }) {
         <div>
           <h2>{t('review')}</h2>
           <p className="hint">{t('review_hint')}</p>
-          {!ready && <p className="hint">{t('review_manual_tyres')}</p>}
+          {inspection.tyres.some((tyre) => tyre.analysis_status !== 'done') && <p className="hint">{t('review_manual_tyres')}</p>}
         </div>
       </div>
       {ready && (
@@ -79,7 +80,8 @@ export default function ReviewStep({ inspection, busy, update, back, retake }) {
       {['partial', 'unavailable'].includes(inspection.video?.gemini_status) && (
         <p className="hint" role="status">{t('video_gemini_partial')}</p>
       )}
-      {inspection.damages.length === 0 && <p className="hint">
+      {videoAnalysing && <TyreLoader label={t('damages_coming')} />}
+      {!videoAnalysing && inspection.damages.length === 0 && <p className="hint">
         {t(inspection.video?.analysis_status === 'failed' ? 'video_failed_review' : 'no_damages')}
       </p>}
       {mainDamages.map(renderDamage)}
