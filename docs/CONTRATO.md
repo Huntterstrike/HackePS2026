@@ -120,6 +120,19 @@ Tras los datos del cliente el técnico elige **revisión semi-manual** (lo de ar
   - Errores: `415 invalid_media_type`, `413 video_too_large`, `422 tread_not_measured` (con `warnings` y `photo_id`; el front deja escribir los mm), `503 tread_video_unavailable` (imagen sin OpenCV).
 - `GET /reports/{token}`: `depth.estimate` solo lleva `{method, confidence_label}`.
 - Cómo se calcula: [`ai/tyres/tread_video.py`](../ai/tyres/tread_video.py) y su sección en [`ai/tyres/README.md`](../ai/tyres/README.md).
+- El front ya no usa el vídeo: la revisión automática pasa a ser la foto del testigo de cada ranura (abajo). El endpoint sigue disponible.
+
+### Revisión automática: foto del testigo de cada ranura (la que usa el front)
+
+El modo se elige **en cada rueda** y lo elige el técnico («Semiautomática»: pie de rey, como arriba; «Automática»). Recepción ya no lo elige: `POST /inspections` sigue aceptando `review_mode`, pero el front manda siempre `semi_manual` y solo sirve como modo con el que empiezan las ruedas.
+
+- `POST /api/v1/vehicles/{plate}/tyres/{code}/groove-photo`: multipart `file` (JPEG, PNG, WebP o HEIC, ≤ 25 MB) y `groove` (1 = interior, 2 = centro, 3 = exterior; si hay dos ranuras centrales, se fotografía la que mejor se vea). Síncrono (< 1 s), solo OpenCV ([`ai/tyres/groove_photo.py`](../ai/tyres/groove_photo.py)): el testigo de 1,6 mm es la regla. → `200 {groove, depth_mm, lines: {surface, twi, floor}, band: [x0, x1], scale, confidence (low | medium | high), warnings, frame_path, frame_url}`. `lines` va en fracción de la altura de la foto enderezada (`frame_url`, firmada); `scale` es la `k` de la calibración para recalcular los mm al mover las líneas: `mm = 1,6 × (1 + k × (twi − surface) / (floor − twi))`, entre 1 y 8,5 mm. La ranura 1 se guarda además como foto de la banda.
+  - `warnings`: `surface_not_found`, `floor_not_found`, `twi_top_not_found` (esa línea se ha supuesto), `twi_edge_weak`, `lines_inconsistent`, `groove_not_found`, `invalid_image`.
+  - Errores: `415 invalid_media_type`, `413 photo_too_large`, `422 invalid_image`, `503 groove_photo_unavailable`.
+- Prior de la rueda (en el front al rellenar las zonas, y en `apply_tyre_prior`): las ranuras con confianza alta o con líneas colocadas por el técnico son fiables; las demás se recortan a ±2 mm de su mediana y, si alguna línea se supuso, toman esa mediana.
+- Zonas: interior = ranura 1, centro = ranura 2, exterior = ranura 3 (ya con el prior).
+- `PATCH …/tyres/{code}` con `source: "photo_auto"` y `grooves: [{groove, depth_mm, lines, adjusted, frame_path}]` (el `frame_path` tiene que ser de esa rueda: si no, `422 invalid_grooves`). Se guarda `depth.estimate = {method: "twi_photo", confidence_label (high; medium si el técnico movió alguna línea), grooves}` y la foto de la ranura de cada zona bajo el umbral del cliente queda como evidencia (no hace falta la foto del pie de rey).
+- El mapa de calor sale de los mm, como con el pie de rey.
 
 ### Identificación del técnico (v2)
 

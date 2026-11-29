@@ -237,10 +237,10 @@ export default function Inspection({ reception = false, onAssigned }) {
     return request(base + '/tyres/' + code + '/caliper', { method: 'POST', body: data });
   }
 
-  // Guarda la profundidad de la rueda (a mano o dictada) y pasa a la siguiente.
-  function saveWheel(code, depth, source) {
+  // Guarda la profundidad de la rueda (a mano, dictada o con las fotos de las ranuras) y pasa a la siguiente.
+  function saveWheel(code, depth, source, extra = {}) {
     return run(async () => {
-      await request(base + '/tyres/' + code, { method: 'PATCH', body: { depth, source } });
+      await request(base + '/tyres/' + code, { method: 'PATCH', body: { depth, source, ...extra } });
       await reload();
       next();
     });
@@ -264,7 +264,7 @@ export default function Inspection({ reception = false, onAssigned }) {
     content = <WheelStep key={step} code={code} depth={inspection.tyres.find((tyre) => tyre.code === code)?.depth}
       auto={inspection.review_mode === 'automatic'}
       threshold={inspection.threshold_mm ?? 1.6} slots={slots} upload={upload} busy={busy} back={back}
-      dictate={(file) => dictate(code, file)} save={(depth, source) => saveWheel(code, depth, source)}
+      dictate={(file) => dictate(code, file)} save={(depth, source, extra) => saveWheel(code, depth, source, extra)}
       goTo={(code) => { const target = codes.indexOf(code) + 1; setDirection(target < step ? 'back' : 'forward'); setStep(target); }} />;
   } else if (step === VIDEO_STEP) {
     const videoStatus = inspection.video?.analysis_status;

@@ -4,15 +4,29 @@ import BottomBar from '../common/BottomBar';
 import Capture from './Capture';
 import CarMap from './CarMap';
 import DictateButton from './DictateButton';
-import TreadVideoWear from './TreadVideoWear';
+import GrooveMeasure, { applyTyrePrior } from './GrooveMeasure';
 
-// Dos capturas por rueda: el flanco (la rueda entera de frente) y la banda de rodadura: foto en la revisión
-// semi-manual, vídeo con la linterna en la automática.
+// Dos capturas por rueda: el flanco (la rueda entera de frente) y la banda de rodadura. En la revisión con
+// pie de rey, una foto de la banda; en la automática, una foto de cerca del testigo de cada ranura (la primera
+// hace de foto de la banda). El técnico elige el modo en cada rueda.
 const views = ['sidewall', 'tread'];
 const CODES = ['di', 'dd', 'ti', 'td'];
 const zones = ['inner_mm', 'center_mm', 'outer_mm'];
 const ZONE = { inner_mm: 'inner', center_mm: 'center', outer_mm: 'outer' }; // nombre de la zona en el contrato
-const TREAD_VIDEO_SECONDS = 15;
+const GROOVES = 3; // interior, centro (si hay dos centrales, la que mejor se vea) y exterior
+
+// Zona de cada ranura: la primera es el interior, la última el exterior y las del medio el centro.
+const grooveZone = (n, count) => (n === 1 ? 'inner_mm' : n === count ? 'outer_mm' : 'center_mm');
+
+// mm de las tres zonas con las ranuras medidas, ya con el prior de la rueda (el centro, la media de las del medio).
+function zonesFromGrooves(readings, count) {
+  const byZone = { inner_mm: [], center_mm: [], outer_mm: [] };
+  for (const reading of applyTyrePrior(readings.filter((r) => r.groove <= count))) {
+    if (reading?.depth_mm != null && reading.groove <= count) byZone[grooveZone(reading.groove, count)].push(reading.depth_mm);
+  }
+  return Object.fromEntries(zones.map((key) => [key, byZone[key].length
+    ? Math.round((byZone[key].reduce((a, b) => a + b, 0) / byZone[key].length) * 10) / 10 : null]));
+}
 
 // Admite coma decimal («2,1»); null si no es una medida válida.
 const parse = (text) => {
@@ -21,26 +35,37 @@ const parse = (text) => {
 };
 
 // Paso de una rueda: las dos capturas, la profundidad y, si alguna zona queda bajo el umbral del cliente, la
-// evidencia. Semi-manual: mm con el pie de rey (a mano o dictados) y foto del pie de rey en esa ranura.
-// Automática (`auto`): el vídeo de la banda da los mm (se pueden corregir) y su fotograma hace de evidencia.
+// evidencia. Pie de rey: mm a mano o dictados y foto del pie de rey en esa ranura. Automática: una foto del
+// testigo de cada ranura da sus mm (OpenCV, el testigo de 1,6 mm es la regla; las líneas se pueden mover) y
+// esa foto hace de evidencia. `auto` es solo el modo con el que empieza la rueda: lo elige el técnico.
 export default function WheelStep({ code, depth, threshold, slots, upload, dictate, save, busy, back, goTo, auto = false }) {
   const { t, lang } = useT();
+  const [mode, setMode] = useState(depth?.source === 'photo_auto' || (auto && !depth) ? 'auto' : 'caliper');
   const [values, setValues] = useState(() => Object.fromEntries(zones.map((key) => [key, depth?.[key] ?? ''])));
-  const [source, setSource] = useState(['caliper_audio', 'video_auto'].includes(depth?.source) ? depth.source : 'manual');
+  const [source, setSource] = useState(['caliper_audio', 'photo_auto'].includes(depth?.source) ? depth.source : 'manual');
   const [dictation, setDictation] = useState(''); // '' | 'sending' | 'error' | 'silence'
-  const [estimate, setEstimate] = useState(depth?.source === 'video_auto' ? depth.estimate ?? {} : null);
-  const [measuring, setMeasuring] = useState(false);
+  const [grooves, setGrooves] = useState(() => (depth?.source === 'photo_auto' ? depth.estimate?.grooves ?? [] : []));
+  const count = GROOVES;
+  const [measuring, setMeasuring] = useState(0); // ranuras que se están midiendo
+  const automatic = mode === 'auto';
 
   const taken = (key) => ['uploading', 'done'].includes(slots[key]?.state);
   const photo = (wheel, view) => 'tyre-' + wheel + '-' + view;
+  // La foto de la primera ranura ocupa el sitio de la foto de la banda (el backend la guarda como tal).
+  const grooveSlot = (n) => (n === 1 ? photo(code, 'tread') : 'groove-' + code + '-' + n);
   const evidence = (zone) => 'evidence-' + code + '-' + ZONE[zone];
   const numbers = Object.fromEntries(zones.map((key) => [key, parse(values[key])]));
   const measured = zones.every((key) => numbers[key] !== null);
   const below = zones.filter((key) => numbers[key] !== null && numbers[key] < threshold);
-  // Con los mm del vídeo, el backend ya guarda el fotograma como evidencia; si se corrigen a mano, foto del pie de rey.
-  const videoEvidence = auto && source === 'video_auto';
-  const ready = views.every((view) => taken(photo(code, view))) && measured && !measuring
-    && (videoEvidence || below.every((key) => taken(evidence(key))));
+  const readings = grooves.filter((g) => g.groove <= count);
+  const withPrior = applyTyrePrior(readings); // mm que cuentan: con el prior de la rueda
+  const grooveDone = Array.from({ length: count }, (_, i) => readings.find((g) => g.groove === i + 1))
+    .every((g) => g?.depth_mm != null && g.frame_path);
+  // Con los mm de las fotos de las ranuras, el backend guarda cada foto como evidencia; si se corrigen a mano, foto del pie de rey.
+  const photoEvidence = automatic && source === 'photo_auto';
+  const ready = taken(photo(code, 'sidewall')) && taken(photo(code, 'tread')) && measured && !measuring
+    && (!automatic || source !== 'photo_auto' || grooveDone)
+    && (photoEvidence || below.every((key) => taken(evidence(key))));
   // Avance de las 4 ruedas: hecha cuando tiene sus dos capturas.
   const progress = Object.fromEntries(CODES.map((wheel) => [wheel,
     wheel === code ? 'current' : views.every((view) => taken(photo(wheel, view))) ? 'done' : 'pending']));
@@ -58,26 +83,47 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
     }
   }
 
-  // Revisión automática: el backend mide la banda en el vídeo (unos segundos) y devuelve los mm.
-  async function onTreadVideo(file) {
-    setMeasuring(true);
-    const result = await upload(photo(code, 'tread'), '/tyres/' + code + '/tread-video', file);
-    setMeasuring(false);
-    if (!result) return; // el error ya se enseña arriba; se puede repetir el vídeo o escribir los mm
-    fill(result);
-    setSource('video_auto');
-    setEstimate(result);
+  // Las zonas salen de las ranuras medidas; mientras falten, las que no tengan ranura se quedan vacías.
+  function applyGrooves(next, total = count) {
+    setGrooves(next);
+    fill(zonesFromGrooves(next, total));
+    setSource('photo_auto');
+  }
+
+  // Revisión automática: el backend mide la ranura en la foto (< 1 s) y devuelve los mm y las tres líneas.
+  async function onGroovePhoto(n, file) {
+    setMeasuring((value) => value + 1);
+    const result = await upload(grooveSlot(n), '/tyres/' + code + '/groove-photo', file, { groove: n });
+    setMeasuring((value) => value - 1);
+    if (!result) return; // el error ya se enseña arriba; se puede repetir la foto o escribir los mm
+    setGrooves((current) => {
+      const next = [...current.filter((g) => g.groove !== n), { ...result, groove: n, adjusted: false }]
+        .sort((a, b) => a.groove - b.groove);
+      fill(zonesFromGrooves(next, count));
+      return next;
+    });
+    setSource('photo_auto');
+  }
+
+  // Al guardar en automático van también las ranuras (sus líneas y fotos) para la evidencia y el informe.
+  function onSave() {
+    if (source !== 'photo_auto') return save(numbers, source);
+    return save(numbers, source, {
+      grooves: withPrior.map(({ groove, depth_mm, lines, adjusted, frame_path }) => ({ groove, depth_mm, lines, adjusted, frame_path })),
+    });
   }
 
   let hint;
-  if (auto) {
-    hint = measuring ? t('video_measuring')
-      : estimate && source === 'video_auto' ? t('video_estimated', { confidence: t('confidence_' + (estimate.confidence_label ?? 'low')) })
-      : t('video_depth_hint');
+  if (automatic) {
+    hint = measuring ? t('groove_measuring') : source === 'photo_auto' && grooveDone ? t('groove_done') : t('groove_hint');
   } else {
     hint = dictation === 'sending' ? t('transcribing') : dictation ? t('dictate_' + dictation) : t('dictate_hint');
   }
-  const twi = auto && source === 'video_auto' && estimate?.warnings?.includes('twi_at_surface');
+  const pickMode = (next) => {
+    setMode(next);
+    if (next === 'caliper' && source === 'photo_auto') setSource('manual'); // los mm quedan, ya escritos a mano
+    if (next === 'auto' && grooves.length) applyGrooves(grooves);
+  };
 
   return (
     <section className="panel">
@@ -85,44 +131,68 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
         <CarMap progress={progress} onSelect={goTo} />
         <div>
           <h2><span className="wheel-code">{code}</span> {t(code)}</h2>
-          <p className="hint">{t(auto ? 'wheel_hint_auto' : 'wheel_hint')}</p>
-          {/* Con el coche en el suelo: delanteras desde delante (volante girado), traseras desde detrás. */}
-          {auto && <p className="hint">{t(code.startsWith('d') ? 'tread_from_front' : 'tread_from_behind')}</p>}
+          <p className="hint">{t(automatic ? 'wheel_hint_auto' : 'wheel_hint')}</p>
         </div>
       </div>
-      <div className="captures pair">
-        {views.map((view) => (auto && view === 'tread' ? (
-          <Capture key={view} label={t('video_tread')} type="video" guide="tread" torch maxSeconds={TREAD_VIDEO_SECONDS}
-            hint={t('record_hint_tread')} fileName="banda" slot={slots[photo(code, view)]} onFile={onTreadVideo} />
-        ) : (
-          <Capture key={view} label={t('photo_' + view)} type="image" guide={view} slot={slots[photo(code, view)]}
-            onFile={(file) => upload(photo(code, view), '/tyres/' + code + '/' + view, file)} />
-        )))}
+      {/* El técnico elige en cada rueda cómo la mide. */}
+      <div className="mode-switch" role="group" aria-label={t('mode_label')}>
+        {[['caliper', 'mode_caliper'], ['auto', 'mode_auto']].map(([value, label]) => (
+          <button key={value} type="button" className={mode === value ? '' : 'secondary'} aria-pressed={mode === value}
+            onClick={() => pickMode(value)}>{t(label)}</button>
+        ))}
       </div>
+      {automatic ? (
+        <>
+          <div className="captures pair">
+            <Capture label={t('photo_sidewall')} type="image" guide="sidewall" slot={slots[photo(code, 'sidewall')]}
+              onFile={(file) => upload(photo(code, 'sidewall'), '/tyres/' + code + '/sidewall', file)} />
+          </div>
+          <div className="groove-head">
+            <strong>{t('groove_title')}</strong>
+          </div>
+          {/* Siempre 3: interior, centro y exterior. Si hay dos ranuras centrales, la que mejor se vea. */}
+          <p className="hint">{t('groove_center_hint')}</p>
+          <div className="captures grooves">
+            {Array.from({ length: count }, (_, i) => i + 1).map((n) => (
+              <Capture key={n} label={t('groove_photo', { n, zone: t(grooveZone(n, count)) })} type="image" guide="tread"
+                slot={slots[grooveSlot(n)]} onFile={(file) => onGroovePhoto(n, file)} />
+            ))}
+          </div>
+          {readings.filter((g) => g.frame_url).map((reading) => (
+            <GrooveMeasure key={reading.groove} reading={reading}
+              priorMm={withPrior.find((g) => g.groove === reading.groove && g.prior)?.depth_mm ?? null}
+              label={t('groove_photo', { n: reading.groove, zone: t(grooveZone(reading.groove, count)) })}
+              onChange={(changed) => applyGrooves(grooves.map((g) => (g.groove === changed.groove ? changed : g)))} />
+          ))}
+        </>
+      ) : (
+        <div className="captures pair">
+          {views.map((view) => (
+            <Capture key={view} label={t('photo_' + view)} type="image" guide={view} slot={slots[photo(code, view)]}
+              onFile={(file) => upload(photo(code, view), '/tyres/' + code + '/' + view, file)} />
+          ))}
+        </div>
+      )}
       <div className="depth-entry" role="group" aria-labelledby="depth-title">
         <div className="depth-head">
           <strong id="depth-title">{t('depth_mm')}</strong>
-          {auto
-            ? source === 'video_auto' && estimate && <span className="estimate-badge">{t('estimated_video')}</span>
+          {automatic
+            ? source === 'photo_auto' && <span className="estimate-badge">{t('estimated_photo')}</span>
             : <DictateButton busy={dictation === 'sending'} onAudio={onAudio} onError={setDictation} />}
         </div>
         <div className="zone-fields">
           {zones.map((key) => (
             <label key={key}>
               {t(key)}
-              <input name={key} inputMode="decimal" autoComplete="off" value={values[key]} disabled={measuring}
+              <input name={key} inputMode="decimal" autoComplete="off" value={values[key]} disabled={measuring > 0}
                 aria-invalid={values[key] !== '' && numbers[key] === null}
                 className={below.includes(key) ? 'below' : undefined}
                 onChange={(event) => { setValues({ ...values, [key]: event.target.value }); setSource('manual'); }} />
             </label>
           ))}
         </div>
-        {/* Revisión automática: el desgaste de cada ranura pintado sobre el fotograma del vídeo (mientras no se corrijan los mm). */}
-        {auto && source === 'video_auto' && estimate?.frame_url && (
-          <TreadVideoWear code={code} overlay={estimate.overlay} frameUrl={estimate.frame_url} pattern={estimate.wear_pattern} />
-        )}
         {/* Bajo el umbral, la foto del pie de rey ocupa el sitio de la ayuda para que la rueda siga cabiendo sin scroll. */}
-        {below.length > 0 && !videoEvidence ? (
+        {below.length > 0 && !photoEvidence ? (
           <>
             <p className="sr-only" role="alert">{t('below_threshold', { zones: below.map((key) => t(key)).join(', '), mm: mm.format(threshold) })}</p>
             <div className="captures evidence">
@@ -134,17 +204,15 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
           </>
         ) : below.length > 0 ? (
           <p className="hint error-text" role="alert">
-            {t('below_threshold_video', { zones: below.map((key) => t(key)).join(', '), mm: mm.format(threshold) })}
+            {t('below_threshold_photo', { zones: below.map((key) => t(key)).join(', '), mm: mm.format(threshold) })}
           </p>
         ) : (
-          <p className={'hint' + (['error', 'silence'].includes(dictation) || twi ? ' error-text' : '')} role="status">
-            {twi ? t('twi_at_surface') : hint}
-          </p>
+          <p className={'hint' + (['error', 'silence'].includes(dictation) ? ' error-text' : '')} role="status">{hint}</p>
         )}
       </div>
       <BottomBar>
         <button type="button" className="secondary" onClick={back}>{t('back')}</button>
-        <button disabled={!ready || busy} onClick={() => save(numbers, source)}>{t('next')}</button>
+        <button disabled={!ready || busy} onClick={onSave}>{t('next')}</button>
       </BottomBar>
     </section>
   );
