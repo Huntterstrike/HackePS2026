@@ -1,11 +1,12 @@
 import { localizedError } from '../localizedCopy';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { request, uploadWalkaround } from '../api';
 import { useT } from '../i18n';
 import TyreLoader from '../components/common/TyreLoader';
 import ConfirmedStep from '../components/inspection/ConfirmedStep';
 import Stopwatch from '../components/common/Stopwatch';
 import { startTimer, stopTimer } from '../stopwatch';
+import { guideMode, say } from '../voice';
 import Progress from '../components/inspection/Progress';
 import ReviewStep from '../components/inspection/ReviewStep';
 import SteeringNotice from '../components/inspection/SteeringNotice';
@@ -72,7 +73,7 @@ function slotsFrom(inspection) {
 // Página del mecánico: guarda el estado de la inspección y decide qué paso se ve.
 // reception: recepción registra la entrada y la asigna a un mecánico (onAssigned con el aviso); no hace la revisión.
 export default function Inspection({ reception = false, onAssigned }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const [inspection, setInspection] = useState(null);
   const [step, setStep] = useState(0);
   const [briefed, setBriefed] = useState(false); // aviso del volante visto
@@ -122,6 +123,15 @@ export default function Inspection({ reception = false, onAssigned }) {
     if (!inspection || inspection.status === 'confirmed') forgetInspection();
     else remember({ plate: inspection.vehicle.plate, country, step, briefed });
   }, [inspection?.vehicle.plate, inspection?.status, step, briefed, resuming, country]);
+
+  // Guía por voz: al terminar el análisis (pasa a «por revisar» mientras se ve), «Todo listo. Revisa y confirma».
+  const lastStatus = useRef(null);
+  useEffect(() => {
+    const status = inspection?.status;
+    if (lastStatus.current === 'draft' && status === 'ready_for_review' && !reception
+        && inspection.review_mode !== 'automatic' && guideMode() === 'voice') say(['review'], lang);
+    lastStatus.current = status ?? null;
+  }, [inspection?.status]);
 
   // Cronómetro: arranca cuando el mecánico empieza por las ruedas y para al confirmar.
   useEffect(() => {
