@@ -513,7 +513,7 @@ class VideoDetectionTests(TestCase):
         result = validate_reply({"reviews": [row]}, {"mark": {"one", "two"}})["reviews"][0]
         self.assertEqual(result["decision"], "discarded")
 
-    def test_gemini_discards_a_plain_non_damage_from_a_single_view(self):
+    def test_gemini_discards_parts_background_and_reflections_from_a_single_view(self):
         from ai.vehicle360.gemini_review import validate_reply
 
         def review(reason):
@@ -521,11 +521,13 @@ class VideoDetectionTests(TestCase):
                    "type": "unknown", "location": "unknown", "view_ids": ["one"]}
             return validate_reply({"reviews": [row]}, {"mark": {"one"}})["reviews"][0]
 
-        # A door handle or the floor is not damage whatever the angle; a reflection may hide a scratch.
+        # A door handle or the floor is not damage whatever the angle, and a reflection rarely is.
         self.assertEqual(review("standard_part")["decision"], "discarded")
         self.assertEqual(review("background")["decision"], "discarded")
-        self.assertEqual(review("reflection")["decision"], "uncertain")
-        self.assertEqual(review("reflection")["reason"], "reflection")
+        self.assertEqual(review("reflection")["decision"], "discarded")
+        # Dirt or a panel gap may hide a real mark: with one view they stay for the mechanic.
+        self.assertEqual(review("dirt")["decision"], "uncertain")
+        self.assertEqual(review("panel_gap")["reason"], "panel_gap")
         with self.assertRaises(ValueError):
             review("a hunch")
 

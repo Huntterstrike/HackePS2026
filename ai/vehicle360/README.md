@@ -196,15 +196,18 @@ que cada vista pertanyi al candidat i genera localment els recomptes i la
 descripció amb una plantilla en català. Quan Gemini proposa un descart amb
 una sola vista, el programa el conserva com a `uncertain`, tret que el motiu
 sigui un element de sèrie (`standard_part`: maneta, retrovisor, emblema,
-tapa de combustible, llum, matrícula) o el fons (`background`). El valor
-original queda a `gemini_decision`. Les decisions són propostes per a la
-revisió del mecànic.
+tapa de combustible, llum, matrícula), el fons (`background`) o un reflex
+(`reflection`). El valor original queda a `gemini_decision`. Les decisions
+són propostes per a la revisió del mecànic.
 
 A les 340 marques etiquetades, amb una sola vista per marca, Gemini descarta
 el 94 % dels falsos avisos i també el 20 % dels danys reals, sobretot com a
-reflexos. Per això només es dona per bo amb una vista el descart d'elements
-de sèrie i de fons: treu 89 dels 249 falsos de la llista principal i hi deixa
-35 dels 36 danys reals.
+reflexos. Donar per bons amb una vista els descarts d'elements de sèrie i de
+fons treu 89 dels 249 falsos de la llista principal i hi deixa 35 dels 36
+danys reals. Afegir-hi els reflexos en treu 191 i n'hi deixa 28: la llista
+principal passa del 35 % al 57 % de precisió, i els danys reals que Gemini
+pren per reflexos queden a la llista secundària. Ensenyar-li la mateixa zona
+un instant abans i després no ajuda: descarta més danys reals.
 
 ## Resultats
 
