@@ -1,6 +1,6 @@
 import pytest
 
-from ai.tyres.tread import build_depth, tread_status, wear_map, wear_pattern, zones_from_measures
+from ai.tyres.tread import build_depth, measure_tread, tread_status, wear_map, wear_pattern
 
 
 @pytest.mark.parametrize(
@@ -35,14 +35,17 @@ def test_wear_map_va_de_interior_a_exterior():
     assert row == sorted(row, reverse=True)
 
 
-def test_zonas_segun_numero_de_fotos():
-    assert zones_from_measures([3.0])[:3] == (3.0, 3.0, 3.0)
-    assert zones_from_measures([2.0, 4.0])[:3] == (4.0, 3.0, 2.0)        # exterior, interior
-    assert zones_from_measures([2.0, 3.0, 2.5])[:3] == (2.5, 3.0, 2.0)   # ext, centro, int
+def test_desde_fotos_no_se_inventa_ningun_numero(tmp_path):
+    photo = tmp_path / "banda.jpg"
+    photo.write_bytes(b"x")
+    depth = measure_tread([photo])
+    assert depth.inner_mm is None and depth.min_mm is None
+    assert depth.warnings == ["depth_from_photo_not_available"]
+    assert measure_tread([]).warnings == ["no_images"]
 
 
 def test_profundidad_completa_r1():
-    depth = build_depth(2.0, 3.0, 2.0, confidence=0.7, method="coin_1eur")
+    depth = build_depth(2.0, 3.0, 2.0, confidence=0.7, method="caliper")
     assert depth.min_mm == 2.0 and depth.status == "replace"
     assert depth.wear_pattern == "both_edges"
     assert depth.grade_row("R1")["center_mm"] == 3.0
