@@ -3,11 +3,10 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { useT } from '../../i18n';
-import { buildReportCar } from './carGeometry';
-import { anchorFor, damageLevel, hasAnchor, LEVEL_COLORS } from './damage';
+import { damageSurfacePoint, disposeMeshes, loadReportCar } from './carGeometry';
+import { damageLevel, hasAnchor, LEVEL_COLORS } from './damage';
 
-// Coche genérico (sin marca) visto en 3D, con un punto por daño en su pieza. Se gira con el dedo; al tocar un
-// punto se elige ese daño. Las posiciones de cada pieza están en damage.js.
+// El modelo de referencia permite girar el coche y elegir cada daño marcado en la carrocería.
 const TARGET = new THREE.Vector3(0, 0.7, 0);
 
 const VIEWS = {
@@ -33,29 +32,12 @@ function softShadow() {
   return shadow;
 }
 
-// Punto de un daño encima de la carrocería: se lanza un rayo desde fuera hacia la pieza (desde delante o detrás
-// para parachoques y luces, desde arriba para techo, capó, maletero y lunas, y de lado para el resto) y se queda
-// justo por fuera del primer impacto. Sirve para las tres carrocerías sin medir cada una.
-const FROM_FRONT = /^(front_bumper|headlight)/;
-const FROM_REAR = /^(rear_bumper|taillight)/;
-const FROM_TOP = /^(hood|roof|trunk|windshield|rear_window)$/;
-const surfaceRay = new THREE.Raycaster();
-function surfacePoint(car, part, body) {
-  const [x, y, z] = car.userData.anchors[part] ?? anchorFor(part, body);
-  const start = FROM_FRONT.test(part) ? [6, y, z] : FROM_REAR.test(part) ? [-6, y, z] : FROM_TOP.test(part) ? [x, 6, z] : [x, y, Math.sign(z) * 6];
-  const origin = new THREE.Vector3(...start);
-  surfaceRay.set(origin, new THREE.Vector3(x, y, z).sub(origin).normalize());
-  car.updateMatrixWorld(true); // se llama antes del primer dibujado
-  const [hit] = surfaceRay.intersectObject(car, true);
-  if (!hit) return [x, y, z];
-  const point = hit.point.add(surfaceRay.ray.direction.clone().multiplyScalar(-0.07));
-  return [point.x, point.y, point.z];
-}
-
 // children: el bocadillo de cómic del daño elegido; se dibuja encima del coche apuntando a su punto.
-export default function Car3D({ damages, selected, onSelect, label, body = 'hatchback', color, children }) {
+export default function Car3D({ damages, selected, onSelect, label, color, children }) {
   const { t } = useT();
-  const [unavailable, setUnavailable] = useState(false);
+  const [status, setStatus] = useState('loading');
+  const unavailable = status === 'unavailable';
+  const ready = status === 'ready';
   const [activeView, setActiveView] = useState('overview');
   const holder = useRef(null);
   const bubble = useRef(null);
@@ -68,15 +50,15 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     } catch {
-      setUnavailable(true);
+      setStatus('unavailable');
       return;
     }
-    setUnavailable(false);
+    setStatus('loading');
     setActiveView('overview');
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.14;
+    renderer.toneMappingExposure = 1.05;
     element.appendChild(renderer.domElement);
     const world = new THREE.Scene();
     // Reflejos de estudio en la pintura y los cristales.
@@ -91,11 +73,12 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
     key.position.set(4, 7, -4);
     const rim = new THREE.DirectionalLight(0xffffff, 1.1);
     rim.position.set(-4, 5, 3);
-    const car = buildReportCar(body, color);
+    let car;
+    let disposed = false;
     const shadow = softShadow();
     shadow.scale.set(6.1, 3.1, 1);
     shadow.position.y = -0.008;
-    world.add(key, rim, car, shadow);
+    world.add(key, rim, shadow);
     const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
     camera.position.set(...VIEWS.overview);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -131,7 +114,7 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
     let down = null;
     const onDown = (event) => { down = [event.clientX, event.clientY]; };
     const onUp = (event) => {
-      if (!down || Math.hypot(event.clientX - down[0], event.clientY - down[1]) > 8) return;
+      if (!car || !down || Math.hypot(event.clientX - down[0], event.clientY - down[1]) > 8) return;
       const box = renderer.domElement.getBoundingClientRect();
       const tapX = event.clientX - box.left;
       const tapY = event.clientY - box.top;
@@ -182,7 +165,7 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
         ring.lookAt(camera.position);
       }
       renderer.render(world, camera);
-      placeBubble();
+      if (car) placeBubble();
       state.dirty = false;
     });
 
@@ -205,40 +188,50 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
       box.style.setProperty('--tail', (x - left + half) + 'px');
       box.classList.toggle('below', !above);
     }
-    Object.assign(scene.current, { markers, camera, car, focus: null, dirty: true }); // sin pisar onSelect, que se asigna en cada render
+    Object.assign(scene.current, { markers, car: null, focus: null, dirty: true });
+    loadReportCar(color).then((model) => {
+      if (disposed) {
+        disposeMeshes(model);
+        return;
+      }
+      car = model;
+      world.add(car);
+      Object.assign(scene.current, { car, dirty: true });
+      setStatus('ready');
+    }).catch(() => {
+      if (!disposed) {
+        renderer.setAnimationLoop(null);
+        setStatus('unavailable');
+      }
+    });
 
     return () => {
+      disposed = true;
       renderer.setAnimationLoop(null);
       observer.disconnect();
       controls.dispose();
-      const materials = new Set();
-      world.traverse((object) => {
-        object.geometry?.dispose();
-        for (const material of [object.material].flat()) if (material) materials.add(material);
-      });
-      for (const material of materials) {
-        material.map?.dispose();
-        material.dispose();
-      }
+      disposeMeshes(world);
       environment.dispose();
-      Object.assign(scene.current, { markers: null, camera: null, car: null });
+      Object.assign(scene.current, { markers: null, car: null });
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [body, color]);
+  }, [color]);
 
   scene.current.onSelect = onSelect;
 
   // Puntos de los daños: uno por daño; si varios caen en la misma pieza, se separan un poco.
   useEffect(() => {
-    const { markers } = scene.current;
-    if (!markers) return;
+    const { markers, car } = scene.current;
+    if (!car || !markers) return;
     markers.children.forEach((marker) => marker.traverse((object) => { object.geometry?.dispose(); object.material?.dispose(); }));
     markers.clear();
     const used = {};
     for (const damage of damages.filter(hasAnchor)) {
       const count = (used[damage.part] = (used[damage.part] ?? 0) + 1) - 1;
-      const [x, y, z] = surfacePoint(scene.current.car, damage.part, body);
+      const position = damageSurfacePoint(car, damage.part);
+      if (!position) continue;
+      const [x, y, z] = position;
       const color = LEVEL_COLORS[damageLevel(damage)];
       const marker = new THREE.Group();
       marker.add(new THREE.Mesh(new THREE.SphereGeometry(0.067, 16, 16), new THREE.MeshBasicMaterial({ color })));
@@ -249,12 +242,12 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
       markers.add(marker);
     }
     scene.current.dirty = true;
-  }, [damages, body, color]);
+  }, [damages, ready, color]);
 
   // Daño elegido: su punto late más y la cámara se pone de cara a él.
   useEffect(() => {
-    const { markers } = scene.current;
-    if (!markers) return;
+    const { markers, car } = scene.current;
+    if (!car || !markers) return;
     scene.current.dirty = true;
     for (const marker of markers.children) marker.userData.active = marker.userData.id === selected;
     const marker = markers.children.find((item) => item.userData.active);
@@ -264,7 +257,7 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
     if (!direction.lengthSq()) direction.set(1, 0, 0); // techo: desde delante
     scene.current.focus = TARGET.clone().add(direction.multiplyScalar(6.5)).setY(3);
     setActiveView(null);
-  }, [selected, damages, body, color]);
+  }, [selected, damages, ready, color]);
 
   function chooseView(view) {
     onSelect(null);
@@ -274,10 +267,10 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
 
   return (
     <div className="car3d-wrap">
-      <div ref={holder} className="car3d" role="img" aria-label={label} hidden={unavailable} />
-      {unavailable ? (
-        <p className="hint">{t('car3d_unavailable')}</p>
-      ) : (
+      <div ref={holder} className="car3d" role="img" aria-label={label} aria-busy={!ready} hidden={unavailable} />
+      {status === 'loading' && <p className="car3d-loading" role="status">{t('car3d_loading')}</p>}
+      {unavailable && <p className="hint">{t('car3d_unavailable')}</p>}
+      {ready && (
         <div className="car3d-views" role="group" aria-label={t('car3d_views')}>
           {Object.keys(VIEWS).map((view) => (
             <button key={view} type="button" aria-pressed={activeView === view} onClick={() => chooseView(view)}>
@@ -286,7 +279,10 @@ export default function Car3D({ damages, selected, onSelect, label, body = 'hatc
           ))}
         </div>
       )}
-      {children && <div ref={bubble} className={unavailable ? 'comic-bubble car3d-static-bubble' : 'comic-bubble'}
+      {ready && <a className="car3d-credit" href={import.meta.env.BASE_URL + 'models/CREDITS.md'} target="_blank" rel="noreferrer">
+        {t('car3d_reference')} · RBLXSupercars
+      </a>}
+      {(ready || unavailable) && children && <div ref={bubble} className={unavailable ? 'comic-bubble car3d-static-bubble' : 'comic-bubble'}
         role="dialog" aria-live="polite">{children}</div>}
     </div>
   );

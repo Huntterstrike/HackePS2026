@@ -24,7 +24,7 @@ export default function DamageList({ damages: confirmed, vehicle }) {
       <h2 className="report-damages">{t('body')}</h2>
       <Suspense fallback={<span className="skeleton car3d" />}>
         <Car3D damages={damages} selected={current && hasAnchor(current) ? selected : null} onSelect={setSelected}
-          body={vehicle?.body_type} color={vehicle?.color} label={t('car3d_label', { n: damages.filter(hasAnchor).length })}>
+          color={vehicle?.color} label={t('car3d_label', { n: damages.filter(hasAnchor).length })}>
           {current && hasAnchor(current) && (
             <>
               <span className={'comic-title ' + damageLevel(current)}>{t('level_' + damageLevel(current))}</span>

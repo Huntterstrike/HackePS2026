@@ -529,6 +529,8 @@ button.inspection-row:hover .row-main strong { text-decoration: underline; }
 .car3d[hidden] { display: none; }
 .car3d canvas { display: block; cursor: grab; }
 .car3d canvas:active { cursor: grabbing; }
+.car3d-loading { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #e3e8ef; pointer-events: none; }
+.car3d-credit { display: block; margin-top: .35rem; color: var(--muted); text-align: center; font-size: .75rem; }
 .car3d-views { display: flex; justify-content: center; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }
 .car3d-views button {
   min-height: 2.75rem;
