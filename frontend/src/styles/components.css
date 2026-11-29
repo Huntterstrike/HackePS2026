@@ -728,3 +728,4 @@ button.add-technician { margin: -.25rem 0 1rem; }
 .review-verdict.pending { background: var(--plan-bg); color: var(--plan); }
 .tyres-ok { margin: .5rem 0 1rem; }
 .tyres-ok summary { cursor: pointer; padding: .65rem 0; color: var(--ok); font-weight: 800; }
+.email-report { display: grid; justify-items: center; gap: .5rem; margin-top: 1rem; text-align: center; }

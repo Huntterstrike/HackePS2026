@@ -61,13 +61,13 @@ export default function EmailReport({ inspectionId, initialDelivery }) {
   }, [endpoint, sending]);
 
   return (
-    <>
+    <div className="email-report">
       <button type="button" className="secondary" aria-live="polite" disabled={busy || sending || sent} onClick={sendEmail}>
         {t(sending || busy ? 'report_email_sending' : sent ? 'report_email_sent' : failed ? 'report_email_retry' : 'report_email_send')}
       </button>
       {(error || failed) && !busy && !sending && <p className="feedback error" role="alert">
         {error ? localizedError(error, t) : t(delivery?.error === 'no_customer_contact' ? 'report_email_missing' : 'report_email_failed')}
       </p>}
-    </>
+    </div>
   );
 }
