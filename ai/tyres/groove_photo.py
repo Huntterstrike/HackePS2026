@@ -48,6 +48,7 @@ MAX_TILT = 30              # grados que se prueban alrededor de la vertical para
 MIN_DEPTH, MAX_DEPTH = 1.0, 8.5
 PRIOR_WINDOW_MM = 2.0
 PRIOR_SD_MM = PRIOR_WINDOW_MM / 2   # dispersión esperada entre ranuras de una rueda (±2 mm ≈ 2 desviaciones)
+CENTER_SD_Y, CENTER_SD_X = 0.15, 0.25  # el testigo va centrado en la foto (desviación en fracciones)
 EDGE_PX_SD = 1.5                    # error típico al situar un borde (px de la foto analizada)
 SLOPE_SD, SLOPE_SD_UNKNOWN = 0.02, 0.08  # error de la inclinación de la ranura: seguida / no encontrada
 MIN_STEP = 0.06            # salto de brillo mínimo (fracción) para fiarse de un borde
@@ -127,7 +128,11 @@ def _strongest_edge(norm: np.ndarray) -> dict | None:
     summed = cv2.boxFilter(response, -1, (width, 3), normalize=True)
     mask = np.zeros_like(summed)
     mask[int(h * 0.12):int(h * 0.88), int(w * 0.15):int(w * 0.85)] = 1
-    summed *= mask
+    # El técnico centra el testigo en la foto: los bordes de las laminillas de los tacos (también horizontales y
+    # de claro a oscuro) quedan más lejos del centro. Se favorece el centro sin descartar el resto.
+    ys = (np.arange(h, dtype=np.float32) / h - 0.5) / CENTER_SD_Y
+    xs = (np.arange(w, dtype=np.float32) / w - 0.5) / CENTER_SD_X
+    summed *= mask * np.exp(-0.5 * ys[:, None] ** 2) * np.exp(-0.5 * xs[None, :] ** 2)
     y, x = np.unravel_index(int(np.argmax(summed)), summed.shape)
     peak = float(summed[y, x])
     if peak <= 0:

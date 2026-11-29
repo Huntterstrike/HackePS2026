@@ -149,7 +149,8 @@ base se prolongan con la inclinación de la ranura). Sin factor de calibración 
   propagado a los mm; pocos px entre la base y el canto → mucho error. Confianza alta ≤ 0,8 mm, media ≤ 1,5.
 - Prior de la rueda (`apply_tyre_prior`): media de las 3 ranuras ponderada por 1/σ², cada ranura se acerca a ella
   según su incertidumbre (1 mm entre ranuras), como mucho ±2 mm, todo entre 1 y 8,5 mm.
-- Evaluación (N1, 5,0 mm): foto 7,5 / 3,5 / 5,9 (error medio 1,63 mm) → con el prior 4,7 / 3,5 / 4,7 (0,70 mm). La
+- Evaluación (N1 y N2, 6 fotos de 5,0 mm): por foto, error medio 1,43 mm; con el prior de la rueda, 0,50 mm. El testigo
+  se busca cerca del centro de la foto (el técnico lo centra; si no, confunde las laminillas de los tacos). La
   ranura 2 sale «segura» y se equivoca (la base cae en la línea de color del neumático): hacen falta más fotos
   etiquetadas para afinar la detección. `--debug carpeta/` guarda las fotos con las líneas.
 
