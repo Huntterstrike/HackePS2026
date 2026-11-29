@@ -149,10 +149,14 @@ base se prolongan con la inclinación de la ranura). Sin factor de calibración 
   propagado a los mm; pocos px entre la base y el canto → mucho error. Confianza alta ≤ 0,8 mm, media ≤ 1,5.
 - Prior de la rueda (`apply_tyre_prior`): media de las 3 ranuras ponderada por 1/σ², cada ranura se acerca a ella
   según su incertidumbre (1 mm entre ranuras), como mucho ±2 mm, todo entre 1 y 8,5 mm.
-- Evaluación (N1 y N2, 6 fotos de 5,0 mm): por foto, error medio 1,43 mm; con el prior de la rueda, 0,50 mm. El testigo
-  se busca cerca del centro de la foto (el técnico lo centra; si no, confunde las laminillas de los tacos). La
-  ranura 2 sale «segura» y se equivoca (la base cae en la línea de color del neumático): hacen falta más fotos
-  etiquetadas para afinar la detección. `--debug carpeta/` guarda las fotos con las líneas.
+- Líneas paralelas (como en la foto etiquetada con curvas): el rojo es la arista del taco (el borde vertical más
+  marcado fuera del testigo, ±1,4 px de la etiqueta); el verde, el siguiente borde de signo contrario hacia dentro
+  (la base de la pared); el azul no se busca: va paralelo a la verde a 1,6 mm, que en las etiquetas es siempre un
+  34 % del ancho del testigo (`FACE_SHARE`). Rojo y verde se siguen como curvas a lo largo de la ranura y la
+  profundidad usa la mediana de su separación en todas las filas: `mm = 1,6 × (verde − rojo) / (0,34 × testigo)`.
+- Evaluación (N1 y N2, 6 fotos de 5,0 mm): por foto 4,7 / 4,6 / 5,4 / 4,8 / 2,5 / 2,2 → error medio 1,10 mm (antes
+  1,43). N2_g2 y N2_g3 salen cortas con confianza alta y arrastran el prior de su rueda (1,47 mm con el prior). Hacen
+  falta más fotos etiquetadas para afinar la elección del verde. `--debug carpeta/` guarda las fotos con las líneas.
 
 ### Profundidad con el vídeo de la banda (`tread_video.py`, ya no lo usa el front)
 

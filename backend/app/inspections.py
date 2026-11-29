@@ -13,7 +13,7 @@ from copy import deepcopy
 from datetime import date, datetime, timezone
 from pathlib import PurePosixPath
 from secrets import token_urlsafe
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, Header, Request, Response, UploadFile
@@ -110,7 +110,7 @@ class GrooveReading(BaseModel):
     groove: int = Field(ge=1, le=3)                 # 1 = interior, 2 = centro, 3 = exterior
     depth_mm: float = Field(ge=0, le=30)
     # {axis: "x", surface, twi, floor (fracción del ancho de la foto), slope, y_measure, twi_y, y: [y0, y1]}
-    lines: dict[str, float | str | list[float]] | None = None
+    lines: dict[str, Any] | None = None  # posiciones, tramo, curvas (listas de [x, y]) del detector
     adjusted: bool = False                          # (ya no se usa: las líneas no se mueven)
     raw_depth_mm: float | None = Field(default=None, ge=0, le=30)  # lo de la foto, antes del prior de la rueda
     sigma_mm: float | None = Field(default=None, ge=0, le=10)      # incertidumbre de la foto

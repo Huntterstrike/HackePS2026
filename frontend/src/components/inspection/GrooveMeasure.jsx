@@ -74,7 +74,8 @@ export default function GrooveMeasure({ reading, label, priorMm = null }) {
   const [y0, y1] = lines.y ?? [0.3, 0.7];
   const twiY = lines.twi_y ?? y0;
   // Zoom a la zona del testigo, con margen, conservando la proporción de la foto.
-  const xs = LINES.map(([key]) => lines[key]);
+  const xs = [...LINES.map(([key]) => lines[key]),
+    ...Object.values(lines.curves ?? {}).flat().map(([x]) => x)];
   const cx0 = Math.max(0, Math.min(...xs) - 0.14);
   const cx1 = Math.min(1, Math.max(...xs) + 0.14);
   const cy0 = Math.max(0, y0 - 0.03);
@@ -103,6 +104,12 @@ export default function GrooveMeasure({ reading, label, priorMm = null }) {
         <line x1={view[0]} x2={view[0] + view[2]} y1={yMeasure * h} y2={yMeasure * h} className="groove-measure-row"
           strokeWidth={stroke / 3} />
         {LINES.map(([name, , colour]) => {
+          // Curvas seguidas a lo largo de la ranura (la azul, paralela a la verde a 1,6 mm); si no hay, recta.
+          const curve = lines.curves?.[name];
+          if (curve?.length > 1) {
+            return <polyline key={name} points={curve.map(([x, y]) => `${x * w},${y * h}`).join(' ')} fill="none"
+              stroke={colour} strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" />;
+          }
           const ya = (name === 'twi' ? twiY : y0) * h;
           const yb = y1 * h;
           return <line key={name} x1={xAt(name, ya / h)} x2={xAt(name, yb / h)} y1={ya} y2={yb} stroke={colour}
