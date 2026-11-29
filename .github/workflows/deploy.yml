@@ -17,6 +17,9 @@ env:
   VITE_AUTH0_DOMAIN: dev-fdgo86miizd3smze.us.auth0.com
   VITE_AUTH0_CLIENT_ID: GIHvd5XKqDQUbAxHDVTTz1i3sbCv5EhR
   VITE_AUTH0_AUDIENCE: https://rodi-vision/api
+  # Web pública del cliente: QR del PDF, enlace del correo, callback de n8n y QR de la app (también en el APK).
+  PUBLIC_URL: https://rodi-vision.web.app
+  VITE_PUBLIC_URL: https://rodi-vision.web.app
 
 jobs:
   backend:
@@ -85,7 +88,7 @@ jobs:
       - name: Build Android debug APK
         working-directory: frontend
         env:
-          VITE_API_URL: https://rodi-vision.web.app
+          VITE_API_URL: ${{ env.PUBLIC_URL }}
         run: |
           npm run build
           npx --no-install cap sync android
@@ -174,11 +177,11 @@ jobs:
           TYRE_UPDATED: "${{ steps.tyre_deploy.outputs.updated }}"
         run: |
           gcloud run jobs update rodi-360-worker --image="$REGISTRY/worker:$GITHUB_SHA" --update-secrets=GEMINI_API_KEY=rodi-gemini-api-key:1 --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
-          tyre_flags=()
+          api_env="PUBLIC_BASE_URL=$PUBLIC_URL"
           if [[ "$TYRE_UPDATED" == true ]]; then
-            tyre_flags+=(--update-env-vars=TYRE_TARGETED_JOBS=1)
+            api_env="$api_env,TYRE_TARGETED_JOBS=1"
           fi
-          gcloud run services update rodi-api --image="$REGISTRY/api:$GITHUB_SHA" --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet "${tyre_flags[@]}"
+          gcloud run services update rodi-api --image="$REGISTRY/api:$GITHUB_SHA" --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet --update-env-vars="$api_env"
           url=$(gcloud run services describe rodi-api --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(status.url)')
           curl --fail --silent --show-error --retry 3 "$url/health"
       - name: Publish both Firebase Hosting sites
