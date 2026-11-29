@@ -13,7 +13,7 @@ PROMPT = (
     "la profundidad del dibujo de un neumático, en milímetros, en tres zonas: interior, centro y exterior (o "
     "«dentro», «medio», «fuera»; en español, catalán o inglés, con coma o punto decimal). "
     "Los talleres están en Cataluña: si suena a francés o a otra lengua romance, es catalán. En catalán, «u», «un» "
-    "o «una» es 1, «dues» es 2 y «centre» es el centro. Ignora muletillas («a veure», «doncs», «eh», «bueno»). "
+    "o «una» es 1, «dues» es 2 y «centre» es el centro. Ignora muletillas («a veure», «doncs», «eh», «bueno») y el aviso de que ya tiene las medidas («ya», «ja», «listo», «done»): «ya, 3, 4, 5» es interior 3, centro 4 y exterior 5. "
     "Primero indica en `speech_detected` si hay voz humana diciendo palabras. Si no hay voz (silencio, ruido, "
     "música), `speech_detected` es false, `transcript` vacío y las tres zonas null. "
     "Si hay voz, pon en `transcript` lo que dice literalmente y en cada zona el valor en mm que se dice; una zona "

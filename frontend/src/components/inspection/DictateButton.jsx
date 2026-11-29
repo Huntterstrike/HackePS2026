@@ -5,10 +5,10 @@ import { say } from '../../voice';
 const SILENCE_RMS = 0.02; // por debajo, no hay voz: Gemini se inventa medidas con un audio en silencio
 const CALIBRATION_MS = 300; // ruido del taller al abrir el micro: la voz tiene que destacar sobre él
 const END_SILENCE_MS = 1500; // tras hablar, este silencio para la grabación sola (manos libres)
-const MAX_MS = 15000;
+const MAX_MS = 90000; // en silencio mientras mide con el pie de rey; para al callarse tras el «ya, 3, 4, 5»
 
 // Graba el dictado del pie de rey y entrega el audio con onAudio(file). Para solo tras 1,5 s de silencio después
-// de hablar (también se puede tocar para parar). Con autoStart, dice «Habla ahora» y empieza sin tocar.
+// de hablar (también se puede tocar para parar). Con autoStart, dice «Avísame cuando tengas las medidas» y espera sin tocar.
 // Si no se ha oído nada, avisa con onError('silence') en lugar de enviarlo.
 export default function DictateButton({ busy, onAudio, onError, autoStart = false }) {
   const { t, lang } = useT();
