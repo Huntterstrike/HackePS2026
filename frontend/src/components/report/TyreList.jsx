@@ -5,6 +5,7 @@ import TreadHeatmap from './TreadHeatmap';
 
 const FINDINGS = ['crack', 'cut', 'bulge', 'puncture', 'abrasion', 'other'];
 const OLD_YEARS = 6; // a partir de aquí la goma envejece aunque quede dibujo
+const ESTIMATED = { twi_photo: 'depth_estimated_photo', parallax: 'depth_estimated_video' };
 
 // Las cuatro ruedas del informe con su semáforo, el mapa de calor del desgaste de la banda y lo que dice el
 // flanco: medida, marca, fecha de fabricación (DOT) con la edad y, si el mecánico lo ha confirmado, el daño.
@@ -31,6 +32,8 @@ export default function TyreList({ tyres }) {
               {(brand || size) && <p className="hint">{[brand, size].filter(Boolean).join(' · ')}</p>}
               {dot && <p className="hint">{t('tyre_made', { week: dot.week, year: dot.year, age })}</p>}
               {tyre.depth && <><DepthBadge depth={tyre.depth} /><DepthMeter depth={tyre.depth} /></>}
+              {/* Sin pie de rey los mm son una estimación (foto del testigo o vídeo): el cliente lo tiene que saber. */}
+              {ESTIMATED[tyre.depth?.estimate?.method] && <p className="hint">{t(ESTIMATED[tyre.depth.estimate.method])}</p>}
               {age !== null && age >= OLD_YEARS && <p className="tyre-note plan">{t('tyre_old')}</p>}
               {sidewall && (
                 <p className={'tyre-note ' + (sidewall.status === 'damaged' ? 'bad' : 'plan')}>{t('sidewall_report', { findings })}</p>
