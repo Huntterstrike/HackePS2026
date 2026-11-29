@@ -35,7 +35,19 @@ Temps d'anàlisi en un portàtil (Ryzen 7 4800H) amb dos vídeos de 26 i 33 s, 1
 | 2 | 1,75 s per fotograma | 1,81 s per fotograma |
 | 8 | 1,09 s per fotograma | 1,18 s per fotograma |
 
-El job `rodi-360-worker` de Cloud Run té 2 CPU i 4 GiB. Amb 8 CPU, l'anàlisi d'un vídeo trigaria un terç menys que ara.
+Amb una GPU NVIDIA l'anàlisi la fa servir sola, sempre que ONNX Runtime tingui CUDA. Això és el que instal·la `requirements-gpu.txt`, que substitueix `requirements.txt` a la imatge del worker i en un PC amb GPU. Si el controlador no veu cap GPU, continua amb la CPU. En el mateix portàtil, amb una RTX 3050, els dos vídeos de la taula passen de 141 s a 18 s i donen els mateixos candidats.
+
+Per activar la GPU al job de Cloud Run, que demana un mínim de 4 CPU i 16 GiB:
+
+```powershell
+gcloud run jobs update rodi-360-worker --gpu 1 --gpu-type nvidia-l4 --cpu 4 --memory 16Gi --no-gpu-zonal-redundancy --region europe-west1
+```
+
+Per tornar a la CPU, `--gpu 0 --cpu 8 --memory 4Gi`. El registre de cada execució diu si els detectors han fet servir `CUDAExecutionProvider` o `CPUExecutionProvider`. Per comprovar-ho sense cap inspecció, el worker té una autocomprovació que carrega el detector i cronometra un fotograma:
+
+```powershell
+gcloud run jobs execute rodi-360-worker --args=--self-check --wait --region europe-west1
+```
 
 ## Mode amb retalls i comparativa
 
