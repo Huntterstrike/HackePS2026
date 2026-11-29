@@ -61,6 +61,14 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
   const autoNext = useRef(false); // sigue en pie pasar sola a la siguiente (lo cancela «Corregir» o editar)
   const stopAuto = () => { autoNext.current = false; setReading(false); setCountdown(null); };
   const hands = !automatic && guide === 'voice';
+  const handsAuto = automatic && guide === 'voice'; // automática: la voz guía foto a foto (las líneas se revisan a la vista)
+  const announced = useRef(false); // «Medido: …» una vez por rueda
+  const greeted = useRef(false); // «Guía por voz activada» solo una vez, aunque se cambie de modo
+  const firstPrompt = () => {
+    const key = code === CODES[0] && !greeted.current ? 'guide_on' : 'photo_sidewall';
+    greeted.current = true;
+    return [key];
+  };
 
   const taken = (key) => ['uploading', 'done'].includes(slots[key]?.state);
   const photo = (wheel, view) => 'tyre-' + wheel + '-' + view;
@@ -97,9 +105,23 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
   const sidewallTaken = taken(photo(code, 'sidewall'));
   useEffect(() => {
     if (!hands || photosTaken) return;
-    if (!sidewallTaken) say(code === CODES[0] ? ['guide_on'] : ['photo_sidewall'], lang);
+    if (!sidewallTaken) say(firstPrompt(), lang);
     else say(['photo_tread'], lang);
   }, [hands, code, sidewallTaken, photosTaken]);
+
+  // Automática: flanco, luego ranura interior, centro y exterior; con las tres medidas, lee los mm.
+  const nextGroove = Array.from({ length: count }, (_, i) => i + 1).find((n) => !taken(grooveSlot(n)));
+  useEffect(() => {
+    if (!handsAuto) return;
+    if (!sidewallTaken) say(firstPrompt(), lang);
+    else if (nextGroove) say(['groove_' + nextGroove], lang);
+  }, [handsAuto, code, sidewallTaken, nextGroove]);
+  useEffect(() => {
+    if (!handsAuto || !grooveDone || measuring || !measured || announced.current) return;
+    announced.current = true;
+    const low = zones.filter((key) => numbers[key] < threshold);
+    say(['measured', ...depthKeys(numbers), ...(low.length ? ['low', ...low.map((key) => ZONE[key]), 'low_auto'] : []), 'check_lines'], lang);
+  }, [handsAuto, grooveDone, measuring, measured]);
 
   useEffect(() => {
     if (countdown === null) return;
@@ -155,7 +177,8 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
     setMeasuring((value) => value + 1);
     const result = await upload(grooveSlot(n), '/tyres/' + code + '/groove-photo', file, { groove: n });
     setMeasuring((value) => value - 1);
-    if (!result) return; // el error ya se enseña arriba; se puede repetir la foto o escribir los mm
+    if (!result) { if (handsAuto) say(['groove_retry'], lang); return; } // el error ya se enseña arriba; se puede repetir la foto o escribir los mm
+    announced.current = false; // una ranura nueva: se vuelve a leer al completar las tres
     setGrooves((current) => {
       const next = [...current.filter((g) => g.groove !== n), { ...result, groove: n, adjusted: false }]
         .sort((a, b) => a.groove - b.groove);
@@ -180,6 +203,12 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
     hint = dictation === 'sending' ? t('transcribing') : dictation ? t('dictate_' + dictation)
       : listen ? t('dictate_listening') : t('dictate_hint');
   }
+  const voiceToggle = (
+    <button type="button" className="voice-toggle" aria-pressed={guide === 'voice'}
+      aria-label={t(guide === 'voice' ? 'guide_to_manual' : 'guide_to_voice')} title={t(guide === 'voice' ? 'guide_to_manual' : 'guide_to_voice')}
+      onClick={() => { const next = guide === 'voice' ? 'manual' : 'voice'; setGuideMode(next); setGuide(next); setListen(false);
+        stopAuto(); say([]); }}>{guide === 'voice' ? '🔊' : '🔇'}</button>
+  );
   const pickMode = (next) => {
     setMode(next);
     if (next === 'caliper' && source === 'photo_auto') setSource('manual'); // los mm quedan, ya escritos a mano
@@ -238,13 +267,10 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
         <div className="depth-head">
           <strong id="depth-title">{t('depth_mm')}</strong>
           {automatic
-            ? source === 'photo_auto' && <span className="estimate-badge">{t('estimated_photo')}</span>
+            ? <span className="dictate-tools">{source === 'photo_auto' && <span className="estimate-badge">{t('estimated_photo')}</span>}{voiceToggle}</span>
             : (
               <span className="dictate-tools">
-                <button type="button" className="voice-toggle" aria-pressed={guide === 'voice'}
-                  aria-label={t(guide === 'voice' ? 'guide_to_manual' : 'guide_to_voice')} title={t(guide === 'voice' ? 'guide_to_manual' : 'guide_to_voice')}
-                  onClick={() => { const next = guide === 'voice' ? 'manual' : 'voice'; setGuideMode(next); setGuide(next); setListen(false);
-                    stopAuto(); say([]); }}>{guide === 'voice' ? '🔊' : '🔇'}</button>
+                {voiceToggle}
                 <DictateButton busy={dictation === 'sending'} onAudio={onAudio} autoStart={listen}
                   onError={(reason) => (reason === 'silence' ? retry('silence') : setDictation(reason))} />
               </span>
