@@ -287,6 +287,12 @@ class VideoDetectionTests(TestCase):
             late = crack("f", 12.0, [0.31, 0.82, 0.03, 0.08])
             self.assertEqual(group_candidates([first, large], None), [[first], [large]])
             self.assertEqual(group_candidates([first, late], None), [[first], [late]])
+            # A partial detection of the crack as it leaves the frame is still the same crack.
+            partial = crack("g", 12.25, [0.071, 0.803, 0.019, 0.044])
+            self.assertEqual(group_candidates([third, partial], None), [[third, partial]])
+            # A mark of the same size at the other end of the frame a moment later is another one.
+            distant = crack("h", 12.25, [0.80, 0.30, 0.04, 0.07])
+            self.assertEqual(group_candidates([third, distant], None), [[third], [distant]])
 
         # A box thinner than the minimum side is widened around its centre before comparing.
         self.assertEqual(padded(Box(10, 10, 12, 50), 20).xywh(), (1, 10, 20, 40))

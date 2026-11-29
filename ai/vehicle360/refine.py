@@ -2,6 +2,7 @@ import argparse
 from collections import Counter
 from functools import lru_cache
 import json
+import math
 from pathlib import Path
 import shutil
 
@@ -27,7 +28,11 @@ MIN_SIDE = 0.06
 # When the motion between two frames cannot be estimated, a mark that is alone in both, half
 # a second apart and about the same size, is taken to be the same mark.
 LONE_GAP = 0.6
-LONE_SIZE = 1.6
+# A partial detection of the same mark can be half its size, so the size test is loose and the
+# mark must also be near where it was: at most this far, in frame units, plus this much per second.
+LONE_SIZE = 2.2
+LONE_SHIFT = 0.10
+LONE_SPEED = 0.5
 LONE_SCORE = 0.2
 
 
@@ -96,14 +101,17 @@ def model_class(candidate):
 
 
 def lone_repeat(prior_view, current_view, label, crowd):
-    """The only mark of its class in two consecutive frames, with about the same size."""
-    if abs(prior_view["timestamp_s"] - current_view["timestamp_s"]) > LONE_GAP:
+    """The only mark of its class in two consecutive frames, of similar size and not far apart."""
+    gap = abs(prior_view["timestamp_s"] - current_view["timestamp_s"])
+    if gap > LONE_GAP:
         return False
     if crowd[prior_view["frame_url"], label] != 1 or crowd[current_view["frame_url"], label] != 1:
         return False
-    (_, _, width, height), (_, _, other_width, other_height) = prior_view["bbox"], current_view["bbox"]
+    (x, y, width, height), (other_x, other_y, other_width, other_height) = prior_view["bbox"], current_view["bbox"]
+    shift = math.hypot(x + width / 2 - other_x - other_width / 2, y + height / 2 - other_y - other_height / 2)
     return (
-        max(width, other_width) <= LONE_SIZE * min(width, other_width)
+        shift <= LONE_SHIFT + LONE_SPEED * gap
+        and max(width, other_width) <= LONE_SIZE * min(width, other_width)
         and max(height, other_height) <= LONE_SIZE * min(height, other_height)
     )
 

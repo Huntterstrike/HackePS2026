@@ -135,8 +135,9 @@ vistes a `supporting_observations`.
 Al voltant d'una marca prima, com una esquerda, hi ha pocs punts visuals. En
 aquest cas la cerca s'amplia per passos, i les caixes molt estretes s'eixamplen
 abans de comparar-les. Si tot i així no es pot estimar el moviment, una marca
-que és l'única de la seva classe en dos fotogrames consecutius i té una mida
-semblant es considera la mateixa. A les 370 marques revisades, els candidats
+que és l'única de la seva classe en dos fotogrames consecutius, és a prop
+d'on era i té una mida semblant es considera la mateixa. La mida pot arribar
+a ser la meitat, perquè una marca que surt del fotograma es detecta a trossos. A les 370 marques revisades, els candidats
 repetits d'un mateix dany real baixen de 16,5 a 5 sense fusionar danys diferents.
 
 `evidence_views` conté fins a tres JPG per candidat, amb el fotograma
