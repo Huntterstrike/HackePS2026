@@ -1,6 +1,8 @@
 import ast
+import ctypes
 import os
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 import cv2
@@ -102,14 +104,42 @@ def session_threads():
     return min(4, available_cpus())
 
 
+def cuda_devices():
+    """NVIDIA GPUs the driver can use; zero when there is no driver or none is visible."""
+    try:
+        driver = ctypes.CDLL("nvcuda.dll" if os.name == "nt" else "libcuda.so.1")
+    except OSError:
+        return 0
+    count = ctypes.c_int(0)
+    if driver.cuInit(0) or driver.cuDeviceGetCount(ctypes.byref(count)):
+        return 0
+    return count.value
+
+
+@cache
+def execution_providers():
+    """The GPU when this ONNX Runtime build has CUDA and the driver sees one; otherwise the CPU."""
+    # Asking for CUDA with no usable GPU can crash the process instead of falling back.
+    if "CUDAExecutionProvider" not in ort.get_available_providers() or not cuda_devices():
+        return ["CPUExecutionProvider"]
+    ort.preload_dlls()  # CUDA and cuDNN come as pip packages
+    gpu_options = {
+        # The default exhaustive search times every convolution on the first frames.
+        "cudnn_conv_algo_search": "HEURISTIC",
+        "arena_extend_strategy": "kSameAsRequested",
+    }
+    return [("CUDAExecutionProvider", gpu_options), "CPUExecutionProvider"]
+
+
 class Segmenter:
     def __init__(self, path: Path, *, antialias=False):
         self.antialias = antialias
         options = ort.SessionOptions()
         options.intra_op_num_threads = session_threads()
         self.session = ort.InferenceSession(
-            str(path), sess_options=options, providers=["CPUExecutionProvider"]
+            str(path), sess_options=options, providers=execution_providers()
         )
+        self.provider = self.session.get_providers()[0]
         input_spec = self.session.get_inputs()[0]
         self.input_name = input_spec.name
         height, width = input_spec.shape[2:]
