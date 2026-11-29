@@ -12,9 +12,9 @@ export const ANCHORS = {
   front_left_door: [0.35, 0.8, -0.9], front_right_door: [0.35, 0.8, 0.9],
   rear_left_door: [-0.62, 0.8, -0.9], rear_right_door: [-0.62, 0.8, 0.9],
   rear_left_quarter: [-1.55, 0.82, -0.88], rear_right_quarter: [-1.55, 0.82, 0.88],
-  left_mirror: [0.60, 0.88, -1.05], right_mirror: [0.60, 0.88, 1.05],
-  front_left_wheel: [1.3, 0.36, -0.98], front_right_wheel: [1.3, 0.36, 0.98],
-  rear_left_wheel: [-1.3, 0.36, -0.98], rear_right_wheel: [-1.3, 0.36, 0.98],
+  left_mirror: [0.70, 0.93, -0.88], right_mirror: [0.70, 0.93, 0.88],
+  front_left_wheel: [1.35, 0.45, -0.78], front_right_wheel: [1.35, 0.45, 0.78],
+  rear_left_wheel: [-1.19, 0.45, -0.78], rear_right_wheel: [-1.19, 0.45, 0.78],
   headlight_left: [2.02, 0.61, -0.65], headlight_right: [2.02, 0.61, 0.65],
   taillight_left: [-2.17, 0.84, -0.58], taillight_right: [-2.17, 0.84, 0.58],
 };

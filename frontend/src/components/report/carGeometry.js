@@ -8,28 +8,30 @@ const PAINT = { white: 0xe1e5ed, black: 0x242831, grey: 0x68707d, silver: 0xadb6
 
 export async function loadReportCar(color) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const { scene } = await loader.loadAsync(import.meta.env.BASE_URL + 'models/reference-car.glb');
+  const { scene } = await loader.loadAsync(import.meta.env.BASE_URL + 'models/family-sedan.glb');
   return prepareReportCar(scene, color);
 }
 
 export function prepareReportCar(car, color) {
-  // El archivo exportado ya tiene X hacia el morro, Y hacia arriba y Z hacia la derecha.
+  // El modelo original mira hacia +Z. El visor usa +X hacia el morro.
+  car.rotation.y = Math.PI / 2;
   const bounds = new Box3().setFromObject(car, true);
   const center = bounds.getCenter(new Vector3());
   const scale = 4.4 / (bounds.max.x - bounds.min.x);
   car.scale.setScalar(scale);
   car.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
 
-  const paint = PAINT[color] ?? PAINT.silver;
-  car.traverse(({ material }) => {
-    if (material?.name === 'Geohoodsub00021Mtl') {
+  const paint = PAINT[color];
+  if (paint !== undefined) {
+    car.traverse(({ material }) => {
+      if (material?.name !== 'paint' && material?.name !== 'paint_body') return;
+      material.map?.image?.close?.();
+      material.map?.dispose();
+      material.map = null;
       material.color.setHex(paint);
-      material.roughness = 0.32;
-      material.metalness = 0.42;
-    } else if (material?.name === 'Geoextwindow0021Mtl') {
-      material.opacity = 0.52;
-    }
-  });
+      material.metalness = 0.48;
+    });
+  }
   car.updateMatrixWorld(true);
   return car;
 }

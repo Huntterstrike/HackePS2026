@@ -280,7 +280,7 @@ export default function Car3D({ damages, selected, onSelect, label, color, child
         </div>
       )}
       {ready && <a className="car3d-credit" href={import.meta.env.BASE_URL + 'models/CREDITS.md'} target="_blank" rel="noreferrer">
-        {t('car3d_reference')} · RBLXSupercars
+        {t('car3d_reference')} · tevy
       </a>}
       {(ready || unavailable) && children && <div ref={bubble} className={unavailable ? 'comic-bubble car3d-static-bubble' : 'comic-bubble'}
         role="dialog" aria-live="polite">{children}</div>}

@@ -10,9 +10,10 @@ test('each report damage marker lands on the bundled reference car', async () =>
   // Only geometry is tested here. The browser decodes the embedded textures.
   globalThis.self = globalThis;
   globalThis.createImageBitmap = async () => ({ width: 1, height: 1 });
-  const file = await readFile(new URL('../public/models/reference-car.glb', import.meta.url));
+  const file = await readFile(new URL('../public/models/family-sedan.glb', import.meta.url));
   const data = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength);
-  const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(data, '');
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  const { scene } = await loader.parseAsync(data, '');
   const car = prepareReportCar(scene);
   try {
     for (const part of Object.keys(ANCHORS)) {
@@ -20,6 +21,7 @@ test('each report damage marker lands on the bundled reference car', async () =>
       assert.ok(anchor?.every(Number.isFinite), part);
       const distance = Math.hypot(...anchor.map((value, index) => value - ANCHORS[part][index]));
       assert.ok(distance < 0.35, part);
+      if (part.endsWith('_mirror')) assert.ok(Math.abs(anchor[2]) > 0.87, part);
     }
   } finally {
     disposeMeshes(car);
