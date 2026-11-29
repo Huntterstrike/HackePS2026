@@ -122,3 +122,14 @@ def test_repetir_la_foto_del_flanco_olvida_la_revision_de_esa_rueda():
         assert row["conditions"] == {"wet": True, "sidewall_review": {"dd": "dismissed"}}
         inspections.forget_sidewall_review(row, "ti")  # sin revisión: no escribe
     assert save.call_count == 1
+
+
+def test_el_informe_del_cliente_lleva_la_matricula():
+    row = {"id": "insp", "plate": "1234ABC", "country": None,
+           "report": {"tyres": [], "damages": [], "pdf_path": "interno.pdf", "date": "2026-11-29"}}
+    with patch.object(inspections, "db") as database:
+        query = database.return_value.table.return_value.select.return_value.eq.return_value.limit.return_value
+        query.execute.return_value.data = [row]
+        report = inspections.get_report("tok")
+    assert report["plate"] == "1234ABC" and report["country"] == "ES"
+    assert "pdf_path" not in report and report["date"] == "2026-11-29"

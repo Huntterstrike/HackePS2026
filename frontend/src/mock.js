@@ -115,20 +115,36 @@ const examples = [
   { id: 'demo-1', plate: '4821KLM', make: 'Renault', model: 'Clio', status: 'confirmed', created_at: at(9, 12), report_url: '/r/demo-4821KLM' },
   { id: 'demo-2', plate: '7305JHB', make: 'Toyota', model: 'Corolla', status: 'ready_for_review', created_at: at(10, 47), report_url: null },
 ];
+// Lo que da el flanco de cada rueda de ejemplo: medida, marca y DOT (la trasera izquierda, de hace 9 años y con
+// grietas que el mecánico ha confirmado en la revisión).
+const demoSpec = (raw_text, brand, model, week, year) => ({
+  raw_text, brand, model, dot: { week, year, age_years: new Date().getFullYear() - year },
+});
 reports.set('demo-4821KLM', {
-  vehicle: { make: 'Renault', model: 'Clio', color: 'blue', body_type: 'hatchback' }, // carrocería: en el backend la decide Gemini con el vídeo
+  plate: '4821KLM', country: 'ES', date: new Date().toISOString().slice(0, 10), odometer_km: 84512,
+  order_number: 'OR-0042', centre: 'RODI Lleida',
+  vehicle: { make: 'Renault', model: 'Clio', year: 2018, color: 'blue', body_type: 'hatchback' }, // carrocería: en el backend la decide Gemini con el vídeo
   tyres: [['di', [5.1, 5.4, 5.2]], ['dd', [4.9, 6.2, 5.0]], ['ti', [2.1, 3.4, 2.3]], ['td', [2.0, 3.1, 3.3]]]
-    .map(([code, depth]) => ({ code, depth: tread(depth) })),
+    .map(([code, depth]) => ({
+      code, depth: tread(depth),
+      spec: code === 'ti' ? demoSpec('195/55R16 87H', 'Michelin', 'Energy Saver', 46, new Date().getFullYear() - 9)
+        : demoSpec('195/55R16 87H', 'Continental', 'EcoContact 6', 12, 2023),
+      sidewall_condition: code === 'ti' ? { status: 'warning', findings: [{ type: 'crack', severity: 'low' }] } : null,
+    })),
   // Daños de ejemplo para el coche 3D del informe (en el backend, las capturas llegan firmadas en evidence.url).
   damages: [
-    { id: 'd1', part: 'front_bumper', type: 'scratch', severity: null, location: 'lower_area', description: 'Rayada en el parachoques delantero, en la parte baja.', evidence: null },
-    { id: 'd2', part: 'rear_left_door', type: 'dent', severity: null, location: 'center', description: 'Abolladura en la puerta trasera izquierda.', evidence: null },
-    { id: 'd3', part: 'taillight_right', type: 'broken_part', severity: null, location: 'center', description: 'Piloto trasero derecho roto.', evidence: null },
+    // description_generated: la frase sale de tipo, pieza y zona, así se traduce al idioma de la app (como en el backend).
+    { id: 'd1', part: 'front_bumper', type: 'scratch', severity: null, location: 'lower_area', description: 'Rayada en el parachoques delantero, en la parte baja.', description_generated: true, description_type: 'scratch', description_location: 'lower_area', evidence: null },
+    { id: 'd2', part: 'rear_left_door', type: 'dent', severity: null, location: 'center', description: 'Abolladura en la puerta trasera izquierda.', description_generated: true, description_type: 'dent', description_location: 'center', evidence: null },
+    { id: 'd3', part: 'taillight_right', type: 'broken_part', severity: null, location: 'center', description: 'Piloto trasero derecho roto.', description_generated: true, description_type: 'broken_part', description_location: 'center', evidence: null },
   ],
   technician: { name: 'Gaizka' },
 });
 const demo = reports.get('demo-4821KLM');
-reports.set('demo-4821KLM', { ...demo, summary: summary(demo.tyres, demo.damages) });
+// Preferencia de cambio del cliente (una flota que cambia a 5 mm): el front traduce el aviso con estos datos.
+reports.set('demo-4821KLM', { ...demo, summary: { ...summary(demo.tyres, demo.damages),
+  customer_threshold: { threshold_mm: 5, tyres: ['dd', 'ti', 'td'],
+    message: 'Según tu preferencia de cambio a 5 mm, conviene cambiar: delantera derecha, trasera izquierda y trasera derecha.' } } });
 
 function refreshStatus(inspection) {
   const done = inspection.tyres.every((tyre) => tyre.analysis_status === 'done')
@@ -292,8 +308,13 @@ const routes = [
       if (inspection.status !== 'ready_for_review') fail('La inspección aún no está lista.');
       const token = crypto.randomUUID();
       reports.set(token, {
+        plate: inspection.vehicle.plate, country: inspection.vehicle.country ?? 'ES', date: new Date().toISOString().slice(0, 10),
+        odometer_km: inspection.odometer_km ?? null, centre: workshop.name,
         vehicle: { make: inspection.vehicle.make, model: inspection.vehicle.model, color: inspection.vehicle.color, body_type: 'hatchback' },
-        tyres: inspection.tyres.map(({ code, depth }) => ({ code, depth })),
+        // Como el backend (report_tyre): el flanco solo si el mecánico lo ha confirmado.
+        tyres: inspection.tyres.map(({ code, depth, spec, sidewall_condition, sidewall_review }) => ({
+          code, depth, spec: spec ?? null, sidewall_condition: sidewall_review === 'confirmed' ? sidewall_condition : null,
+        })),
         damages: inspection.damages.filter((damage) => damage.confirmed),
         summary: summary(inspection.tyres, inspection.damages.filter((damage) => damage.confirmed)),
         technician: inspection.technician,
