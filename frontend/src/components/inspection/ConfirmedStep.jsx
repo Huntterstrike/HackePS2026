@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { NATIVE } from '../../auth0';
 import { useT } from '../../i18n';
 import BottomBar from '../common/BottomBar';
+import { LIMIT_MS, elapsed, formatDuration, readTimer } from '../../stopwatch';
 import EmailReport from '../common/EmailReport';
 
 // Dónde abre el cliente el informe al escanear el QR. En la APK el origen es https://localhost, que en
@@ -11,6 +12,8 @@ const PUBLIC_BASE = import.meta.env.VITE_PUBLIC_URL || (NATIVE ? null : window.l
 
 export default function ConfirmedStep({ inspectionId, reportUrl, initialDelivery }) {
   const { t } = useT();
+  const timer = readTimer(inspectionId); // cronómetro de la inspección (stopwatch.js)
+  const took = elapsed(timer);
   const [qr, setQr] = useState();
   useEffect(() => {
     if (!PUBLIC_BASE) return;
@@ -23,6 +26,12 @@ export default function ConfirmedStep({ inspectionId, reportUrl, initialDelivery
     <section className="panel">
       <h2>{t('confirmed')}</h2>
       <p>{t('confirmed_hint')}</p>
+      {timer?.end && (
+        <p className={'duration ' + (took <= LIMIT_MS ? 'ok' : 'over')}>
+          <strong>{t('inspection_took', { time: formatDuration(took) })}</strong>
+          <span>{t(took <= LIMIT_MS ? 'under_limit' : 'over_limit')}</span>
+        </p>
+      )}
       {qr && (
         <figure className="report-qr">
           <img src={qr} alt={t('report_qr')} />

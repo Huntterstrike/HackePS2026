@@ -4,6 +4,8 @@ import { request, uploadWalkaround } from '../api';
 import { useT } from '../i18n';
 import TyreLoader from '../components/common/TyreLoader';
 import ConfirmedStep from '../components/inspection/ConfirmedStep';
+import Stopwatch from '../components/common/Stopwatch';
+import { startTimer, stopTimer } from '../stopwatch';
 import Progress from '../components/inspection/Progress';
 import ReviewStep from '../components/inspection/ReviewStep';
 import SteeringNotice from '../components/inspection/SteeringNotice';
@@ -120,6 +122,13 @@ export default function Inspection({ reception = false, onAssigned }) {
     if (!inspection || inspection.status === 'confirmed') forgetInspection();
     else remember({ plate: inspection.vehicle.plate, country, step, briefed });
   }, [inspection?.vehicle.plate, inspection?.status, step, briefed, resuming, country]);
+
+  // Cronómetro: arranca cuando el mecánico empieza por las ruedas y para al confirmar.
+  useEffect(() => {
+    if (!inspection?.id || reception) return;
+    if (inspection.status === 'confirmed') stopTimer(inspection.id);
+    else if (briefed) startTimer(inspection.id);
+  }, [inspection?.id, inspection?.status, briefed]);
 
   // El móvil puede pausar los temporizadores en segundo plano.
   useEffect(() => {
@@ -274,7 +283,9 @@ export default function Inspection({ reception = false, onAssigned }) {
         <h1>{t('title')}</h1>
         {inspection ? <VehicleSummary vehicle={inspection.vehicle} history={inspection.history} country={country} /> : <p>{t('subtitle')}</p>}
       </div>
-      {inspection?.status !== 'confirmed' && <Progress step={step} total={TOTAL_STEPS} />}
+      {inspection?.status !== 'confirmed' && (
+        <Progress step={step} total={TOTAL_STEPS} aside={inspection?.id && <Stopwatch inspectionId={inspection.id} />} />
+      )}
       {error && <p className="feedback error" role="alert">{localizedError(error, t)}</p>}
       <div key={step + (briefed ? '' : '-aviso')} className={'step ' + direction}>{content}</div>
     </>

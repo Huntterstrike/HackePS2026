@@ -697,3 +697,28 @@ fieldset.assign-field { margin: .5rem 0 0; border: 0; padding: 0; }
   background: var(--paper); color: var(--ink); font: inherit; font-weight: 700; }
 /* Recepción: dar de alta un técnico. */
 button.add-technician { margin: -.25rem 0 1rem; }
+/* Cronómetro de la inspección y tiempo final. */
+.progress-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.stopwatch { padding: .1rem .55rem; border-radius: 999px; background: var(--ok-bg); color: var(--ok); font-size: .9rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.stopwatch.near { background: var(--plan-bg); color: var(--plan); }
+.stopwatch.over { background: var(--bad-bg); color: var(--bad); }
+.duration { display: grid; justify-items: center; gap: .15rem; margin: .75rem 0 0; padding: .9rem; border-radius: var(--radius); text-align: center; }
+.duration strong { font-size: 1.9rem; font-weight: 900; font-variant-numeric: tabular-nums; }
+.duration span { font-weight: 700; }
+.duration.ok { background: var(--ok-bg); color: var(--ok); }
+.duration.over { background: var(--plan-bg); color: var(--plan); }
+/* Vídeo 360°: recorrido animado alrededor del coche. */
+.walkaround { margin: .5rem 0 0; text-align: center; }
+.walkaround-stage { position: relative; width: 11rem; height: 13.6rem; margin: 0 auto; }
+.walkaround-car { position: absolute; left: 50%; top: 50%; width: 4.4rem; height: 7.2rem; transform: translate(-50%, -50%); }
+.walkaround-path { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.walk-line { fill: none; stroke: var(--line); stroke-width: 3; stroke-dasharray: 6 6; }
+.walk-arrow { fill: none; stroke: var(--muted); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.walk-start circle { fill: var(--ok); stroke: var(--paper); stroke-width: 2; }
+.walker { offset-rotate: 0deg; animation: walk 6s linear infinite; }
+.walker rect { fill: var(--accent); stroke: var(--ink); stroke-width: 2; }
+@keyframes walk { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+@media (prefers-reduced-motion: reduce) { .walker { animation: none; } }
+.walker-lens { fill: var(--ink); }
+.walkaround figcaption { margin-bottom: -.2rem; color: var(--ok); font-size: .85rem; font-weight: 800; }
+.walkaround .walkaround-car { flex: none; }
