@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useT } from '../../i18n';
 import BottomBar from '../common/BottomBar';
+import ConfirmDialog from '../common/ConfirmDialog';
 import CarMap from './CarMap';
 import TyreLoader from '../common/TyreLoader';
 import TyreReview, { tyreNeedsReview } from './TyreReview';
@@ -11,6 +12,7 @@ import DamageReview from './DamageReview';
 export default function ReviewStep({ inspection, busy, update, back, retake }) {
   const { t } = useT();
   const [confirming, setConfirming] = useState(false);
+  const [asking, setAsking] = useState(false); // confirmar con cosas pendientes
   const ready = inspection.status === 'ready_for_review';
   const videoAnalysing = !['done', 'failed'].includes(inspection.video?.analysis_status); // se llega antes de que acabe
   const mainDamages = [];
@@ -30,9 +32,10 @@ export default function ReviewStep({ inspection, busy, update, back, retake }) {
     pendingDamages.length && t(pendingDamages.length === 1 ? 'pending_damage' : 'pending_damages', { count: pendingDamages.length }),
   ].filter(Boolean).join(t('and'));
   const firstPending = flaggedTyres.length ? 'review-' + flaggedTyres[0].code : pendingDamages.length ? 'damage-' + pendingDamages[0].id : null;
-  function confirm() {
+  function confirm(sure = false) {
     // La IA propone y el mecánico decide: confirmar con cosas sin mirar pide un segundo sí.
-    if (pending && !window.confirm(t('confirm_with_pending', { what: pendingText }))) return;
+    if (pending && !sure) return setAsking(true);
+    setAsking(false);
     navigator.vibrate?.(80);
     setConfirming(true);
     update('/confirm', 'POST', { send: false });
@@ -52,6 +55,11 @@ export default function ReviewStep({ inspection, busy, update, back, retake }) {
     <>
     {/* Fuera del panel para que no le afecte la animación de entrada del paso */}
     {confirming && busy && <TyreLoader overlay label={t('generating_report')} />}
+    {asking && (
+      <ConfirmDialog title={t('confirm_pending_title')} message={t('confirm_with_pending', { what: pendingText })}
+        confirmLabel={t('confirm_anyway')} onConfirm={() => confirm(true)}
+        onCancel={() => { setAsking(false); document.getElementById(firstPending)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} />
+    )}
     <section className="panel">
       <div className="review-summary">
         <CarMap status={Object.fromEntries(inspection.tyres.map((tyre) => [tyre.code, tyre.depth?.status ?? 'unknown']))} />
@@ -93,7 +101,7 @@ export default function ReviewStep({ inspection, busy, update, back, retake }) {
       )}
       <BottomBar>
         <button type="button" className="secondary" onClick={back}>{t('back')}</button>
-        <button disabled={busy || !ready} onClick={confirm}>{t('confirm')}</button>
+        <button disabled={busy || !ready} onClick={() => confirm()}>{t('confirm')}</button>
       </BottomBar>
     </section>
     </>

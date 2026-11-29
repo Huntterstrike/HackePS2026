@@ -45,7 +45,7 @@ export default function StaffCards() {
                 <Avatar technician={person} />
                 <span className="staff-name">
                   <strong>{person.name}</strong>
-                  <small>{t(person.role === 'recepcion' ? 'role_reception' : 'role_mechanic')}</small>
+                  <small>{t('role_' + person.role)}</small>
                 </span>
                 <span className={'status-chip ' + (person.has_card ? 'confirmed' : 'ready_for_review')}>
                   {t(person.has_card ? 'has_card' : 'no_card')}
