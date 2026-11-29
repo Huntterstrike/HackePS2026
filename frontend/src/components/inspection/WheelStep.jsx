@@ -4,6 +4,7 @@ import BottomBar from '../common/BottomBar';
 import Capture from './Capture';
 import CarMap from './CarMap';
 import DictateButton from './DictateButton';
+import TreadVideoWear from './TreadVideoWear';
 
 // Dos capturas por rueda: el flanco (la rueda entera de frente) y la banda de rodadura: foto en la revisión
 // semi-manual, vídeo con la linterna en la automática.
@@ -85,6 +86,8 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
         <div>
           <h2><span className="wheel-code">{code}</span> {t(code)}</h2>
           <p className="hint">{t(auto ? 'wheel_hint_auto' : 'wheel_hint')}</p>
+          {/* Con el coche en el suelo: delanteras desde delante (volante girado), traseras desde detrás. */}
+          {auto && <p className="hint">{t(code.startsWith('d') ? 'tread_from_front' : 'tread_from_behind')}</p>}
         </div>
       </div>
       <div className="captures pair">
@@ -114,6 +117,10 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
             </label>
           ))}
         </div>
+        {/* Revisión automática: el desgaste de cada ranura pintado sobre el fotograma del vídeo (mientras no se corrijan los mm). */}
+        {auto && source === 'video_auto' && estimate?.frame_url && (
+          <TreadVideoWear code={code} overlay={estimate.overlay} frameUrl={estimate.frame_url} pattern={estimate.wear_pattern} />
+        )}
         {/* Bajo el umbral, la foto del pie de rey ocupa el sitio de la ayuda para que la rueda siga cabiendo sin scroll. */}
         {below.length > 0 && !videoEvidence ? (
           <>

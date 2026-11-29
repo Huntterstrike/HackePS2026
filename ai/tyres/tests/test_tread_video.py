@@ -22,6 +22,8 @@ def videos(tmp_path_factory):
         "pan": write_video(folder / "pan.avi", slide_mm=0.0, pan_rad=0.12),   # solo gira: sin paralaje
         "still": write_video(folder / "still.avi", slide_mm=0.0),             # quieto
         "worn": write_video(folder / "worn.avi", depths=(1.2, 2.0, 2.5)),
+        # Protocolo nuevo: móvil en horizontal, deslizándolo de lado a lado.
+        "landscape": write_video(folder / "landscape.avi", across=True, slide_mm=35.0, size=(960, 540)),
     }
 
 
@@ -93,9 +95,49 @@ def test_video_ilegible_no_lanza():
 
 
 def test_orientacion_y_rueda_desconocida():
+    # Delanteras desde delante, traseras desde detrás: el interior a la izquierda en di y td.
     assert orient_zones([1, 2, 3], "front_left") == ([1, 2, 3], [])
-    assert orient_zones([1, 2, 3], "td") == ([3, 2, 1], [])
+    assert orient_zones([1, 2, 3], "dd") == ([3, 2, 1], [])
+    assert orient_zones([1, 2, 3], "td") == ([1, 2, 3], [])
+    assert orient_zones([1, 2, 3], "ti") == ([3, 2, 1], [])
     assert orient_zones([1, 2, 3], None) == ([1, 2, 3], ["tread_side_unknown"])
+
+
+def test_movil_en_horizontal_de_lado_a_lado(videos):
+    result = measure_tread_video(videos["landscape"], "di", tyre_width_mm=TYRE_WIDTH_MM)
+    assert result.depth is not None, result.warnings
+    assert all(abs(m - t) <= 1.0 for m, t in zip(zones(result), TRUE)), zones(result)
+
+
+def test_overlay_pinta_las_ranuras_sobre_el_fotograma(videos):
+    result = measure_tread_video(videos["along"], "di", tyre_width_mm=TYRE_WIDTH_MM)
+    overlay = result.estimate["overlay"]
+    assert overlay["frame"] == "straightened" and overlay["inner_side"] == "left"
+    grooves = overlay["grooves"]
+    assert len(grooves) == 4 and [g["x"] for g in grooves] == sorted(g["x"] for g in grooves)
+    # La banda (160 mm) ocupa el recorte menos el 5 % de margen a cada lado; ranuras a ±17 y ±50 mm.
+    x0, x1 = overlay["band"]
+    for groove, mm in zip(grooves, (-50.0, -17.0, 17.0, 50.0)):
+        expected = x0 + (mm + 80.0) / 160.0 * (x1 - x0)
+        assert abs(groove["x"] - expected) <= 0.03, (groove["x"], expected)
+    assert [g["zone"] for g in grooves] == ["inner", "center", "center", "outer"]
+    for groove, true_mm in zip(grooves, (3.0, 5.5, 5.5, 7.0)):
+        assert abs(groove["mm"] - true_mm) <= 1.0
+        measured = [s for s in groove["strips"] if s is not None]
+        assert len(measured) >= 3 and all(abs(s - true_mm) <= 1.5 for s in measured), groove["strips"]
+    grid = overlay["wear_grid"]
+    assert len(grid) == 4 and all(len(row) == 6 for row in grid)
+    assert all(row[0] > row[-1] for row in grid)  # interior (3 mm) más gastado que el exterior (7 mm)
+    frame = result.overlay_frame
+    assert frame is not None and frame.shape[1] < frame.shape[0]  # recortado a la banda (vídeo vertical)
+    assert result.best_frame_jpeg()[:2] == b"\xff\xd8"
+
+
+def test_overlay_en_rueda_derecha_tiene_el_interior_a_la_derecha(videos):
+    overlay = measure_tread_video(videos["along"], "dd", tyre_width_mm=TYRE_WIDTH_MM).estimate["overlay"]
+    assert overlay["inner_side"] == "right"
+    assert [g["zone"] for g in overlay["grooves"]] == ["outer", "center", "center", "inner"]
+    assert all(row[0] < row[-1] for row in overlay["wear_grid"])  # interior (7 mm, derecha) menos gastado
 
 
 def test_medidas_del_dataset(tmp_path):

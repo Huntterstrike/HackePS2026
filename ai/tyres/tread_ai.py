@@ -196,7 +196,7 @@ def anchor_wear_map(wear_map: dict | None, inner_mm: float, center_mm: float, ou
     if grid and keep_photo_variation:
         col_means = [sum(row[j] for row in grid) / len(grid) for j in range(WEAR_MAP_COLS)]
         values = [[_clip(target[j] + row[j] - col_means[j]) for j in range(WEAR_MAP_COLS)] for row in grid]
-        source = "photo+caliper"
+        source = "video" if base.get("source") == "video" else "photo+caliper"
     else:
         values = [list(target) for _ in range(WEAR_MAP_ROWS)]
         source = "caliper"
