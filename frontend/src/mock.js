@@ -238,8 +238,9 @@ const routes = [
 function identify(match) {
   const found = technicians.find(match) ?? fail('Tarjeta o PIN no reconocidos.');
   if ((found.workshop_id ?? 'lleida') !== workshop.id) fail(`Este técnico es de ${found.workshop}, no de ${workshop.name}.`, 403, 'other_workshop');
-  const { id, name, username, employee_id, role, workshop } = found;
-  return { technician: { id, name, username, employee_id, role, workshop } };
+  // `centre` y no `workshop`: con ese nombre tapaba el centro elegido de arriba y el login fallaba siempre.
+  const { id, name, username, employee_id, role, workshop: centre } = found;
+  return { technician: { id, name, username, employee_id, role, workshop: centre } };
 }
 
 export async function mockRequest(path, { method = 'GET', body, technician: current, workshop: chosen } = {}) {
