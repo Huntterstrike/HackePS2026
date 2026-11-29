@@ -1,4 +1,4 @@
-"""Tipos compartidos del servicio de neumáticos (contrato en rodi-vision-contexto.md, TyreSpec)."""
+"""Tipos compartidos del servicio de neumáticos (contrato en docs/PLANNING.md, TyreSpec)."""
 
 from typing import Literal
 

@@ -6,12 +6,12 @@ Implementa el **contrato v2** de [`docs/CONTRATO.md`](../docs/CONTRATO.md): el t
 
 | Parte | Estado |
 | --- | --- |
-| Técnicos (NFC/PIN) | Funciona contra la tabla `technicians`, con los datos de la tarjeta técnica. Auth0 pendiente |
-| Inspección por matrícula | Funciona. Marca, modelo e histórico salen de Supabase. Lista de las de hoy |
-| Análisis de neumáticos | Dos fotos por rueda → un trabajo en la cola. Probado con el worker falso; falta el worker real de Eric |
-| Vídeo 360° | Mock de `ai/vehicle360` (un daño de ejemplo al momento). Propuesta de integración en el contrato |
-| Informe público | Funciona (`/r/{token}`), con resumen y recomendación por eje. PDF pendiente |
-| Envío por n8n | Correo + Telegram. Backend listo (webhook + callback por canal). Workflow creado en n8n Cloud y en [`infra/n8n/`](../infra/n8n/README.md); faltan credenciales y activarlo |
+| Técnicos (NFC/PIN) | Funciona contra la tabla `technicians`, con los datos de la tarjeta técnica. En la nube, la API valida el JWT de Auth0 del taller (`security.py`) |
+| Inspección por matrícula | Funciona. Marca, modelo e histórico salen de Supabase. Lista de las de hoy y asignación desde recepción |
+| Análisis de neumáticos | Dos fotos por rueda → un trabajo en la cola, que procesa el worker de [`ai/tyres`](../ai/tyres/README.md) (en local o como Cloud Run Job `rodi-tyre-worker`) |
+| Vídeo 360° | El vídeo sube por URL firmada y la API lanza el Cloud Run Job `rodi-360-worker` ([`ai/vehicle360`](../ai/vehicle360/README.md) + revisión de Gemini). En local, con `WALKAROUND_LOCAL=1` |
+| Informe público | Funciona (`/r/{token}`), con resumen, recomendación por eje, coche 3D con los daños y PDF |
+| Envío por n8n | Correo + Telegram. Backend listo (webhook + callback por canal). Workflow en [`infra/n8n/`](../infra/n8n/README.md) |
 
 **Estado de Supabase:** la base de datos funciona, con tablas, cola, bucket y datos de prueba. El backend solo la usa si tienes un `.env` con la service key (ver [Variables de entorno](#variables-de-entorno)); sin él, todo responde `503 supabase_not_configured` salvo `/health`.
 
@@ -178,7 +178,7 @@ La pieza compartida es **Supabase**, no mi portátil. Todo el que necesite datos
 ```
 Front (Gaizka) ──HTTP──▶ Backend (FastAPI :8000) ──▶ Supabase HackEPS26 ◀── Worker visión (Eric)
                            │        │                inspecciones, cola, fotos
-                           │        └── ai/vehicle360/mock.py (Josep)
+                           │        └── Cloud Run Job rodi-360-worker (ai/vehicle360, Josep)
                            └── webhook ──▶ n8n Cloud ── correo + Telegram ──▶ Cliente (enlace /r/{token})
                                               └── callback por el túnel HTTPS ──▶ Backend
 ```
@@ -224,8 +224,5 @@ La app sube el vídeo por URL firmada al bucket privado y avisa a la API para ej
 
 ## Pendiente
 
-- Probar el workflow de n8n en n8n Cloud con SMTP y bot de Telegram reales y el túnel ([`infra/n8n/README.md`](../infra/n8n/README.md)).
-- Vídeo real: acordar la propuesta con Josep e implementarla (Storage + `video_jobs`).
-- Validar el JWT de Auth0.
-- Reglas: edad DOT > 5 años (`spec.dot.age_years`). PDF con QR (y adjuntarlo en n8n).
+- Probar el workflow de n8n en n8n Cloud con SMTP y bot de Telegram reales ([`infra/n8n/README.md`](../infra/n8n/README.md)).
 - Atajos tomados: [`docs/DEUDA.md`](../docs/DEUDA.md).

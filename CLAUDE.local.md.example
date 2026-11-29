@@ -1,8 +1,0 @@
-# Copia este archivo como CLAUDE.local.md (no se sube al repo) y deja solo tu rol.
-
-Soy el rol 1 (Data / IA). Trabajo dentro de ai/ salvo que te diga lo contrario.
-<!-- Soy el rol 2 (Backend API y lógica). Trabajo dentro de backend/ salvo que te diga lo contrario. -->
-<!-- Soy el rol 3 (Infra y lógica). Trabajo en infra/, docker-compose.yml y CI salvo que te diga lo contrario. -->
-<!-- Soy el rol 4 (Frontend). Trabajo dentro de frontend/ salvo que te diga lo contrario. Uso Figma vía MCP. -->
-
-Mi usuario de GitHub es: <tu-usuario>

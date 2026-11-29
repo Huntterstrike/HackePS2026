@@ -1,4 +1,4 @@
-"""Envío del informe al cliente por n8n (contrato D de rodi-vision-contexto.md).
+"""Envío del informe al cliente por n8n (contrato D de docs/PLANNING.md).
 
 1. Al confirmar con `send: true`, el backend marca `delivery.status = sending` y, en segundo plano,
    hace POST al webhook de n8n con los datos del cliente, el resumen y los enlaces.
