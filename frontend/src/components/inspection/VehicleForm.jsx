@@ -189,19 +189,12 @@ export default function VehicleForm({ lookup, create, busy, mechanics = null }) 
         )}
       </div>
       {!record && <p className="hint">{spanish ? t('vehicle_hint') : t('plate_foreign', { country: countryName(country, lang) })}</p>}
-      {record && <p className="hint">{t('review_mode_hint')}</p>}
       <BottomBar>
-        {/* Tras los datos del cliente se elige la revisión; en recepción, a la vez que se asigna al mecánico. */}
+        {/* El modo (pie de rey o automático) ya no se elige aquí: lo elige el técnico en cada rueda. */}
         {record ? (
-          <>
-            <button name="review_mode" value="semi_manual" className="secondary" disabled={busy || !dniOk}
-              onClick={() => setMode('semi_manual')}>
-              {busy && mode === 'semi_manual' ? t('creating') : t(mechanics ? 'assign_semi_manual' : 'start_semi_manual')}
-            </button>
-            <button name="review_mode" value="automatic" disabled={busy || !dniOk} onClick={() => setMode('automatic')}>
-              {busy && mode === 'automatic' ? t('creating') : t(mechanics ? 'assign_automatic' : 'start_automatic')}
-            </button>
-          </>
+          <button name="review_mode" value="semi_manual" disabled={busy || !dniOk} onClick={() => setMode('semi_manual')}>
+            {busy ? t('creating') : t(mechanics ? 'assign_entry' : 'start_entry')}
+          </button>
         ) : (
           <button disabled={busy}>{t('continue')}</button>
         )}

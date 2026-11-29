@@ -54,6 +54,7 @@ REVIEW_MODES = ("semi_manual", "automatic")
 TREAD_VIDEO_TYPES = {"video/webm", "video/mp4", "video/quicktime"}
 MAX_TREAD_VIDEO_BYTES = 60 * 1024 * 1024  # ~15 s a 4 Mbit/s, con margen
 ZONE_NAMES = {"inner_mm": "inner", "center_mm": "center", "outer_mm": "outer"}
+IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}  # foto de la ranura
 
 
 class Conditions(BaseModel):
@@ -104,10 +105,21 @@ class Measurements(BaseModel):
     outer_mm: float = Field(ge=0, le=30)
 
 
+class GrooveReading(BaseModel):
+    """Una ranura medida con la foto de su testigo (POST …/groove-photo), con las líneas que ha dejado el técnico."""
+    groove: int = Field(ge=1, le=3)                 # 1 = interior, 2 = centro, 3 = exterior
+    depth_mm: float = Field(ge=0, le=30)
+    lines: dict[str, float] | None = None           # {surface, twi, floor} en fracción de la altura de la foto
+    adjusted: bool = False                          # el técnico ha movido alguna línea
+    frame_path: str = Field(max_length=300)
+
+
 class ReviseTyre(BaseModel):
     depth: Measurements
-    # escrita, dictada con el pie de rey o estimada con el vídeo de la banda (revisión automática)
-    source: Literal["manual", "caliper_audio", "video_auto"] = "manual"
+    # escrita, dictada con el pie de rey, estimada con el vídeo de la banda o medida con la foto del testigo de
+    # cada ranura (revisión automática)
+    source: Literal["manual", "caliper_audio", "video_auto", "photo_auto"] = "manual"
+    grooves: list[GrooveReading] | None = Field(default=None, max_length=3)  # con `photo_auto`
 
 
 class ManualSpec(BaseModel):
@@ -677,18 +689,21 @@ def tyre_width(row: dict, code: str) -> tuple[float | None, str | None]:
     return None, None
 
 
-def attach_video_evidence(row: dict, code: str, measured: dict, frame_path: str) -> None:
-    """Zonas por debajo del umbral del cliente: el fotograma del vídeo hace de evidencia."""
+def attach_video_evidence(row: dict, code: str, measured: dict, frame_path: str | dict) -> None:
+    """Zonas por debajo del umbral del cliente: el fotograma del vídeo (o la foto de la ranura de cada zona,
+    `{inner_mm: ruta, …}`) hace de evidencia."""
     threshold = LEGAL_MIN_MM
     if row["vehicle_id"]:
         vehicle = first(db().table("vehicles").select("threshold_mm").eq("id", row["vehicle_id"]).limit(1).execute().data)
         if vehicle and vehicle.get("threshold_mm") is not None:
             threshold = float(vehicle["threshold_mm"])
-    zones = [ZONE_NAMES[key] for key, value in measured.items() if value < threshold]
+    below = [key for key, value in measured.items() if key in ZONE_NAMES and value < threshold]
+    zones = [ZONE_NAMES[key] for key in below]
+    paths = frame_path if isinstance(frame_path, dict) else {key: frame_path for key in below}
     evidence = deepcopy(row.get("tyre_evidence") or {})
     kept = [item for item in evidence.get(code, []) if item["zone"] not in zones and item.get("source") != "video"]
-    evidence[code] = kept + [{"zone": zone, "photo_id": token_urlsafe(8), "image_path": frame_path, "source": "video"}
-                             for zone in zones]
+    evidence[code] = kept + [{"zone": ZONE_NAMES[key], "photo_id": token_urlsafe(8), "image_path": paths[key],
+                              "source": "video"} for key in below]
     if evidence != (row.get("tyre_evidence") or {}):
         save(row, tyre_evidence=evidence)
 
@@ -752,8 +767,66 @@ def revise_tyre(plate: str, code: TyreCode, payload: ReviseTyre):
     previous = row["depth_manual"].get(code) or {}
     if payload.source == "video_auto" and previous.get("estimate"):  # «Siguiente» sin tocar los mm del vídeo
         entry["estimate"] = previous["estimate"]
+    zone_paths = None
+    if payload.source == "photo_auto":
+        grooves = sorted(payload.grooves or [], key=lambda g: g.groove)
+        prefix = f"{row['plate']}/{row['id']}/{code}/groove-"
+        if not grooves or any(not g.frame_path.startswith(prefix) for g in grooves):
+            fail(422, "invalid_grooves", "Faltan las fotos de las ranuras de esta rueda.")
+        entry["estimate"] = {
+            "method": "twi_photo",
+            "confidence_label": "high" if not any(g.adjusted for g in grooves) else "medium",
+            "grooves": [g.model_dump() for g in grooves],
+        }
+        # Evidencia de cada zona: la foto de su ranura (interior = la primera, exterior = la última).
+        middle = grooves[len(grooves) // 2]
+        zone_paths = {"inner_mm": grooves[0].frame_path, "center_mm": middle.frame_path,
+                      "outer_mm": grooves[-1].frame_path}
     row = save(row, depth_manual={**row["depth_manual"], code: entry})
+    if zone_paths:
+        attach_video_evidence(row, code, payload.depth.model_dump(), zone_paths)
     return next(tyre for tyre in inspection_view(row)["tyres"] if tyre["code"] == code)
+
+
+MAX_GROOVE_PHOTO_BYTES = 25 * 1024 * 1024
+
+
+@router.post("/vehicles/{plate}/tyres/{code}/groove-photo")
+def measure_groove_photo(plate: str, code: TyreCode, file: UploadFile = File(), groove: int = Form(ge=1, le=3)):
+    """Revisión automática: foto de cerca del testigo de una ranura → mm de esa ranura, solo con OpenCV
+    (ai/tyres/groove_photo.py, el testigo de 1,6 mm hace de regla). Síncrono (< 1 s).
+
+    Devuelve las tres líneas (superficie, canto del testigo y fondo) sobre la foto enderezada para que el
+    técnico las compruebe y las mueva; los mm finales de la rueda se guardan con el `PATCH …/tyres/{code}` de
+    siempre (`source: "photo_auto"` y `grooves`). La primera ranura hace además de foto de la banda."""
+    row = editable_inspection(plate)
+    if (file.content_type or "").split(";")[0] not in IMAGE_TYPES:
+        fail(415, "invalid_media_type", "La foto de la ranura debe ser JPEG, PNG, WebP o HEIC.")
+    data = file.file.read(MAX_GROOVE_PHOTO_BYTES + 1)
+    if not data:
+        fail(422, "empty_upload", "La foto está vacía.")
+    if len(data) > MAX_GROOVE_PHOTO_BYTES:
+        fail(413, "photo_too_large", "La foto es demasiado grande.")
+    try:
+        from ai.tyres.groove_photo import frame_jpeg, measure_groove
+    except ImportError:  # imagen sin OpenCV
+        fail(503, "groove_photo_unavailable", "La medición por foto no está disponible. Mide con el pie de rey.")
+    result = measure_groove(data, zone=None)
+    frame = frame_jpeg(result.pop("frame"))
+    if frame is None:
+        fail(422, "invalid_image", "No se ha podido leer la foto. Repítela.", retryable=True)
+    frame_path = upload_bytes(f"{row['plate']}/{row['id']}/{code}", f"groove-{groove}-{token_urlsafe(4)}",
+                              frame, "image/jpeg")
+    if groove == 1:
+        store_photo(row, code, "tread", frame_path)
+    try:
+        frame_url = sign(config.TYRE_BUCKET, frame_path, config.SIGNED_URL_TTL)
+    except Exception:  # noqa: BLE001 — sin URL el técnico no puede mover las líneas, pero los mm valen
+        frame_url = None
+    return {"groove": groove, "depth_mm": result["depth_mm"], "lines": result["lines"], "band": result["groove"],
+            "scale": result["scale"],  # k de la calibración: el front recalcula los mm al mover las líneas
+            "confidence": result["confidence"], "warnings": result["warnings"], "frame_path": frame_path,
+            "frame_url": frame_url}
 
 
 @router.patch("/vehicles/{plate}/tyres/{code}/spec")

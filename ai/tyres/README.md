@@ -135,7 +135,24 @@ desde delante de la rueda: izquierdas con el interior a la izquierda de la foto 
 derecha. Esa regla falla si la foto se hace desde el otro lado, por ejemplo una trasera desde detrás
 del coche. El mapa lleva `inner_side` e `inner_side_source` (`photo` o `position`).
 
-### Profundidad con el vídeo de la banda (`tread_video.py`, revisión automática)
+### Profundidad con la foto del testigo de cada ranura (`groove_photo.py`, revisión automática)
+
+Solo OpenCV, sin IA. Una foto de cerca por ranura, con el testigo en el centro y el móvil algo inclinado. El
+testigo mide 1,6 mm y hace de regla: se busca su canto (el borde horizontal corto más marcado, de claro a
+oscuro), la superficie (donde acaba la cara clara por encima) y el fondo (donde acaba la cara del testigo), y
+`mm = 1,6 × (1 + k × cara clara / cara del testigo)`. Si la marca redonda del testigo queda por encima del canto,
+la foto está hecha desde el otro lado y las líneas se leen al revés. El técnico ve las tres líneas y las mueve.
+
+- `k` corrige el ángulo de la foto (la cara clara sale aplastada). Se ajusta con fotos medidas:
+  `python -m ai.tyres.groove_photo --input data/raw/tyres/grooves --truth data/raw/tyres/grooves/labels.csv --fit --write`
+  (`labels.csv`: `file,tyre,depth_mm`). Hoy: k = 2,9 con 2 fotos de un neumático de 5,0 mm. Hay que ampliarlo con
+  profundidades variadas.
+- Priors: entre 1 y 8,5 mm; en una rueda, ±2 mm alrededor de las ranuras fiables (confianza alta o líneas del
+  técnico), y una ranura con alguna línea supuesta toma la mediana de las fiables (`apply_tyre_prior`).
+- Evaluación (3 fotos de N1, 5,0 mm): sin prior 5,2 / 6,2 / 4,8 (error medio 0,53 mm); con prior 5,2 / 5,0 / 4,8
+  (0,13 mm). `--debug carpeta/` guarda las fotos con las líneas.
+
+### Profundidad con el vídeo de la banda (`tread_video.py`, ya no lo usa el front)
 
 Solo OpenCV, sin IA. El operario graba con el móvil **en horizontal a ras de suelo**, a un palmo de la parte
 baja de la banda (la que se ve entre el suelo y el paso de rueda), con la linterna encendida y los dos bordes
