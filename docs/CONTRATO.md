@@ -370,7 +370,7 @@ Los técnicos tienen `role`: `recepcion` o `tecnico` (mecánico). Recepción reg
 | `PUT /api/v1/technicians/{id}/card` | `{nfc_uid}` | `200 {id, name, role, has_card: true}`: recepción vincula o cambia la tarjeta de alguien de su centro; la anterior deja de valer. `409 card_taken` si es de otro técnico, `404 technician_not_found` si no es del centro, `403 reception_only` |
 | `POST /api/v1/inspections` | lo de siempre + `assigned_to` (id del mecánico) | `201 Inspection` con `technician` = el mecánico; se guarda `received_by` = quien la registró |
 
-`GET /inspections`: recepción ve todas las del taller; el mecánico, las suyas. Cada fila lleva `technician: {id, name}` y `received` (la registró recepción). El frontend muestra «Asignada» al mecánico y, al tocarla, empieza por las ruedas. Usuario de demo: «Marta (recepción)», PIN `5678` (migración `16_reception_assignment.sql`).
+`GET /inspections`: recepción ve todas las del taller; el mecánico, las suyas. Cada fila lleva `technician: {id, name}` y `received` (la registró recepción). El frontend muestra «Asignada» al mecánico y, al tocarla, empieza por las ruedas. Usuario de demo: Marta (recepción), PIN `5678` (migraciones `16_reception_assignment.sql` y `18_staff_names.sql`).
 
 ### Auth0 = la cuenta del taller
 

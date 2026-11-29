@@ -81,7 +81,7 @@ export default function StaffCards() {
               {linking === person.id && (
                 <div className="staff-link">
                   <p className="hint">{t('card_tap_for', { name: person.name })}{person.has_card && ' ' + t('card_replaces')}</p>
-                  <NfcTap busy={busy} onUid={(uid) => link(person, uid)} />
+                  <NfcTap busy={busy} onUid={(uid) => link(person, uid)} unsupported="nfc_unsupported_link" />
                   <button type="button" className="link" onClick={() => setLinking(null)}>{t('register_cancel')}</button>
                 </div>
               )}

@@ -17,8 +17,8 @@ const customers = {
 const registered = (() => { try { return JSON.parse(localStorage.getItem('mock-technicians')) ?? []; } catch { return []; } })();
 const technicians = [
   { id: 'tec_1', name: 'Gaizka', username: 'gaizka', employee_id: 'RV-0427', role: 'tecnico', workshop: 'RODI Lleida', workshop_id: 'lleida', nfc_uid: '04:60:50:b0:8f:61:80', pin: '1234' },
-  { id: 'rec_1', name: 'Marta (recepción)', username: 'marta', employee_id: 'RV-0100', role: 'recepcion', workshop: 'RODI Lleida', workshop_id: 'lleida', nfc_uid: null, pin: '5678' },
-  { id: 'rec_tgn', name: 'Laura (recepción)', username: 'laura', employee_id: 'RV-0200', role: 'recepcion', workshop: 'RODI Tarragona', workshop_id: 'tarragona', nfc_uid: null, pin: '6789' },
+  { id: 'rec_1', name: 'Marta', username: 'marta', employee_id: 'RV-0100', role: 'recepcion', workshop: 'RODI Lleida', workshop_id: 'lleida', nfc_uid: null, pin: '5678' },
+  { id: 'rec_tgn', name: 'Laura', username: 'laura', employee_id: 'RV-0200', role: 'recepcion', workshop: 'RODI Tarragona', workshop_id: 'tarragona', nfc_uid: null, pin: '6789' },
   { id: 'tec_tgn', name: 'Jordi Vidal', username: 'jordi', employee_id: 'RV-0201', role: 'tecnico', workshop: 'RODI Tarragona', workshop_id: 'tarragona', nfc_uid: null, pin: '4321' },
   { id: 'tec_tgn2', name: 'Núria Puig', username: 'nuria', employee_id: 'RV-0202', role: 'tecnico', workshop: 'RODI Tarragona', workshop_id: 'tarragona', nfc_uid: null, pin: '4322' },
   { id: 'tec_tgn3', name: 'Sergi Ferrer', username: 'sergi', employee_id: 'RV-0203', role: 'tecnico', workshop: 'RODI Tarragona', workshop_id: 'tarragona', nfc_uid: null, pin: '4323' },

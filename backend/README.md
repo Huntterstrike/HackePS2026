@@ -46,7 +46,8 @@ supabase/
 │   ├── 10_tyre_code_ignores_dot.sql   # matches compara la medida sin el DOT
 │   ├── 11_vehicle_owner_dni.sql       # DNI/NIE del cliente al dar de alta una matrícula nueva
 │   ├── 12_vehicle_color_year.sql      # Color y año del coche
-│   └── 17_workshops.sql               # Centros (Lleida, Tarragona): cuenta de Auth0, técnicos e inspecciones por centro
+│   ├── 17_workshops.sql               # Centros (Lleida, Tarragona): cuenta de Auth0, técnicos e inspecciones por centro
+│   └── 18_staff_names.sql             # Nombres de recepción sin «(recepción)» (el rol ya se enseña aparte)
 └── seed.sql             # Coches, códigos, cliente, técnico tec_1 e histórico (idempotente)
 infra/n8n/
 ├── rodi-report.workflow.json  # Workflow importable: webhook → correo → callback

@@ -754,3 +754,6 @@ button.card-button { flex: none; min-height: 2.2rem; padding: .25rem .75rem; bor
 button.card-button.missing { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .team .register { margin: .75rem 0; padding: .9rem; border-radius: var(--radius); background: var(--soft, rgba(0,0,0,.03)); }
 .panel.team { margin-top: 1rem; }
+.pin-field { display: grid; grid-template-columns: 1fr auto; gap: .5rem; }
+.pin-field input[type=text] { font-size: 1.3rem; font-weight: 800; letter-spacing: .25em; font-variant-numeric: tabular-nums; }
+.pin-field button { min-height: auto; padding: .4rem .8rem; font-size: .8rem; }

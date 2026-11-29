@@ -7,8 +7,8 @@ import { useT } from '../../i18n';
 const NATIVE = Capacitor.isNativePlatform();
 const NfcReader = registerPlugin('NfcReader');
 
-// Lee el número de serie de la tarjeta NFC del técnico.
-export default function NfcTap({ onUid, busy }) {
+// Lee el número de serie de la tarjeta NFC del técnico. unsupported: texto si el navegador no lee NFC.
+export default function NfcTap({ onUid, busy, unsupported = 'nfc_unsupported' }) {
   const { t } = useT();
   const supported = NATIVE || 'NDEFReader' in window;
   const [state, setState] = useState(supported ? 'idle' : 'unsupported');
@@ -53,7 +53,7 @@ export default function NfcTap({ onUid, busy }) {
   return (
     <div className={'nfc ' + state}>
       <div className="nfc-icon" aria-hidden="true">))</div>
-      <p role="status">{t('nfc_' + state)}</p>
+      <p role="status">{t(state === 'unsupported' ? unsupported : 'nfc_' + state)}</p>
       {state !== 'unsupported' && (
         <button type="button" disabled={busy || state === 'scanning'} onClick={scan}>{t('nfc_button')}</button>
       )}
