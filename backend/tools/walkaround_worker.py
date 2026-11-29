@@ -15,7 +15,7 @@ from ai.vehicle360.detector import Segmenter
 from ai.vehicle360.fetch_models import DETECTORS, detector_weights
 from ai.vehicle360.hybrid import combine_video
 from ai.vehicle360.refine import refine_run
-from ai.vehicle360.scan import CONFIDENCE, FPS, PART_CONFIDENCE, SIZE, infer_videos
+from ai.vehicle360.scan import CONFIDENCE, FPS, GPU_FPS, PART_CONFIDENCE, SIZE, infer_videos
 from backend.app import config
 from backend.app.common import db, first
 from backend.app.gemini import review_walkaround
@@ -40,12 +40,14 @@ def analyze(source, root):
         name: (root / name, Segmenter(detector_weights(models, name), antialias=name == "cardd"))
         for name in DETECTORS
     }
-    logging.info("Walkaround detectors run on %s.", detectors["cardd"][1].provider)
-    results = infer_videos(source, detectors, parts, FPS, CONFIDENCE, PART_CONFIDENCE, SIZE)
+    provider = detectors["cardd"][1].provider
+    logging.info("Walkaround detectors run on %s.", provider)
+    fps = {"cardd": GPU_FPS if provider == "CUDAExecutionProvider" else FPS, "colcar": FPS}
+    results = infer_videos(source, detectors, parts, fps, CONFIDENCE, PART_CONFIDENCE, SIZE)
     for name, result in results.items():
         result["settings"] = {
-            "fps": FPS, "size": SIZE, "confidence": CONFIDENCE, "part_confidence": PART_CONFIDENCE,
-            "detector": name,
+            "fps": fps[name], "size": SIZE, "confidence": CONFIDENCE[name],
+            "part_confidence": PART_CONFIDENCE, "detector": name,
         }
         (root / name / "result.json").write_text(json.dumps(result), encoding="utf-8")
     combined = root / "combined"
@@ -124,9 +126,9 @@ def self_check():
     started = perf_counter()
     detector = Segmenter(detector_weights(Path(config.WALKAROUND_MODELS), "cardd"), antialias=True)
     inputs, _ = detector.prepare_input(np.zeros((1280, 720, 3), dtype=np.uint8), SIZE)
-    detector.detect(inputs, CONFIDENCE)  # the first run includes one-off setup
+    detector.detect(inputs, CONFIDENCE["cardd"])  # the first run includes one-off setup
     ready = perf_counter()
-    detector.detect(inputs, CONFIDENCE)
+    detector.detect(inputs, CONFIDENCE["cardd"])
     logging.info(
         "Walkaround self-check: %s, %.0f ms per frame, ready in %.1fs.",
         detector.provider, (perf_counter() - ready) * 1000, ready - started,

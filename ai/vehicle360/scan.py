@@ -15,11 +15,14 @@ from ai.vehicle360.fetch_models import DEFAULT_MODELS, DETECTORS, detector_weigh
 
 
 FPS = 2
+# With a GPU the scratch detector looks twice as often: it sees fine marks in few frames.
+GPU_FPS = 4
 # On sharp phone footage 960 px finds about twice the real marks of 640 px, with fewer false alarms.
 # Smaller recordings are enlarged to it too: at their own size compression noise adds false marks.
 SIZE = 960
 PART_SIZE = 640
-CONFIDENCE = 0.35
+# The review that follows discards most false marks, so the scratch detector can be more sensitive.
+CONFIDENCE = {"cardd": 0.30, "colcar": 0.35}
 PART_CONFIDENCE = 0.3
 
 
@@ -107,7 +110,12 @@ def detect_frame(frame, model, size, confidence, crops):
 
 
 def infer_videos(video_path, detectors, part_model, fps, confidence, part_confidence, size, crops=False):
-    """`size` is the long side for the damage detectors; panels keep the size their model was trained at."""
+    """`fps` and `confidence` are one value or one per detector; `size` is the long side for the
+    damage detectors, while panels keep the size their model was trained at."""
+    rates = fps if isinstance(fps, dict) else dict.fromkeys(detectors, fps)
+    thresholds = confidence if isinstance(confidence, dict) else dict.fromkeys(detectors, confidence)
+    fastest = max(rates.values())
+    strides = {name: max(1, round(fastest / rate)) for name, rate in rates.items()}
     part_size = min(PART_SIZE, size)
     tracks = {name: [] for name in detectors}
     outputs = {}
@@ -119,14 +127,15 @@ def infer_videos(video_path, detectors, part_model, fps, confidence, part_confid
 
     # Inference releases the GIL, so with enough cores the detectors run side by side.
     side_by_side = len(detectors) > 1 and available_cpus() >= len(detectors) * session_threads()
-    frames_analyzed = 0
+    analyzed = dict.fromkeys(detectors, 0)
     with ThreadPoolExecutor(max_workers=len(detectors) if side_by_side else 1) as pool:
-        for index, seconds, frame in iter_frames(video_path, fps):
-            frames_analyzed += 1
+        for position, (index, seconds, frame) in enumerate(iter_frames(video_path, fastest)):
             jobs = {
-                name: pool.submit(detect_frame, frame, damage_model, size, confidence, crops)
-                for name, (_, damage_model) in detectors.items()
+                name: pool.submit(detect_frame, frame, damage_model, size, thresholds[name], crops)
+                for name, (_, damage_model) in detectors.items() if position % strides[name] == 0
             }
+            for name in jobs:
+                analyzed[name] += 1
             panel_result = None
             encoded = None
             frame_name = f"{index:06d}.jpg"
@@ -156,9 +165,9 @@ def infer_videos(video_path, detectors, part_model, fps, confidence, part_confid
                         encoded = jpeg.tobytes()
                     (outputs[name] / frame_name).write_bytes(encoded)
 
-    if not frames_analyzed:
+    if not any(analyzed.values()):
         raise ValueError("El vídeo no conté fotogrames que es puguin llegir.")
-    return {name: scan_result(tracks[name], frames, frames_analyzed) for name, frames in outputs.items()}
+    return {name: scan_result(tracks[name], frames, analyzed[name]) for name, frames in outputs.items()}
 
 
 def scan_result(tracks, frames, frames_analyzed):
@@ -195,13 +204,15 @@ def main():
     parser.add_argument("--fps", type=float, default=FPS)
     parser.add_argument("--size", type=int, default=SIZE, help="Mida del costat més llarg en píxels.")
     parser.add_argument("--crops", action="store_true", help="Analitza dos retalls solapats.")
-    parser.add_argument("--confidence", type=float, default=CONFIDENCE)
+    parser.add_argument("--confidence", type=float, help="Per defecte, el llindar propi de cada detector.")
     parser.add_argument("--part-confidence", type=float, default=PART_CONFIDENCE)
     args = parser.parse_args()
     if not args.video.is_file():
         parser.error("El vídeo no existeix.")
     if not math.isfinite(args.fps) or args.fps <= 0:
         parser.error("--fps ha de ser un nombre positiu finit.")
+    if args.confidence is None:
+        args.confidence = CONFIDENCE[args.detector]
     if not 0 < args.confidence < 1 or not 0 < args.part_confidence < 1:
         parser.error("El llindar de confiança ha d'estar entre 0 i 1.")
 

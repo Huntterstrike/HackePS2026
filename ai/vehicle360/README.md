@@ -37,6 +37,8 @@ Temps d'anàlisi en un portàtil (Ryzen 7 4800H) amb dos vídeos de 26 i 33 s, 1
 
 Amb una GPU NVIDIA l'anàlisi la fa servir sola, sempre que ONNX Runtime tingui CUDA. Això és el que instal·la `requirements-gpu.txt`, que substitueix `requirements.txt` a la imatge del worker i en un PC amb GPU. Si el controlador no veu cap GPU, continua amb la CPU. En el mateix portàtil, amb una RTX 3050, els dos vídeos de la taula passen de 141 s a 18 s i donen els mateixos candidats.
 
+Amb GPU, el worker analitza quatre fotogrames per segon amb el detector de ratllades en lloc de dos, perquè les marques fines només surten en alguns fotogrames. ColCar es queda a dos. El llindar del detector de ratllades és 0,30 i el de ColCar 0,35: la revisió de Gemini manté la precisió de la llista principal al voltant del 45 % encara que el detector sigui més sensible. Amb els 14 vídeos de prova i la revisió de Gemini, 24 dels 36 danys reals etiquetats queden a la llista principal; a dos fotogrames per segon i llindar 0,35 se'n detectaven 17,5.
+
 Per activar la GPU al job de Cloud Run, que demana un mínim de 4 CPU i 16 GiB:
 
 ```powershell
@@ -101,7 +103,7 @@ python -m ai.vehicle360.benchmark data/raw/vehicle360/annotations.json --full da
 ```
 
 Es poden combinar dues passades equivalents. El mode combinat conserva les
-deteccions de CarDD de tipus diferents d'abonyegadura i utilitza ColCar per a les abonyegadures amb peça assignada.
+deteccions de CarDD de tipus diferents d'abonyegadura i utilitza ColCar per a les abonyegadures amb peça assignada. Les abonyegadures sobre el parabrisa o el vidre posterior es descarten, perquè són reflexos.
 La carpeta de sortida del combinador conté el JSON i tots els fotogrames
 referenciats, juntament amb el detector d'origen de cada candidat.
 
@@ -129,6 +131,13 @@ en fotogrames propers per compensar el moviment de la càmera. Si les caixes
 d'un mateix tipus i una peça compatible se solapen després d'alinear-les,
 el resultat conserva una detecció amb un fotograma principal i les altres
 vistes a `supporting_observations`.
+
+Al voltant d'una marca prima, com una esquerda, hi ha pocs punts visuals. En
+aquest cas la cerca s'amplia per passos, i les caixes molt estretes s'eixamplen
+abans de comparar-les. Si tot i així no es pot estimar el moviment, una marca
+que és l'única de la seva classe en dos fotogrames consecutius i té una mida
+semblant es considera la mateixa. A les 370 marques revisades, els candidats
+repetits d'un mateix dany real baixen de 16,5 a 5 sense fusionar danys diferents.
 
 `evidence_views` conté fins a tres JPG per candidat, amb el fotograma
 principal al davant. Entre les captures disponibles, es prioritza la
@@ -176,14 +185,26 @@ python -m ai.vehicle360.gemini_review data/raw/vehicle360/gemini-pilot/manifest.
 python -m ai.vehicle360.gemini_review data/raw/vehicle360/gemini-pilot/manifest.json --output data/raw/vehicle360/gemini-pilot/review.json
 ```
 
+A la revisió automàtica del worker, cada retall té un costat mínim del 40 %
+del costat curt del fotograma, perquè es vegi la peça, i el candidat hi surt
+emmarcat en groc.
+
 Gemini retorna una decisió per candidat (`visible`, `discarded` o
-`uncertain`), peça, tipus, ubicació i vistes. Peça, tipus i ubicació
-admeten `unknown`. El programa valida els valors, comprova que cada vista
-pertanyi al candidat i genera localment els recomptes i la descripció amb
-una plantilla en català. Quan Gemini proposa un descart amb una sola
-vista, el programa el conserva com a `uncertain`. El valor original queda
-a `gemini_decision`. Les decisions són propostes per a la revisió del
-mecànic.
+`uncertain`), el motiu (`reason`), peça, tipus, ubicació i vistes. Peça,
+tipus i ubicació admeten `unknown`. El programa valida els valors, comprova
+que cada vista pertanyi al candidat i genera localment els recomptes i la
+descripció amb una plantilla en català. Quan Gemini proposa un descart amb
+una sola vista, el programa el conserva com a `uncertain`, tret que el motiu
+sigui un element de sèrie (`standard_part`: maneta, retrovisor, emblema,
+tapa de combustible, llum, matrícula) o el fons (`background`). El valor
+original queda a `gemini_decision`. Les decisions són propostes per a la
+revisió del mecànic.
+
+A les 340 marques etiquetades, amb una sola vista per marca, Gemini descarta
+el 94 % dels falsos avisos i també el 20 % dels danys reals, sobretot com a
+reflexos. Per això només es dona per bo amb una vista el descart d'elements
+de sèrie i de fons: treu 89 dels 249 falsos de la llista principal i hi deixa
+35 dels 36 danys reals.
 
 ## Resultats
 
