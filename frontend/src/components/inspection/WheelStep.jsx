@@ -205,10 +205,12 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
       : listen ? t('dictate_listening') : t('dictate_hint');
   }
   const voiceToggle = (
-    <button type="button" className="voice-toggle" aria-pressed={guide === 'voice'}
-      aria-label={t(guide === 'voice' ? 'guide_to_manual' : 'guide_to_voice')} title={t(guide === 'voice' ? 'guide_to_manual' : 'guide_to_voice')}
+    <button type="button" className={'voice-pill' + (guide === 'voice' ? ' on' : '')} aria-pressed={guide === 'voice'}
       onClick={() => { const next = guide === 'voice' ? 'manual' : 'voice'; setGuideMode(next); setGuide(next); setListen(false);
-        stopAuto(); say([]); }}>{guide === 'voice' ? '🔊' : '🔇'}</button>
+        stopAuto(); say([]); }}>
+      <span aria-hidden="true">{guide === 'voice' ? '🔊' : '🔇'}</span>
+      {t(guide === 'voice' ? 'guide_on_label' : 'guide_off_label')}
+    </button>
   );
   const pickMode = (next) => {
     setMode(next);
@@ -232,6 +234,7 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
             onClick={() => pickMode(value)}>{t(label)}</button>
         ))}
       </div>
+      {voiceToggle}
       {automatic ? (
         <>
           <div className="captures pair">
@@ -267,10 +270,9 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
         <div className="depth-head">
           <strong id="depth-title">{t('depth_mm')}</strong>
           {automatic
-            ? <span className="dictate-tools">{source === 'photo_auto' && <span className="estimate-badge">{t('estimated_photo')}</span>}{voiceToggle}</span>
+            ? source === 'photo_auto' && <span className="estimate-badge">{t('estimated_photo')}</span>
             : (
               <span className="dictate-tools">
-                {voiceToggle}
                 <DictateButton busy={dictation === 'sending'} onAudio={onAudio} autoStart={listen}
                   onError={(reason) => (reason === 'silence' ? retry('silence') : setDictation(reason))} />
               </span>
