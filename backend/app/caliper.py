@@ -12,6 +12,8 @@ PROMPT = (
     "Transcribe solo lo que se oye en el audio. Puede ser el dictado de un mecánico que mide con un pie de rey "
     "la profundidad del dibujo de un neumático, en milímetros, en tres zonas: interior, centro y exterior (o "
     "«dentro», «medio», «fuera»; en español, catalán o inglés, con coma o punto decimal). "
+    "Los talleres están en Cataluña: si suena a francés o a otra lengua romance, es catalán. En catalán, «u», «un» "
+    "o «una» es 1, «dues» es 2 y «centre» es el centro. Ignora muletillas («a veure», «doncs», «eh», «bueno»). "
     "Primero indica en `speech_detected` si hay voz humana diciendo palabras. Si no hay voz (silencio, ruido, "
     "música), `speech_detected` es false, `transcript` vacío y las tres zonas null. "
     "Si hay voz, pon en `transcript` lo que dice literalmente y en cada zona el valor en mm que se dice; una zona "

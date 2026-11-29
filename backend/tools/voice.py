@@ -35,7 +35,8 @@ PHRASES = {
         "next_td": "Pasa a la trasera derecha.",
         "to_video": "Ruedas listas. Ahora la vuelta: empieza delante del coche y rodéalo por su izquierda.",
         "repeat": "No te he entendido. Repite las tres medidas.",
-        "low": "Por debajo del límite. Haz una foto de la banda como prueba.",
+        "low": "Por debajo del límite:",  # + la zona («Interior.») + low_photo
+        "low_photo": "Haz una foto del pie de rey en esa ranura.",
         "review": "Todo listo. Revisa y confirma.",
         "inner": "Interior.",
         "center": "Centro.",

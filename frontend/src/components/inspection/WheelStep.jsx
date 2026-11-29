@@ -103,7 +103,9 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
       const depth = Object.fromEntries(zones.map((key) => [key, heard[key] == null ? null : Number(heard[key])]));
       if (zones.some((key) => depth[key] === null)) { tries.current -= 1; retry('incomplete'); return; }
       navigator.vibrate?.([30, 60, 30]);
-      if (zones.some((key) => depth[key] < threshold)) { say(['saved', ...depthKeys(depth), 'low'], lang); return; }
+      const low = zones.filter((key) => depth[key] < threshold);
+      // «Por debajo del límite: Interior. Haz una foto del pie de rey en esa ranura.» (la app pide esa foto)
+      if (low.length) { say(['saved', ...depthKeys(depth), 'low', ...low.map((key) => ZONE[key]), 'low_photo'], lang); return; }
       if (!hands) return; // manual: se revisa y se toca «Siguiente»
       autoNext.current = true;
       setReading(true);
