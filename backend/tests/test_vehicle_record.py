@@ -46,7 +46,7 @@ def test_matricula_conocida_trae_la_ficha_y_la_ultima_visita():
         table = database.return_value.table
         table.side_effect = lambda name: MagicMock(**{
             "select.return_value.eq.return_value.limit.return_value.execute.return_value.data": [dict(vehicle)],
-            "select.return_value.eq.return_value.neq.return_value.gte.return_value.order.return_value"
+            "select.return_value.eq.return_value.eq.return_value.gte.return_value.order.return_value"
             ".limit.return_value.execute.return_value.data": [visit],
         })
         record = inspections.read_vehicle("1234 abc")
@@ -101,3 +101,24 @@ def test_el_mecanico_confirma_o_descarta_el_flanco(api):
     client.patch("/api/v1/vehicles/1234ABC/tyres/dd/sidewall", json={"confirmed": False})
     assert state["row"]["conditions"]["sidewall_review"] == {"di": "confirmed", "dd": "dismissed"}
     assert client.patch("/api/v1/vehicles/1234ABC/tyres/xx/sidewall", json={"confirmed": True}).status_code == 422
+
+
+def test_la_ultima_visita_solo_cuenta_las_confirmadas():
+    with patch.object(inspections, "db") as database:
+        query = MagicMock()
+        query.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
+            {"plate": "1234ABC", "owner_dni": None, "threshold_mm": None}]
+        query.select.return_value.eq.return_value.eq.return_value.gte.return_value.order.return_value \
+            .limit.return_value.execute.return_value.data = []
+        database.return_value.table.return_value = query
+        inspections.read_vehicle("1234ABC")
+    query.select.return_value.eq.return_value.eq.assert_called_with("status", "confirmed")
+
+
+def test_repetir_la_foto_del_flanco_olvida_la_revision_de_esa_rueda():
+    row = {"id": "i1", "conditions": {"wet": True, "sidewall_review": {"di": "confirmed", "dd": "dismissed"}}}
+    with patch.object(inspections, "save", side_effect=lambda r, **c: {**r, **c}) as save:
+        row = inspections.forget_sidewall_review(row, "di")
+        assert row["conditions"] == {"wet": True, "sidewall_review": {"dd": "dismissed"}}
+        inspections.forget_sidewall_review(row, "ti")  # sin revisión: no escribe
+    assert save.call_count == 1
