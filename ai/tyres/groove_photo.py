@@ -49,6 +49,12 @@ MIN_DEPTH, MAX_DEPTH = 1.0, 8.5
 PRIOR_WINDOW_MM = 2.0
 PRIOR_SD_MM = PRIOR_WINDOW_MM / 2   # dispersión esperada entre ranuras de una rueda (±2 mm ≈ 2 desviaciones)
 CENTER_SD_Y, CENTER_SD_X = 0.15, 0.25  # el testigo va centrado en la foto (desviación en fracciones)
+# Verde (base) y azul (canto) están siempre a 1,6 mm: en las fotos etiquetadas, un 34 % del ancho del testigo
+# (31–37 %). Es el prior para elegir la base.
+FACE_SHARE, FACE_SHARE_SD = 0.34, 0.10
+TRACE_STEP = 4          # filas entre puntos al seguir un borde a lo largo de la ranura
+TRACE_SEARCH = 3        # px que puede desplazarse el borde de un tramo al siguiente
+TRACE_SPAN = 0.30       # hasta dónde se sigue por encima del canto (fracción de la altura)
 EDGE_PX_SD = 1.5                    # error típico al situar un borde (px de la foto analizada)
 SLOPE_SD, SLOPE_SD_UNKNOWN = 0.02, 0.08  # error de la inclinación de la ranura: seguida / no encontrada
 MIN_STEP = 0.06            # salto de brillo mínimo (fracción) para fiarse de un borde
@@ -191,6 +197,31 @@ def _groove_slope(norm: np.ndarray, y_twi: int, xs: list[float], margin: int) ->
             slopes.append((found[1][0] - found[0][0]) / (found[1][1] - found[0][1]))
     return (float(np.clip(np.median(slopes), -0.3, 0.3)), True) if slopes else (0.0, False)
 
+def _trace(gx: np.ndarray, x: int, y_start: int, y_stop: int, sign: float) -> dict[int, float]:
+    """Sigue un borde vertical hacia arriba (la ranura se curva con la rueda): en cada tramo de TRACE_STEP filas,
+    el máximo del mismo signo a ±TRACE_SEARCH px del anterior. Devuelve {fila: x} de los tramos donde el borde
+    sigue siendo claro (al menos un 30 % de lo que era junto al testigo)."""
+    h, w = gx.shape
+    start = abs(float(gx[max(0, y_start - TRACE_STEP):y_start + 1, max(0, x - 1):x + 2].mean())) or 1e-6
+    points, cx = {}, float(x)
+    for y in range(y_start, max(y_stop, TRACE_STEP), -TRACE_STEP):
+        row = gx[y - TRACE_STEP:y].mean(axis=0) * sign
+        lo, hi = max(0, int(round(cx)) - TRACE_SEARCH), min(w, int(round(cx)) + TRACE_SEARCH + 1)
+        if hi - lo < 2:
+            break
+        j = lo + int(np.argmax(row[lo:hi]))
+        if row[j] < 0.3 * start:
+            continue
+        # Subpíxel: parábola por los tres valores alrededor del máximo.
+        if lo < j < hi - 1:
+            a, b, c = row[j - 1], row[j], row[j + 1]
+            denominator = a - 2 * b + c
+            j = j + (0.5 * (a - c) / denominator if denominator else 0.0)
+        cx = float(j)
+        points[y] = cx
+    return points
+
+
 def _peaks(values: np.ndarray, offset: int, share: float = 0.25) -> list[tuple[int, float]]:
     """Máximos locales de |valores| por encima de `share` del mayor: (posición, valor con signo)."""
     magnitude = np.abs(values)
@@ -226,40 +257,64 @@ def find_wall_lines(norm: np.ndarray, twi: dict) -> tuple[dict, list[str]]:
     inside = [p for p in peaks if x0 + margin <= p[0] <= x1 - margin]
     strongest = lambda items: max(items, key=lambda p: abs(p[1])) if items else None  # noqa: E731
     candidates = [(side, strongest(items)) for side, items in (("left", left), ("right", right)) if items]
-    if candidates:
-        side, top = max(candidates, key=lambda c: abs(c[1][1]))
-    else:
-        side, top = "left", None
-        warnings.append("surface_not_found")
+    side = max(candidates, key=lambda c: abs(c[1][1]))[0] if candidates else "left"
     edge = x0 if side == "left" else x1
-    opposite = [p for p in inside if top is None or np.sign(p[1]) != np.sign(top[1])]
-    base = strongest(opposite) or strongest(inside)
+    inward = 1 if side == "left" else -1
+
+    # Borde superior (rojo): el borde vertical más marcado fuera del testigo, del lado de la pared. Es una arista
+    # larga y limpia: en la foto etiquetada cae a ±1,4 px de la línea del técnico.
+    top = candidates and max(candidates, key=lambda c: abs(c[1][1]))[1]
+    if not top:
+        top = None
+        warnings.append("surface_not_found")
+    face_prior = FACE_SHARE * width  # verde → azul: 1,6 mm, siempre la misma proporción del testigo
+    top_x = top[0] if top is not None else edge - inward * 2 * face_prior
+    # Base (verde): el siguiente borde marcado de signo contrario hacia dentro desde el rojo (el final de la pared
+    # en sombra), a una distancia que dé entre 1 y 8,5 mm con la regla del testigo.
+    near, far = (MIN_DEPTH / TWI_MM) * face_prior, (MAX_DEPTH / TWI_MM) * face_prior
+    window = [p for p in peaks if near <= (p[0] - top_x) * inward <= far]
+    signed = [p for p in window if top is None or np.sign(p[1]) != np.sign(top[1])]
+    base = strongest(signed) or strongest(window)
     if base is None:
         warnings.append("floor_not_found")
-        base_x = edge + (width // 3 if side == "left" else -width // 3)
-    else:
-        base_x = base[0]
-    top_x = top[0] if top is not None else edge - (base_x - edge)  # supuesta: dos caras iguales
+    base_x = base[0] if base is not None else top_x + inward * 3 * face_prior
+    face0 = face_prior
 
-    # La ranura va algo inclinada en la foto y el canto del testigo es vertical: como al etiquetar, el borde y la
-    # base se prolongan con la inclinación de la ranura y se mide a media altura de la cara del testigo.
-    slope, slope_found = _groove_slope(norm, y_twi, [top_x, base_x], margin)
-    y_band = y_twi - int(0.065 * h)
-    y_measure = y_twi + int(0.06 * h)
-    shift = slope * (y_measure - y_band)
-    top_m, base_m = top_x + shift, base_x + shift
-    # Incertidumbre en px de las dos distancias que se miden (base → canto y canto → borde): el error al situar
-    # cada borde y, en el borde y la base, el de prolongarlos con la inclinación de la ranura.
-    slope_px = (SLOPE_SD if slope_found else SLOPE_SD_UNKNOWN) * abs(y_measure - y_band)
-    edge_sd = float(np.hypot(EDGE_PX_SD, slope_px))
-    lines_sd = {"face_px": abs(base_m - edge), "wall_px": abs(edge - top_m), "edge_sd_px": edge_sd,
-                "slope_found": slope_found}
-    if not slope_found:
+    # Rojo y verde se siguen a lo largo de la ranura: son paralelas, así que su separación es la misma en todas
+    # las filas. Se toma la mediana (resiste a los tramos donde una se pierde) en lugar de un solo punto.
+    full = cv2.Sobel(cv2.GaussianBlur(norm, (0, 0), 2.0), cv2.CV_32F, 1, 0, ksize=5)
+    y_start, y_stop = max(TRACE_STEP, y_twi - int(0.01 * h)), max(0, y_twi - int(TRACE_SPAN * h))
+    red = _trace(full, int(top_x), y_start, y_stop, np.sign(top[1]) if top is not None else 1.0) if top else {}
+    green = _trace(full, int(base_x), y_start, y_stop, np.sign(base[1]) if base is not None else 1.0) if base else {}
+    common = sorted(set(red) & set(green))
+    distances = np.array([abs(green[y] - red[y]) for y in common])
+    tracked = len(common) >= 6
+    if tracked:
+        total = float(np.median(distances))
+        mad = float(np.median(np.abs(distances - total))) * 1.4826
+        total_sd = max(mad / np.sqrt(len(distances)), 0.5)
+    else:
+        total, total_sd = abs(base_x - top_x), 3.0
         warnings.append("slope_not_found")
+    face = face0
+    # Posiciones en la fila del canto: verde donde se ha encontrado, rojo a `total` de ella (la mediana de toda la
+    # ranura) y azul a 1,6 mm (`face`) de la verde, hacia el rojo.
+    base_m = base_x
+    top_m = base_m - inward * total
+    edge = base_m - inward * face
+    edge_sd = float(np.hypot(EDGE_PX_SD, total_sd))
+    lines_sd = {"face_px": face, "wall_px": max(total - face, 0.0), "edge_sd_px": edge_sd, "slope_found": tracked}
+    # Curvas para dibujar (fracciones de la foto): verde y roja seguidas, y la azul paralela a la verde a 1,6 mm.
+    curves = {}
+    if len(green) >= 3:
+        curves["floor"] = [[round(x / w, 4), round(y / h, 4)] for y, x in sorted(green.items())]
+        curves["twi"] = [[round((x - inward * face) / w, 4), round(y / h, 4)] for y, x in sorted(green.items())]
+    if len(red) >= 3:
+        curves["surface"] = [[round(x / w, 4), round(y / h, 4)] for y, x in sorted(red.items())]
     lines = {"axis": "x", "surface": top_m / w, "twi": edge / w, "floor": base_m / w, "_sd": lines_sd,
-             "slope": round(slope * h / w, 4),  # dx/dy en fracciones de la foto (para dibujarlas inclinadas)
-             "y_measure": y_measure / h, "twi_y": y_twi / h,
-             "y": [max(0.0, (y_twi - 0.15 * h) / h), min(1.0, (y_twi + 0.1 * h) / h)]}
+             "slope": 0.0, "curves": curves, "rows_tracked": len(common),
+             "y_measure": y_twi / h, "twi_y": y_twi / h,
+             "y": [max(0.0, y_stop / h), min(1.0, (y_twi + 0.1 * h) / h)]}
     return lines, warnings
 
 
@@ -409,7 +464,8 @@ def measure_groove(image_or_path, zone: str | None = None, calibration: dict | N
         "ratio": None if ratio is None else round(ratio, 3),
         "scale": calibration["scale"],
         "lines": {key: ([round(v, 4) for v in value] if isinstance(value, list) else
-                        value if isinstance(value, str) else round(value, 4)) for key, value in lines.items()},
+                        value if isinstance(value, (str, dict, bool, int)) else round(value, 4))
+                  for key, value in lines.items()},
         "groove": [round(twi["x0"] / w, 4), round(twi["x1"] / w, 4)],
         "rotation": 0.0,
         "confidence": confidence_of(sigma),

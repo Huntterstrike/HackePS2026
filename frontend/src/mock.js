@@ -79,7 +79,9 @@ function groovePhoto(mm) {
   <rect x="${x(twi)}" y="420" width="${x(floor) - x(twi) + 40}" height="120" fill="#6b6c70"/>
   <circle cx="${x(floor) + 10}" cy="470" r="9" fill="none" stroke="#3a3b3e" stroke-width="3"/>
   <rect x="${x(floor) + 60}" width="${W - x(floor) - 60}" height="${H}" fill="#55565a"/></svg>`);
-  return { depth_mm: mm, lines: { axis: 'x', surface, twi, floor, slope: 0, y_measure: 0.48, twi_y: 0.42, y: [0.27, 0.52] },
+  const curve = (x) => Array.from({ length: 12 }, (_, i) => [Math.round((x + 0.004 * Math.sin(i / 3)) * 1000) / 1000, 0.13 + i * 0.025]);
+  return { depth_mm: mm, lines: { axis: 'x', surface, twi, floor, slope: 0, y_measure: 0.42, twi_y: 0.42, y: [0.13, 0.52],
+    curves: { surface: curve(surface), twi: curve(twi), floor: curve(floor) } },
     band: [twi, floor + 0.05], scale: 1, sigma_mm: 0.6, confidence: 'high', warnings: [], frame_url };
 }
 

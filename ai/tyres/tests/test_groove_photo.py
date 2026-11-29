@@ -8,7 +8,7 @@ import pytest
 cv2 = pytest.importorskip("cv2")
 
 from ai.tyres.groove_photo import (  # noqa: E402
-    IDENTITY, apply_tyre_prior, depth_from_lines, fit_scale, frame_jpeg, measure_groove,
+    FACE_SHARE, IDENTITY, apply_tyre_prior, depth_from_lines, fit_scale, frame_jpeg, measure_groove,
 )
 
 PHOTOS = Path(__file__).resolve().parents[3] / "data" / "raw" / "tyres" / "grooves"
@@ -31,8 +31,10 @@ def groove_image(wall_px=50, twi_px=30, flipped=False, seed=0):
     image[:, edge:base] = 70
     image[:, base:base + 120] = 115                       # fondo de la ranura
     image[:, base + 120:] = 150                           # taco del otro lado
-    image[392:520, edge:base + 90] = 200                  # testigo: su cara de arriba, clara…
-    image[400:520, edge:base + 90] = 95                   # …y su cara (el canto, horizontal en y = 400)
+    # Testigo: de verde a azul hay 1,6 mm, siempre un 34 % de su ancho (FACE_SHARE), como en las fotos reales.
+    twi_width = int(round(twi_px / FACE_SHARE))
+    image[392:520, edge:edge + twi_width] = 200           # su cara de arriba, clara…
+    image[400:520, edge:edge + twi_width] = 95            # …y su cara (el canto, horizontal en y = 400)
     image += rng.normal(0, 2.0, image.shape)
     image = np.clip(image, 0, 255).astype(np.uint8)
     if flipped:
