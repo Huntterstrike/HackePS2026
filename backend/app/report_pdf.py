@@ -476,7 +476,9 @@ def summary_page(ctx: dict, images: dict, st: dict) -> list:
     if ctx["public_url"]:
         right += [Spacer(1, 5 * mm), qr_code(ctx["public_url"], 27 * mm),
                   Paragraph("<b>Informe interactivo</b>", style("qr", fontSize=8.5, leading=11, textColor=TEXT)),
-                  Paragraph("Escanea el código para ver el informe en el móvil.", st["tiny"])]
+                  Paragraph("Escanea el código o abre el enlace para verlo en el móvil:", st["tiny"]),
+                  Paragraph(f'<link href="{esc(ctx["public_url"])}" color="#185fa5">'
+                            f'{esc(ctx["public_url"].split("://", 1)[-1])}</link>', st["tiny"])]
 
     layout = Table([[left, right]], colWidths=[left_w + 4 * mm, right_w])
     layout.setStyle(TableStyle([
@@ -720,7 +722,8 @@ def ensure_pdf(row: dict, force: bool = False) -> tuple[str, bytes]:
     """Devuelve (ruta, bytes) del PDF de una inspección confirmada; lo genera y sube si no existe."""
     report = row.get("report") or {}
     path = report.get("pdf_path")
-    if path and not force:
+    # Un PDF hecho con otra URL pública (p. ej. el QR a localhost de antes del despliegue) se rehace.
+    if path and not force and report.get("pdf_base_url") == config.PUBLIC_BASE_URL:
         try:
             return path, reports_bucket().download(path)
         except Exception:  # noqa: BLE001 — se borró del bucket: se vuelve a generar
@@ -728,7 +731,7 @@ def ensure_pdf(row: dict, force: bool = False) -> tuple[str, bytes]:
     data = build_pdf(row)
     path = f"{row['plate']}/{row['id']}/{pdf_filename(row)}"
     reports_bucket().upload(path, data, {"content-type": "application/pdf", "upsert": "true"})
-    report = {**report, "pdf_path": path}
+    report = {**report, "pdf_path": path, "pdf_base_url": config.PUBLIC_BASE_URL}
     db().table("inspections").update({"report": report}).eq("id", row["id"]).execute()
     row["report"] = report
     return path, data

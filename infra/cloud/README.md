@@ -114,4 +114,4 @@ gcloud run services update rodi-api --region=europe-west1 --project=gen-lang-cli
 
 4. Comprobar: `gcloud run services describe …` otra vez y una inspección de prueba con `POST /api/v1/vehicles/{plate}/send`; `delivery.status` debe pasar de `sending` a `sent` en unos segundos.
 
-El CI (`.github/workflows/deploy.yml`) solo cambia la imagen: no pisa estas variables ni la CPU.
+El CI (`.github/workflows/deploy.yml`) cambia la imagen y fija `PUBLIC_BASE_URL=https://rodi-vision.web.app` (variable `PUBLIC_URL` del workflow) en cada despliegue; no pisa el resto de variables ni la CPU. Esa URL va en el QR del PDF, en el enlace del correo y en el callback de n8n. Si faltara, en Cloud Run el backend usa igualmente la web de producción, nunca `localhost`. Un PDF generado con otra URL (p. ej. los antiguos con el QR a `localhost`) se rehace la próxima vez que se pide. La misma URL se compila en la web y en el APK como `VITE_PUBLIC_URL`, para el QR de la pantalla «Inspección confirmada».
