@@ -110,7 +110,10 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
   }, [hands, code, sidewallTaken, photosTaken]);
 
   // Automática: flanco, luego ranura interior, centro y exterior; con las tres medidas, lee los mm.
-  const nextGroove = Array.from({ length: count }, (_, i) => i + 1).find((n) => !taken(grooveSlot(n)));
+  // La primera ranura sin medir (la foto de la banda del pie de rey ocupa el hueco de la 1, pero no está medida);
+  // la que se está subiendo cuenta como hecha, para pedir ya la siguiente.
+  const nextGroove = Array.from({ length: count }, (_, i) => i + 1)
+    .find((n) => !readings.some((g) => g.groove === n && g.depth_mm != null) && slots[grooveSlot(n)]?.state !== 'uploading');
   useEffect(() => {
     if (!handsAuto) return;
     if (!sidewallTaken) say(firstPrompt(), lang);
@@ -215,6 +218,12 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
     </button>
   );
   const pickMode = (next) => {
+    if (next === mode) return;
+    // Cambio de modo a mitad de rueda: se corta lo que suena, la escucha y el paso automático a la siguiente;
+    // la voz del modo nuevo dice qué foto toca (o «Habla ahora» si ya están las fotos).
+    stopAuto();
+    setListen(false);
+    say([]);
     setMode(next);
     if (next === 'caliper' && source === 'photo_auto') setSource('manual'); // los mm quedan, ya escritos a mano
     if (next === 'auto' && grooves.length) applyGrooves(grooves);
