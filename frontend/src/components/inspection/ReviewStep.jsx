@@ -38,7 +38,8 @@ export default function ReviewStep({ inspection, busy, update, back }) {
       <div className="wheel-grid">
         {inspection.tyres.map((tyre) => (
           <TyreReview key={tyre.code} tyre={tyre} busy={busy}
-            save={(depth) => update('/tyres/' + tyre.code, 'PATCH', { depth })} />
+            save={(depth) => update('/tyres/' + tyre.code, 'PATCH', { depth })}
+            reviewSidewall={(confirmed) => update('/tyres/' + tyre.code + '/sidewall', 'PATCH', { confirmed })} />
         ))}
       </div>
       <h3>{t('damages')}</h3>

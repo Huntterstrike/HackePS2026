@@ -62,9 +62,14 @@ class Conditions(BaseModel):
 class CreateInspection(BaseModel):
     plate: str = Field(min_length=1, max_length=20)
     country: str = Field(default="ES", pattern="^[A-Z]{2}$")  # ISO del país de la matrícula
-    # Solo para una matrícula que no está en la base de datos: se da de alta con estos datos.
+    # Ficha del cliente: da de alta una matrícula nueva o corrige la conocida (lo vacío no borra nada).
     owner_dni: str | None = Field(default=None, max_length=20)
     owner_email: str | None = Field(default=None, max_length=120, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    owner_name: str | None = Field(default=None, max_length=80)  # el saludo del correo del informe
+    owner_phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9][0-9 ()-]{5,19}$")
+    # Preferencia del cliente para cambiar los neumáticos (mm). Si viene, se guarda aunque sea null
+    # (null = sin preferencia: el mínimo legal).
+    threshold_mm: float | None = Field(default=None, ge=LEGAL_MIN_MM, le=8)
     make: str | None = Field(default=None, max_length=40)
     color: Literal[*COLORS] | None = None
     year: int | None = Field(default=None, ge=1950, le=datetime.now().year + 1)
@@ -102,6 +107,11 @@ class ReviseTyre(BaseModel):
     depth: Measurements
     # escrita, dictada con el pie de rey o estimada con el vídeo de la banda (revisión automática)
     source: Literal["manual", "caliper_audio", "video_auto"] = "manual"
+
+
+class SidewallReview(BaseModel):
+    """El mecánico confirma (sale en el informe) o descarta lo que la IA ha visto en el flanco."""
+    confirmed: bool
 
 
 class VideoUpload(BaseModel):
@@ -163,7 +173,7 @@ def tyre_view(code: str, job: dict | None, manual: dict | None, photos: dict | N
         "analysis_status": "pending", "spec": None, "depth": None,
         "evidence": [{"zone": item["zone"], "photo_id": item["photo_id"]} for item in evidence or []],
         "previous_code": None, "new_code": None, "matches": None, "error": None, "warnings": [],
-        "sidewall_condition": None, "text_bbox": None, "dot_bbox": None, "simulated": False,
+        "sidewall_condition": None, "sidewall_review": None, "text_bbox": None, "dot_bbox": None, "simulated": False,
     }
     photo_map = None  # mapa de la foto de banda (orientativo); el que se enseña sale de los mm
     if job:
@@ -226,10 +236,12 @@ def inspection_view(row: dict, *, with_evidence=False, bundle: dict | None = Non
                   (row.get("tyre_evidence") or {}).get(code))
         for code in CAPTURE_ORDER
     ]
+    reviews = sidewall_reviews(row)
     for tyre in tyres:
         # El semáforo (depth.status) sigue la tabla fija; esto solo marca la preferencia del cliente.
         if tyre["depth"]:
             tyre["depth"]["below_threshold"] = below_threshold(tyre["depth"], threshold)
+        tyre["sidewall_review"] = reviews.get(tyre["code"])
     video = row["video"]
     status = row["status"]
     if status == "draft" and all(t["analysis_status"] == "done" for t in tyres) \
@@ -273,9 +285,38 @@ def review_mode(row: dict) -> str:
     return (row.get("conditions") or {}).get("review_mode", "semi_manual")
 
 
+def sidewall_reviews(row: dict) -> dict:
+    """{code: "confirmed" | "dismissed"}: lo que el mecánico ha decidido del flanco que marcó la IA.
+    Va en `conditions` (jsonb) como el modo de revisión, para no necesitar migración (docs/DEUDA.md)."""
+    return (row.get("conditions") or {}).get("sidewall_review") or {}
+
+
 def entry_conditions(row: dict) -> dict:
-    """Condiciones de la entrada para el informe, sin el modo de revisión."""
-    return {key: value for key, value in (row.get("conditions") or {}).items() if key != "review_mode"}
+    """Condiciones de la entrada para el informe, sin el modo de revisión ni la revisión del flanco."""
+    return {key: value for key, value in (row.get("conditions") or {}).items()
+            if key not in ("review_mode", "sidewall_review")}
+
+
+def vehicle_fields(payload: "CreateInspection") -> dict:
+    """Campos de la ficha (`vehicles`) que trae el alta. Los vacíos salen a None."""
+    dni = normalize_document(payload.owner_dni) if payload.owner_dni else None
+    text = lambda value: value.strip() or None if value else None  # noqa: E731
+    fields = {
+        "make": text(payload.make), "model": text(payload.model), "color": payload.color, "year": payload.year,
+        "owner_dni": dni, "owner_email": payload.owner_email.strip().lower() if payload.owner_email else None,
+        "owner_name": text(payload.owner_name),
+        "owner_phone": " ".join(payload.owner_phone.split()) if payload.owner_phone else None,
+    }
+    return fields
+
+
+def vehicle_changes(payload: "CreateInspection") -> dict:
+    """Qué se guarda en una ficha conocida: lo que viene relleno (lo vacío no borra nada) y la preferencia
+    de cambio siempre que venga, también a null (el cliente vuelve al mínimo legal)."""
+    changes = {key: value for key, value in vehicle_fields(payload).items() if value is not None}
+    if "threshold_mm" in payload.model_fields_set:
+        changes["threshold_mm"] = payload.threshold_mm
+    return changes
 
 
 def centre_of(technician: dict | None, workshop: str | None = None) -> str | None:
@@ -297,18 +338,15 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
     if not plate:
         fail(422, "invalid_plate", "Matrícula no válida.")
     vehicle = find_vehicle(plate)
-    dni = normalize_document(payload.owner_dni) if payload.owner_dni else None
+    fields = vehicle_fields(payload)
+    dni = fields["owner_dni"]
     if dni and not (valid_dni(dni) if payload.country == "ES" else 5 <= len(dni) <= 20):
         fail(422, "invalid_dni", "DNI o NIE no válido: revisa los números y la letra.")
-    fields = {
-        "make": payload.make.strip() or None if payload.make else None, "owner_dni": dni,
-        "color": payload.color, "year": payload.year, "model": payload.model.strip() or None if payload.model else None,
-        "owner_email": payload.owner_email.strip().lower() if payload.owner_email else None,
-    }
     if not vehicle:  # matrícula nueva: se da de alta para guardar su histórico desde esta visita
-        vehicle = db().table("vehicles").upsert({"plate": plate, **fields}, on_conflict="plate").execute().data[0]
+        vehicle = db().table("vehicles").upsert({"plate": plate, **fields, "threshold_mm": payload.threshold_mm},
+                                                on_conflict="plate").execute().data[0]
     else:  # conocida: el técnico ha comprobado la ficha; se guarda lo que haya cambiado (lo vacío no borra nada)
-        changes = {key: value for key, value in fields.items() if value is not None}
+        changes = vehicle_changes(payload)
         if changes:
             db().table("vehicles").update(changes).eq("id", vehicle["id"]).execute()
     # Empezar de nuevo descarta la inspección abierta anterior de esa matrícula.
@@ -339,13 +377,26 @@ def create_inspection(payload: CreateInspection, request: Request, x_technician_
 
 @router.get("/vehicles/{plate}")
 def read_vehicle(plate: str):
-    """Ficha de una matrícula conocida para que el técnico la compruebe: el DNI solo con sus últimos caracteres."""
-    vehicle = first(db().table("vehicles").select("plate,make,model,color,year,owner_email,owner_dni")
-                    .eq("plate", normalize_plate(plate)).limit(1).execute().data)
+    """Ficha de una matrícula conocida para que el técnico la compruebe sin teclearla otra vez: datos del
+    cliente y del coche, su preferencia de cambio y los km de la última visita. El DNI, solo con sus
+    últimos caracteres."""
+    plate = normalize_plate(plate)
+    vehicle = first(db().table("vehicles")
+                    .select("plate,make,model,color,year,owner_email,owner_dni,owner_name,owner_phone,threshold_mm")
+                    .eq("plate", plate).limit(1).execute().data)
     if not vehicle:
         fail(404, "vehicle_not_found", "Matrícula no encontrada.")
     dni = vehicle.pop("owner_dni") or ""
-    return {**vehicle, "owner_dni_hint": "•" * max(len(dni) - 4, 0) + dni[-4:] if dni else None}
+    # Última visita con km apuntados (gte descarta los null), para comprobar el cuentakilómetros.
+    last = first(db().table("inspections").select("odometer_km,created_at").eq("plate", plate)
+                 .neq("status", "abandoned").gte("odometer_km", 0)
+                 .order("created_at", desc=True).limit(1).execute().data)
+    return {
+        **vehicle,
+        "threshold_mm": float(vehicle["threshold_mm"]) if vehicle.get("threshold_mm") is not None else None,
+        "owner_dni_hint": "•" * max(len(dni) - 4, 0) + dni[-4:] if dni else None,
+        "last_visit": {"odometer_km": last["odometer_km"], "date": local_date(last["created_at"])} if last else None,
+    }
 
 
 @router.patch("/vehicles/{plate}/inspection")
@@ -360,7 +411,8 @@ def update_entry(plate: str, payload: EntryDetails):
     if changes:
         row = save(row, **changes)
     vehicle = payload.vehicle.model_dump(exclude_none=True) if payload.vehicle else {}
-    vehicle = {key: value.strip() or None for key, value in vehicle.items()}
+    # El año es un número: solo se recortan los textos (antes un año en el PATCH daba error 500).
+    vehicle = {key: value.strip() or None if isinstance(value, str) else value for key, value in vehicle.items()}
     if vehicle and row["vehicle_id"]:
         db().table("vehicles").update(vehicle).eq("id", row["vehicle_id"]).execute()
     return inspection_view(row)
@@ -637,6 +689,16 @@ def revise_tyre(plate: str, code: TyreCode, payload: ReviseTyre):
     return next(tyre for tyre in inspection_view(row)["tyres"] if tyre["code"] == code)
 
 
+@router.patch("/vehicles/{plate}/tyres/{code}/sidewall")
+def review_sidewall(plate: str, code: TyreCode, payload: SidewallReview):
+    """El mecánico confirma (sale en el informe del cliente) o descarta lo que la IA vio en el flanco."""
+    row = editable_inspection(plate)
+    conditions = row.get("conditions") or {}
+    reviews = {**sidewall_reviews(row), code: "confirmed" if payload.confirmed else "dismissed"}
+    row = save(row, conditions={**conditions, "sidewall_review": reviews})
+    return next(tyre for tyre in inspection_view(row)["tyres"] if tyre["code"] == code)
+
+
 @router.patch("/vehicles/{plate}/damages/{damage_id}")
 def revise_damage(plate: str, damage_id: str, payload: ReviseDamage, request: Request):
     row = editable_inspection(plate)
@@ -720,9 +782,11 @@ def vehicle_for_report(vehicle: dict, damages: list) -> dict:
 
 
 def report_tyre(tyre: dict) -> dict:
-    """Rueda tal como sale en el informe del cliente: profundidad, medida/marca y estado del flanco."""
+    """Rueda tal como sale en el informe del cliente: profundidad, medida/marca y estado del flanco.
+    El flanco solo si el mecánico ha confirmado lo que vio la IA: probada con fotos validadas a mano, no
+    detecta bien los daños (ai/tyres/README.md), así que sin confirmar no se le dice nada al cliente."""
     spec = tyre.get("spec") or {}
-    sidewall = tyre.get("sidewall_condition") or None
+    sidewall = (tyre.get("sidewall_condition") or None) if tyre.get("sidewall_review") == "confirmed" else None
     depth = tyre["depth"]
     if depth and depth.get("estimate"):  # al cliente solo le llega que se estimó por vídeo y con qué confianza
         depth = {**depth, "estimate": {key: depth["estimate"].get(key) for key in ("method", "confidence_label")}}

@@ -3,11 +3,18 @@ import DepthBadge from '../common/DepthBadge';
 import DepthMeter from '../common/DepthMeter';
 
 const zones = ['inner_mm', 'center_mm', 'outer_mm'];
+const FINDINGS = ['crack', 'cut', 'bulge', 'puncture', 'abrasion', 'other'];
 
-// Tarjeta de una rueda en la revisión: el mecánico corrige las tres profundidades.
-export default function TyreReview({ tyre, busy, save }) {
+// Tarjeta de una rueda en la revisión: el mecánico corrige las tres profundidades y, si la IA ha marcado
+// algo en el flanco, lo confirma o lo descarta (solo lo confirmado llega al informe del cliente).
+export default function TyreReview({ tyre, busy, save, reviewSidewall }) {
   const { t } = useT();
   const { depth, code } = tyre;
+  const sidewall = tyre.sidewall_condition;
+  const flagged = ['warning', 'damaged'].includes(sidewall?.status);
+  const findings = [...new Set((sidewall?.findings ?? []).map((item) => (FINDINGS.includes(item.type) ? item.type : 'other')))]
+    .map((type) => t('finding_' + type)).join(', ') || t('finding_other');
+  const review = tyre.sidewall_review; // 'confirmed' | 'dismissed' | null
   return (
     <article className="tile">
       <h3><span className="wheel-code">{code}</span> {t(code)}</h3>
@@ -17,6 +24,18 @@ export default function TyreReview({ tyre, busy, save }) {
           {depth.estimate?.confidence_label && t('confidence_of', { confidence: t('confidence_' + depth.estimate.confidence_label) })}</p>
       )}
       {depth && <><DepthBadge depth={depth} /><DepthMeter depth={depth} /></>}
+      {flagged && reviewSidewall && (
+        <div className={'sidewall-check' + (review ? ' ' + review : '')}>
+          <p>{t('sidewall_ai', { findings })}</p>
+          <p className="hint" role="status">{t(review ? 'sidewall_' + review : 'sidewall_question')}</p>
+          <div className="sidewall-actions">
+            <button type="button" className="secondary" disabled={busy || review === 'confirmed'}
+              onClick={() => reviewSidewall(true)}>{t('sidewall_confirm')}</button>
+            <button type="button" className="secondary" disabled={busy || review === 'dismissed'}
+              onClick={() => reviewSidewall(false)}>{t('sidewall_dismiss')}</button>
+          </div>
+        </div>
+      )}
       <form onSubmit={(event) => {
         event.preventDefault();
         const numbers = new FormData(event.currentTarget);

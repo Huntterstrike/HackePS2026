@@ -8,7 +8,9 @@ const codes = ['di', 'dd', 'ti', 'td'];
 const depths = { di: [4.5, 4.8, 4.7], dd: [4.2, 4.5, 4.4], ti: [2.7, 3.3, 3.1], td: [2.9, 3.3, 3.2] };
 const customers = {
   // threshold_mm: umbral de cambio de la ficha del cliente (una flota que cambia a 3 mm); sin ficha, 1,6 mm.
-  '1234ABC': { make: 'SEAT', model: 'León', color: 'white', year: 2019, owner_email: 'cliente@example.com', owner_dni: '12345678Z', threshold_mm: 3, history: [{ date: '2026-05-12', summary: 'Cambio de neumáticos delanteros' }] },
+  '1234ABC': { make: 'SEAT', model: 'León', color: 'white', year: 2019, owner_email: 'cliente@example.com', owner_dni: '12345678Z',
+    owner_name: 'Cliente de ejemplo', owner_phone: '600 000 000', threshold_mm: 3,
+    last_visit: { odometer_km: 45200, date: '2026-05-12' }, history: [{ date: '2026-05-12', summary: 'Cambio de neumáticos delanteros' }] },
 };
 // Técnicos de la demo. El UID es el número de serie de la tarjeta NFC tal como lo da Web NFC.
 // Los que se dan de alta (POST /technicians) se guardan en localStorage para poder volver a entrar.
@@ -118,6 +120,10 @@ function settle(inspection) {
   const due = (target) => target?.analysis_status === 'analysing' && target.ready_at <= Date.now();
   for (const tyre of inspection.tyres.filter(due)) {
     tyre.spec = { raw_text: '205/55 R16 91V DOT 3423' }; // los mm ya no salen de la foto: los mide el pie de rey
+    // La IA marca algo en el flanco de la trasera izquierda: el mecánico lo confirma o descarta en la revisión.
+    tyre.sidewall_condition = tyre.code === 'ti'
+      ? { status: 'warning', findings: [{ type: 'crack', severity: 'low', description: 'Cuarteado leve en el flanco' }] }
+      : { status: 'ok', findings: [] };
     tyre.analysis_status = 'done';
   }
   if (due(inspection.video)) {
@@ -135,12 +141,17 @@ function fail(message, status, code) {
 }
 
 const routes = [
-  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, make, color, year, assigned_to, review_mode = 'semi_manual' }) => {
-    // Matrícula nueva: se da de alta con los datos del formulario (el DNI y el correo no se devuelven nunca).
-    const given = Object.fromEntries(Object.entries({ make, color, year, owner_dni, owner_email }).filter(([, value]) => value != null));
+  ['POST', /^\/inspections$/, (_, { plate, country = 'ES', owner_dni, owner_email, owner_name, owner_phone, make, model, color, year,
+    odometer_km, threshold_mm, assigned_to, review_mode = 'semi_manual' }) => {
+    // Matrícula nueva: se da de alta con los datos del formulario (el DNI no se devuelve nunca).
+    // Lo vacío no borra nada; la preferencia de cambio sí se guarda aunque venga a null (= mínimo legal).
+    const given = Object.fromEntries(Object.entries({ make, model, color, year, owner_dni, owner_email, owner_name, owner_phone })
+      .filter(([, value]) => value != null));
+    if (threshold_mm !== undefined) given.threshold_mm = threshold_mm;
     if (!customers[plate] && make) customers[plate] = { model: null, ...given };
     else if (customers[plate]) Object.assign(customers[plate], given); // ficha comprobada: se guarda lo cambiado
     const customer = customers[plate] ?? {};
+    if (odometer_km != null && customers[plate]) customers[plate].last_visit = { odometer_km, date: new Date().toISOString().slice(0, 10) };
     inspections[plate] = {
       id: crypto.randomUUID(),
       status: 'draft',
@@ -149,8 +160,10 @@ const routes = [
       history: customer.history ?? [],
       threshold_mm: customer.threshold_mm ?? 1.6,
       review_mode, // 'semi_manual' (foto de la banda + pie de rey) o 'automatic' (vídeo de la banda con la linterna)
+      odometer_km: odometer_km ?? null,
       tyres: codes.map((code) => ({
         code, photos: { sidewall: null, tread: null }, analysis_status: 'pending', spec: null, depth: null, evidence: [],
+        sidewall_condition: null, sidewall_review: null,
       })),
       video: null,
       damages: [],
@@ -207,6 +220,12 @@ const routes = [
     const tyre = inspection.tyres.find((item) => item.code === code);
     const estimate = source === 'video_auto' ? tyre.depth?.estimate : undefined; // «Siguiente» sin tocar los mm del vídeo
     tyre.depth = { ...tread([depth.inner_mm, depth.center_mm, depth.outer_mm]), source, ...(estimate && { estimate }) };
+    return tyre;
+  }],
+  // El mecánico confirma (sale en el informe) o descarta lo que la IA vio en el flanco.
+  ['PATCH', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/sidewall$/, (inspection, { confirmed }, code) => {
+    const tyre = inspection.tyres.find((item) => item.code === code);
+    tyre.sidewall_review = confirmed ? 'confirmed' : 'dismissed';
     return tyre;
   }],
   ['PATCH', /^\/vehicles\/([^/]+)\/damages\/([^/]+)$/, (inspection, { status, confirmed, part, description, description_generated, description_type, description_location }, id) => {
@@ -267,7 +286,9 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
     const customer = customers[plate] ?? fail('Matrícula no encontrada.', 404);
     const dni = customer.owner_dni ?? '';
     return { plate, make: customer.make, model: customer.model ?? null, color: customer.color ?? null, year: customer.year ?? null,
-      owner_email: customer.owner_email ?? null, owner_dni_hint: dni ? '•'.repeat(Math.max(dni.length - 4, 0)) + dni.slice(-4) : null };
+      owner_email: customer.owner_email ?? null, owner_name: customer.owner_name ?? null, owner_phone: customer.owner_phone ?? null,
+      threshold_mm: customer.threshold_mm ?? null, last_visit: customer.last_visit ?? null,
+      owner_dni_hint: dni ? '•'.repeat(Math.max(dni.length - 4, 0)) + dni.slice(-4) : null };
   }
   if (method === 'POST' && path === '/technicians') return register(body);
   if (method === 'GET' && path === '/technicians') {

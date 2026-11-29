@@ -30,6 +30,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 | `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/caliper` | multipart `file` (audio `audio/webm` o `audio/mp4`, el dictado del pie de rey) | `200 {inner_mm, center_mm, outer_mm, transcript}`; **síncrono** (unos segundos). Una zona que no se entienda va a `null`. `422 dictation_not_understood` si no saca nada |
 | `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/evidence` | multipart `file` (JPEG/PNG/WebP) + `zone` (`inner`, `center` o `outer`) | `202 {photo_id}`; repetir una zona la sustituye |
 | `PATCH /api/v1/vehicles/{plate}/damages/{damage_id}` | `{confirmed: boolean}` | `200 Damage` |
+| `PATCH /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/sidewall` | `{confirmed: boolean}` | `200 Tyre` con `sidewall_review` = `confirmed` o `dismissed`: el mecánico confirma o descarta lo que la IA vio en el flanco |
 | `POST /api/v1/vehicles/{plate}/confirm` | `{send: boolean}` | `200 {public_url, pdf_url, delivery}`; idempotente. Con `send: true` envía el informe por n8n |
 | `POST /api/v1/vehicles/{plate}/send` | — | `202 {public_url, pdf_url, delivery}`: reenvía el informe por n8n |
 | `GET /api/v1/reports/{token}` | — | `200 {vehicle: {make, model, color, year, body_type}, summary, tyres: [{code, depth, spec: {raw_text, brand, model, dot} | null, sidewall_condition: {status, findings: [{type, severity, description}]} | null}], damages: [{part, type, severity, description}], technician: {name} \| null}` |
@@ -83,7 +84,7 @@ Plan del equipo: la imagen deja de estimar los milímetros y se usa para el cód
 
 Mapa de calor y patrón de desgaste (implementado, `rules.with_wear_map`): en cuanto la rueda tiene los mm (dictados o escritos), `depth` lleva también:
 
-- `sidewall_condition` (grietas, cortes, bultos) es orientativo: lo confirma el mecánico.
+- `sidewall_condition` (grietas, cortes, bultos) es orientativo: lo confirma el mecánico. Si es `warning` o `damaged`, la revisión lo enseña y el mecánico lo confirma o lo descarta (`PATCH …/tyres/{code}/sidewall`); cada rueda lleva `sidewall_review`: `confirmed | dismissed | null`. **Al cliente (informe web, PDF y correo) solo le llega el flanco confirmado**: sin confirmar, `sidewall_condition` va a `null` en el informe. Se guarda en `inspections.conditions.sidewall_review` (ver `docs/DEUDA.md`).
 - `depth.wear_pattern`: `uniform | center | both_edges | inner_edge | outer_edge | patchy` (centro gastado = presión alta, bordes = presión baja, un lado = alineación).
 - `depth.wear_map`: `{photo_id, tyre_bbox [x, y, w, h] 0–1, rows: 4, cols: 6, values, source: "caliper", confidence: "high", wear_pattern, twi_at_surface, warnings}`. `values` va de 0 (nuevo, 8 mm) a 1 (en el mínimo legal, 1,6 mm), columnas de interior a exterior, interpolado de los tres mm. Para pintarlo: 6 franjas verticales sobre `tyre_bbox` en la foto de banda. `warnings` puede traer `photo_caliper_mismatch` (la foto y lo dictado difieren 2 mm o más).
 - Sin mm no hay mapa: el que sale solo de la foto no es fiable y no se enseña.
@@ -201,11 +202,13 @@ Maqueta, origen de cada dato y lo que falta por persona: [`INFORME-PDF.md`](INFO
 ```json
 { "plate": "1543LBN", "country": "ES",
   "make": "Renault", "color": "blue", "year": 2018, "owner_dni": "…", "owner_email": "…",
+  "owner_name": "Laura", "owner_phone": "600 123 456", "threshold_mm": 3,
   "model": "Clio", "odometer_km": 84512, "conditions": { "wet": true } }
 ```
 
 - `make`, `color`, `year`, `owner_dni` y `owner_email` solo se usan al dar de alta una matrícula nueva (lo que ya hace el front). `color` es un código: `white | black | grey | silver | blue | red | green | yellow | orange | brown | beige | other`; el PDF lo escribe en castellano.
-- `model`, `odometer_km` (0–2 000 000) y `conditions.wet` son nuevos. Si no vienen, el PDF deja la línea en blanco, como el ejemplo.
+- `model`, `odometer_km` (0–2 000 000) y `conditions.wet` son nuevos. Si no vienen, el PDF deja la línea en blanco, como el ejemplo. El formulario de la ficha ya pide modelo y km.
+- `owner_name` (≤ 80, el saludo del correo), `owner_phone` (`+34 600 123 456`, cifras, espacios, guiones y paréntesis) y `threshold_mm` (preferencia de cambio del cliente, 1,6–8 mm) van a `vehicles`. `threshold_mm` se guarda siempre que venga, también a `null` (el cliente vuelve al mínimo legal); el resto, solo si viene relleno.
 
 `PATCH /api/v1/vehicles/{plate}/inspection` corrige esos datos hasta confirmar; solo cambia lo que viene → `200 Inspection`, `409 inspection_confirmed` si ya está confirmada, `422` si un valor no es válido:
 
@@ -353,7 +356,7 @@ Cada rueda del informe lleva `depth.wear_map` (de `ai/tyres`, 4 × 6, columnas d
 
 ### Ficha de una matrícula conocida
 
-`GET /vehicles/{plate}` devuelve `{plate, make, model, color, year, owner_email, owner_dni_hint}` (el DNI solo con sus 4 últimos caracteres: `•••••678Z`) para que el técnico compruebe la ficha. `POST /inspections` con una matrícula conocida guarda en `vehicles` los campos que lleguen (correo, marca, color, año, modelo y DNI válido); lo que no llega no se borra.
+`GET /vehicles/{plate}` devuelve `{plate, make, model, color, year, owner_email, owner_name, owner_phone, threshold_mm, owner_dni_hint, last_visit}` (el DNI solo con sus 4 últimos caracteres: `•••••678Z`) para que el técnico compruebe la ficha sin volver a teclearla. `last_visit` = `{odometer_km, date}` de la última inspección con km (no descartada), o `null`: el front la enseña junto al campo de km y avisa si se escriben menos. `POST /inspections` con una matrícula conocida guarda en `vehicles` los campos que lleguen (correo, nombre, teléfono, marca, modelo, color, año y DNI válido); lo que no llega no se borra, salvo `threshold_mm`, que se guarda siempre que venga.
 
 ### Recepción y mecánico
 

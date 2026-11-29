@@ -510,9 +510,18 @@ button.inspection-row:hover .row-main strong { text-decoration: underline; }
 
 .damage-secondary { margin: 1rem 0; }
 .damage-secondary summary { cursor: pointer; padding: .65rem 0; font-weight: 700; }
-/* Alta de matrícula nueva: color y año en la misma fila. */
+/* Ficha del cliente: dos campos por fila (nombre y teléfono, marca y modelo, color y año). */
 .vehicle-pair { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.vehicle-pair > .field { min-width: 0; }
 .vehicle-extra { display: block; color: var(--muted); font-size: .85rem; }
+
+/* Revisión: lo que la IA ha visto en el flanco, pendiente de que el mecánico lo confirme o lo descarte. */
+.sidewall-check { display: grid; gap: .4rem; margin: .6rem 0; padding: .6rem .75rem; border-radius: var(--radius);
+  border-left: 4px solid var(--plan); background: var(--plan-bg); }
+.sidewall-check p { margin: 0; }
+.sidewall-check.confirmed { border-left-color: var(--bad); background: var(--bad-bg); }
+.sidewall-check.dismissed { border-left-color: var(--line); background: var(--bg); }
+.sidewall-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
 /* Informe: coche 3D con los daños. */
 .car3d { display: block; width: 100%; height: 20rem; margin-top: .5rem; border-radius: var(--radius);
