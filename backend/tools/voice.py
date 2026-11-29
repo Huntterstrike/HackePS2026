@@ -1,0 +1,75 @@
+"""Genera una sola vez los audios de la guía por voz con ElevenLabs (frontend/public/voz/<idioma>/<clave>.mp3).
+
+La app solo reproduce estos archivos: no llama a ElevenLabs, funciona sin red y no gasta créditos. Las medidas se
+leen juntando trocitos («cinco» + «coma» + «cinco»). Necesita ELEVENLABS_API_KEY y ELEVENLABS_VOICE_ID en .env.
+
+    python -m backend.tools.voice            # genera lo que falte
+    python -m backend.tools.voice --force    # regenera todo (p. ej. al cambiar de voz)
+"""
+
+import json
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+OUT = Path(__file__).resolve().parents[2] / "frontend" / "public" / "voz"
+NUMBERS_ES = ["cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce",
+              "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve", "veinte", "veintiuno",
+              "veintidós", "veintitrés", "veinticuatro", "veinticinco", "veintiséis", "veintisiete", "veintiocho",
+              "veintinueve", "treinta"]
+# Las claves las usa frontend/src/voice.js. Ruedas en el orden de la inspección: di, dd, ti, td.
+PHRASES = {
+    "es": {
+        "speak_now": "Habla ahora.",
+        "saved": "Guardado.",
+        "next_dd": "Pasa a la delantera derecha.",
+        "next_ti": "Pasa a la trasera izquierda.",
+        "next_td": "Pasa a la trasera derecha.",
+        "to_video": "Ruedas listas. Ahora la vuelta: empieza delante del coche y rodéalo por su izquierda.",
+        "repeat": "No te he entendido. Repite las tres medidas.",
+        "low": "Por debajo del límite. Haz una foto de la banda como prueba.",
+        "review": "Todo listo. Revisa y confirma.",
+        "inner": "Interior.",
+        "center": "Centro.",
+        "outer": "Exterior.",
+        "comma": "coma",
+        **{f"n{i}": word for i, word in enumerate(NUMBERS_ES)},
+    },
+}
+
+
+def speak(text: str, lang: str, key: str, voice: str) -> bytes:
+    request = urllib.request.Request(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_44100_64",
+        data=json.dumps({"text": text, "model_id": "eleven_multilingual_v2", "language_code": lang}).encode(),
+        headers={"xi-api-key": key, "Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read()
+
+
+def main(force: bool = False):
+    env = dotenv_values(Path(__file__).resolve().parents[2] / ".env")
+    key, voice = env.get("ELEVENLABS_API_KEY"), env.get("ELEVENLABS_VOICE_ID")
+    if not key or not voice:
+        sys.exit("Faltan ELEVENLABS_API_KEY o ELEVENLABS_VOICE_ID en .env")
+    made = 0
+    for lang, phrases in PHRASES.items():
+        (OUT / lang).mkdir(parents=True, exist_ok=True)
+        for name, text in phrases.items():
+            path = OUT / lang / f"{name}.mp3"
+            if path.exists() and not force:
+                continue
+            try:
+                path.write_bytes(speak(text, lang, key, voice))
+            except urllib.error.HTTPError as error:
+                sys.exit(f"{lang}/{name}: ElevenLabs respondió {error.code}: {error.read()[:200].decode(errors='replace')}")
+            made += 1
+            print(f"{lang}/{name}.mp3")
+    print(f"{made} audios nuevos en {OUT}")
+
+
+if __name__ == "__main__":
+    main(force="--force" in sys.argv)

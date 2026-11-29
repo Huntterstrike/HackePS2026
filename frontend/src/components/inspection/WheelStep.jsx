@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
+import { depthKeys, say, setVoiceMuted, voiceMuted } from '../../voice';
 import BottomBar from '../common/BottomBar';
 import Capture from './Capture';
 import CarMap from './CarMap';
@@ -12,6 +13,8 @@ const CODES = ['di', 'dd', 'ti', 'td'];
 const zones = ['inner_mm', 'center_mm', 'outer_mm'];
 const ZONE = { inner_mm: 'inner', center_mm: 'center', outer_mm: 'outer' }; // nombre de la zona en el contrato
 const TREAD_VIDEO_SECONDS = 15;
+const AUTO_NEXT_SECONDS = 3;
+const MAX_TRIES = 3; // dictados automáticos por rueda; luego, a mano
 
 // Admite coma decimal («2,1»); null si no es una medida válida.
 const parse = (text) => {
@@ -29,6 +32,12 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
   const [dictation, setDictation] = useState(''); // '' | 'sending' | 'error' | 'silence'
   const [estimate, setEstimate] = useState(depth?.source === 'video_auto' ? depth.estimate ?? {} : null);
   const [measuring, setMeasuring] = useState(false);
+  // Manos libres (semi-manual): con las dos fotos, «Habla ahora» y dicta; la voz lee lo oído y se pasa sola a la
+  // siguiente rueda a los 3 s, salvo que se toque «Corregir» o se edite una medida.
+  const [listen, setListen] = useState(false);
+  const [countdown, setCountdown] = useState(null);
+  const [muted, setMuted] = useState(voiceMuted);
+  const tries = useRef(0);
 
   const taken = (key) => ['uploading', 'done'].includes(slots[key]?.state);
   const photo = (wheel, view) => 'tyre-' + wheel + '-' + view;
@@ -43,15 +52,47 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
   // Avance de las 4 ruedas: hecha cuando tiene sus dos capturas.
   const progress = Object.fromEntries(CODES.map((wheel) => [wheel,
     wheel === code ? 'current' : views.every((view) => taken(photo(wheel, view))) ? 'done' : 'pending']));
+  const photosTaken = views.every((view) => taken(photo(code, view)));
+  const empty = zones.every((key) => values[key] === '');
+  const index = CODES.indexOf(code);
+  const nextKey = index < CODES.length - 1 ? 'next_' + CODES[index + 1] : 'to_video';
   const mm = new Intl.NumberFormat(lang);
   const fill = (heard) => setValues(Object.fromEntries(zones.map((key) => [key, heard[key] == null ? '' : mm.format(heard[key])])));
 
+  useEffect(() => {
+    if (!auto && photosTaken && empty && !dictation && tries.current < MAX_TRIES) setListen(true);
+  }, [auto, photosTaken, empty, dictation]);
+
+  useEffect(() => {
+    if (countdown === null) return;
+    if (countdown === 0) { setCountdown(null); if (ready && !busy) save(numbers, source); return; }
+    const timer = setTimeout(() => setCountdown(countdown - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [countdown]);
+
+  // Sin voz clara o sin las tres medidas: «No te he entendido» y otra vez a la escucha (hasta MAX_TRIES).
+  function retry(reason) {
+    tries.current += 1;
+    setListen(false);
+    setDictation(reason);
+    if (tries.current < MAX_TRIES) say(['repeat'], lang).then(() => setDictation(''));
+  }
+
   async function onAudio(file) {
+    setListen(false);
+    tries.current += 1;
     setDictation('sending');
     try {
-      fill(await dictate(file));
+      const heard = await dictate(file);
+      fill(heard);
       setSource('caliper_audio');
       setDictation('');
+      const depth = Object.fromEntries(zones.map((key) => [key, heard[key] == null ? null : Number(heard[key])]));
+      if (zones.some((key) => depth[key] === null)) { tries.current -= 1; retry('incomplete'); return; }
+      navigator.vibrate?.([30, 60, 30]);
+      if (zones.some((key) => depth[key] < threshold)) { say(['saved', ...depthKeys(depth), 'low'], lang); return; }
+      say(['saved', ...depthKeys(depth), nextKey], lang);
+      setCountdown(AUTO_NEXT_SECONDS);
     } catch {
       setDictation('error');
     }
@@ -74,7 +115,8 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
       : estimate && source === 'video_auto' ? t('video_estimated', { confidence: t('confidence_' + (estimate.confidence_label ?? 'low')) })
       : t('video_depth_hint');
   } else {
-    hint = dictation === 'sending' ? t('transcribing') : dictation ? t('dictate_' + dictation) : t('dictate_hint');
+    hint = dictation === 'sending' ? t('transcribing') : dictation ? t('dictate_' + dictation)
+      : listen ? t('dictate_listening') : t('dictate_hint');
   }
   const twi = auto && source === 'video_auto' && estimate?.warnings?.includes('twi_at_surface');
 
@@ -101,7 +143,15 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
           <strong id="depth-title">{t('depth_mm')}</strong>
           {auto
             ? source === 'video_auto' && estimate && <span className="estimate-badge">{t('estimated_video')}</span>
-            : <DictateButton busy={dictation === 'sending'} onAudio={onAudio} onError={setDictation} />}
+            : (
+              <span className="dictate-tools">
+                <button type="button" className="voice-toggle" aria-pressed={!muted}
+                  aria-label={t(muted ? 'voice_unmute' : 'voice_mute')} title={t(muted ? 'voice_unmute' : 'voice_mute')}
+                  onClick={() => { setVoiceMuted(!muted); setMuted(!muted); if (!muted) say([]); }}>{muted ? '🔇' : '🔊'}</button>
+                <DictateButton busy={dictation === 'sending'} onAudio={onAudio} autoStart={listen}
+                  onError={(reason) => (reason === 'silence' ? retry('silence') : setDictation(reason))} />
+              </span>
+            )}
         </div>
         <div className="zone-fields">
           {zones.map((key) => (
@@ -110,7 +160,7 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
               <input name={key} inputMode="decimal" autoComplete="off" value={values[key]} disabled={measuring}
                 aria-invalid={values[key] !== '' && numbers[key] === null}
                 className={below.includes(key) ? 'below' : undefined}
-                onChange={(event) => { setValues({ ...values, [key]: event.target.value }); setSource('manual'); }} />
+                onChange={(event) => { setValues({ ...values, [key]: event.target.value }); setSource('manual'); setCountdown(null); }} />
             </label>
           ))}
         </div>
@@ -129,15 +179,20 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
           <p className="hint error-text" role="alert">
             {t('below_threshold_video', { zones: below.map((key) => t(key)).join(', '), mm: mm.format(threshold) })}
           </p>
+        ) : countdown !== null ? (
+          <p className="auto-next" role="status">
+            <span>{t('auto_next', { n: countdown })}</span>
+            <button type="button" className="secondary" onClick={() => { setCountdown(null); say([]); }}>{t('correct')}</button>
+          </p>
         ) : (
-          <p className={'hint' + (['error', 'silence'].includes(dictation) || twi ? ' error-text' : '')} role="status">
+          <p className={'hint' + (['error', 'silence', 'incomplete'].includes(dictation) || twi ? ' error-text' : '')} role="status">
             {twi ? t('twi_at_surface') : hint}
           </p>
         )}
       </div>
       <BottomBar>
         <button type="button" className="secondary" onClick={back}>{t('back')}</button>
-        <button disabled={!ready || busy} onClick={() => save(numbers, source)}>{t('next')}</button>
+        <button disabled={!ready || busy} onClick={() => { setCountdown(null); save(numbers, source); }}>{t('next')}</button>
       </BottomBar>
     </section>
   );

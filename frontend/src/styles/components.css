@@ -761,3 +761,9 @@ button.card-button.missing { border-color: var(--accent); background: var(--acce
 .pin-issued { display: grid; justify-items: center; gap: .3rem; padding: .9rem; border-radius: var(--radius); background: var(--ok-bg); color: var(--ok); text-align: center; }
 .pin-issued strong { font-size: 2rem; font-weight: 900; letter-spacing: .3em; font-variant-numeric: tabular-nums; }
 .pin-issued small { color: var(--ink); }
+/* Manos libres en la rueda: silenciar la voz y cuenta atrás hacia la siguiente. */
+.dictate-tools { display: flex; align-items: center; gap: .4rem; }
+button.voice-toggle { min-height: 2.4rem; min-width: 2.4rem; padding: 0; border: 1px solid var(--line); border-radius: 999px; background: transparent; font-size: 1.1rem; }
+.auto-next { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: .5rem 0 0; padding: .5rem .75rem;
+  border-radius: var(--radius); background: var(--ok-bg); color: var(--ok); font-weight: 800; }
+.auto-next button { min-height: 2.2rem; padding: .25rem .8rem; font-size: .8rem; }
