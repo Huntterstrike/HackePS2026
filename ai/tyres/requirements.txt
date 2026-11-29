@@ -2,7 +2,7 @@ pydantic>=2.10
 numpy>=2.0
 pillow>=11.0
 pillow-heif>=1.0
-# Solo para la medida con moneda (coin.py, nivel 3 con moneda y herramienta de medidas reales).
+# Profundidad por vídeo de la banda (tread_video.py, revisión automática).
 opencv-python-headless>=4.10
 supabase==2.34.1
 python-dotenv==1.2.4
