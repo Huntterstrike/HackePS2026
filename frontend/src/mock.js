@@ -63,20 +63,24 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Revisión automática: foto del testigo de una ranura (dibujada) con las tres líneas, como devuelve
 // ai/tyres/groove_photo.py: cara clara (lo que queda de dibujo), canto del testigo, cara del testigo y fondo.
-const GROOVE_SCALE = 2.9; // k de la calibración (ai/tyres/data/groove_photo_calibration.json)
+// Las tres líneas van a lo largo de la ranura: borde superior (arista del taco), canto del testigo y nivel base;
+// de la base al canto hay 1,6 mm y de la base al borde, la profundidad (medido en horizontal).
 function groovePhoto(mm) {
-  const twi = 0.5;
-  const face = 0.1;
-  const surface = twi - ((mm / 1.6 - 1) / GROOVE_SCALE) * face;
-  const y = (v) => Math.round(v * 400);
-  const frame_url = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400">
-  <rect width="300" height="400" fill="#4a4b4e"/><rect x="95" width="110" height="400" fill="#202124"/>
-  <rect x="110" y="${y(surface)}" width="80" height="${y(twi - surface)}" fill="#9a9b9e"/>
-  <rect x="110" y="${y(twi)}" width="80" height="${y(face)}" fill="#5c5d60"/>
-  <circle cx="150" cy="${y(twi + face / 2)}" r="9" fill="none" stroke="#3a3b3e" stroke-width="3"/>
-  <rect x="110" y="${y(twi + face)}" width="80" height="${400 - y(twi + face)}" fill="#18191b"/></svg>`);
-  return { depth_mm: mm, lines: { surface: Math.round(surface * 1000) / 1000, twi, floor: twi + face },
-    band: [0.32, 0.68], scale: GROOVE_SCALE, confidence: 'high', warnings: [], frame_url };
+  const twi = 0.47;
+  const floor = 0.5;
+  const surface = Math.round((twi - (mm / 1.6 - 1) * (floor - twi)) * 1000) / 1000;
+  const W = 750;
+  const H = 1000;
+  const x = (v) => Math.round(v * W);
+  const frame_url = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+  <rect width="${W}" height="${H}" fill="#4a4b4e"/>
+  <rect x="${x(surface)}" width="${x(floor) - x(surface) + 60}" height="${H}" fill="#26272a"/>
+  <rect x="${x(surface)}" width="${x(twi) - x(surface)}" height="${H}" fill="#333438"/>
+  <rect x="${x(twi)}" y="420" width="${x(floor) - x(twi) + 40}" height="120" fill="#6b6c70"/>
+  <circle cx="${x(floor) + 10}" cy="470" r="9" fill="none" stroke="#3a3b3e" stroke-width="3"/>
+  <rect x="${x(floor) + 60}" width="${W - x(floor) - 60}" height="${H}" fill="#55565a"/></svg>`);
+  return { depth_mm: mm, lines: { axis: 'x', surface, twi, floor, slope: 0, y_measure: 0.48, twi_y: 0.42, y: [0.27, 0.52] },
+    band: [twi, floor + 0.05], scale: 1, sigma_mm: 0.6, confidence: 'high', warnings: [], frame_url };
 }
 
 function tread([inner_mm, center_mm, outer_mm]) {
@@ -232,8 +236,8 @@ const routes = [
     }
     const [inner, center, outer] = depths[code];
     const mm = Math.round(([inner, center, center, outer][groove - 1] + [0.2, -0.1, 0.1, -0.2][groove - 1]) * 10) / 10;
-    // La ranura 2 sale como en la foto real N1_g2: sin encontrar la superficie (valor supuesto, el prior lo corrige).
-    const doubtful = groove === 2 ? { depth_mm: Math.round((mm + 1.4) * 10) / 10, confidence: 'medium', warnings: ['surface_not_found'] } : {};
+    // La ranura 2 sale poco segura (pocos px entre la base y el canto): el prior de la rueda la acerca a las otras.
+    const doubtful = groove === 2 ? { depth_mm: Math.round((mm + 1.8) * 10) / 10, sigma_mm: 1.9, confidence: 'low' } : {};
     return { groove, ...groovePhoto(mm), ...doubtful, frame_path: `${inspection.plate}/${inspection.id}/${code}/groove-${groove}-mock.jpg` };
   }],
   ['POST', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/evidence$/, (inspection, data, code) => {
