@@ -10,7 +10,7 @@
 import hashlib
 import json
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import PurePosixPath
 from secrets import token_urlsafe
 from typing import Literal
@@ -22,6 +22,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from storage3.exceptions import StorageApiError
 
+from ai.tyres.code_parser import parse_dot
 from ai.vehicle360.gemini_review import DAMAGE_TEXT, LOCATION_TEXT, PART_TEXT
 from backend.app import config
 from backend.app.auth import technician_by_id
@@ -107,6 +108,12 @@ class ReviseTyre(BaseModel):
     depth: Measurements
     # escrita, dictada con el pie de rey o estimada con el vídeo de la banda (revisión automática)
     source: Literal["manual", "caliper_audio", "video_auto"] = "manual"
+
+
+class ManualSpec(BaseModel):
+    """Lo que la IA no ha leído ni repitiendo la foto: la medida y el DOT, escritos por el mecánico."""
+    size: str | None = Field(default=None, max_length=40)
+    dot: str | None = Field(default=None, pattern=r"^\d{4}$")  # semana y año: «3423»
 
 
 class SidewallReview(BaseModel):
@@ -237,7 +244,9 @@ def inspection_view(row: dict, *, with_evidence=False, bundle: dict | None = Non
         for code in CAPTURE_ORDER
     ]
     reviews = sidewall_reviews(row)
+    specs = manual_specs(row)
     for tyre in tyres:
+        apply_manual_spec(tyre, specs.get(tyre["code"]))
         # El semáforo (depth.status) sigue la tabla fija; esto solo marca la preferencia del cliente.
         if tyre["depth"]:
             tyre["depth"]["below_threshold"] = below_threshold(tyre["depth"], threshold)
@@ -291,6 +300,30 @@ def sidewall_reviews(row: dict) -> dict:
     return (row.get("conditions") or {}).get("sidewall_review") or {}
 
 
+def manual_specs(row: dict) -> dict:
+    """{code: {size, dot}} escritos a mano en la revisión; en `conditions` como sidewall_review (docs/DEUDA.md)."""
+    return (row.get("conditions") or {}).get("spec_manual") or {}
+
+
+def apply_manual_spec(tyre: dict, manual: dict | None, today: date | None = None):
+    """Lo escrito por el mecánico manda sobre la lectura de la IA y quita sus avisos de «no leído»."""
+    if not manual:
+        return
+    spec = dict(tyre.get("spec") or {})
+    drop = set()
+    if manual.get("size"):
+        spec["raw_text"] = manual["size"]
+        drop |= {"size_not_read"}
+    if manual.get("dot"):
+        dot = parse_dot(manual["dot"], today or date.today(), [])
+        if dot:
+            spec["dot"] = dot.model_dump()
+            drop |= {"dot_not_found", "dot_from_ai"}
+    spec["source"] = "manual"
+    tyre["spec"] = spec
+    tyre["warnings"] = [w for w in tyre.get("warnings") or [] if w not in drop]
+
+
 def forget_sidewall_review(row: dict, code: str) -> dict:
     """Foto del flanco nueva = lectura de la IA nueva: lo que el mecánico decidió de la anterior ya no vale."""
     reviews = sidewall_reviews(row)
@@ -301,9 +334,9 @@ def forget_sidewall_review(row: dict, code: str) -> dict:
 
 
 def entry_conditions(row: dict) -> dict:
-    """Condiciones de la entrada para el informe, sin el modo de revisión ni la revisión del flanco."""
+    """Condiciones de la entrada para el informe, sin el modo de revisión, la revisión del flanco ni la medida a mano."""
     return {key: value for key, value in (row.get("conditions") or {}).items()
-            if key not in ("review_mode", "sidewall_review")}
+            if key not in ("review_mode", "sidewall_review", "spec_manual")}
 
 
 def vehicle_fields(payload: "CreateInspection") -> dict:
@@ -697,6 +730,18 @@ def revise_tyre(plate: str, code: TyreCode, payload: ReviseTyre):
     if payload.source == "video_auto" and previous.get("estimate"):  # «Siguiente» sin tocar los mm del vídeo
         entry["estimate"] = previous["estimate"]
     row = save(row, depth_manual={**row["depth_manual"], code: entry})
+    return next(tyre for tyre in inspection_view(row)["tyres"] if tyre["code"] == code)
+
+
+@router.patch("/vehicles/{plate}/tyres/{code}/spec")
+def revise_spec(plate: str, code: TyreCode, payload: ManualSpec):
+    """Medida y DOT a mano cuando la IA no los lee (ni repitiendo la foto)."""
+    if payload.dot and not parse_dot(payload.dot, date.today(), []):
+        fail(422, "invalid_dot", "DOT no válido: semana (01-53) y año, p. ej. 3423.")
+    row = editable_inspection(plate)
+    conditions = row.get("conditions") or {}
+    entry = {key: value.strip() for key, value in payload.model_dump().items() if value and value.strip()}
+    row = save(row, conditions={**conditions, "spec_manual": {**manual_specs(row), code: entry}})
     return next(tyre for tyre in inspection_view(row)["tyres"] if tyre["code"] == code)
 
 

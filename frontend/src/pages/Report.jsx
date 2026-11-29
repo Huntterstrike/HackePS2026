@@ -8,7 +8,6 @@ import EmailReport from '../components/common/EmailReport';
 import DamageList from '../components/report/DamageList';
 import TyreList from '../components/report/TyreList';
 
-const BOOKING_URL = 'https://www.rodi.es/cita-previa/';
 
 // Informe público para el cliente (/r/{token}). home: lo abre un técnico con sesión, que puede volver al inicio.
 export default function Report({ token, home }) {
@@ -45,7 +44,6 @@ export default function Report({ token, home }) {
                 <div>
                   <p className="intro-kicker">{t('recommendation')}</p>
                   <p className={'headline ' + report.summary.worst_tyre_status}>{reportRecommendation(report.tyres, t)}</p>
-                  <a className="button" href={BOOKING_URL} target="_blank" rel="noopener noreferrer">{t('book_appointment')}</a>
                 </div>
               </div>
             )}

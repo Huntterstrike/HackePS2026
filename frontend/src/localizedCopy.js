@@ -99,6 +99,7 @@ const errorKeys = {
   pin_taken: 'error_pin_taken',
   card_taken: 'error_card_taken',
   invalid_dni: 'dni_invalid',
+  invalid_dot: 'dot_invalid',
   inspection_not_found: 'error_not_found',
   report_not_found: 'error_not_found',
   invalid_request: 'error_invalid_request',

@@ -231,6 +231,16 @@ const routes = [
     return tyre;
   }],
   // El mecánico confirma (sale en el informe) o descarta lo que la IA vio en el flanco.
+  ['PATCH', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/spec$/, (inspection, { size, dot }, code) => {
+    const tyre = inspection.tyres.find((item) => item.code === code);
+    const week = Number(dot?.slice(0, 2));
+    if (dot && !(/^\d{4}$/.test(dot) && week >= 1 && week <= 53)) fail('DOT no válido: semana (01-53) y año, p. ej. 3423.', 422, 'invalid_dot');
+    tyre.spec = { ...tyre.spec, source: 'manual', ...(size && { raw_text: size }),
+      ...(dot && { dot: { week, year: 2000 + Number(dot.slice(2)), age_years: new Date().getFullYear() - 2000 - Number(dot.slice(2)) } }) };
+    const drop = [...(size ? ['size_not_read'] : []), ...(dot ? ['dot_not_found', 'dot_from_ai'] : [])];
+    tyre.warnings = (tyre.warnings ?? []).filter((warning) => !drop.includes(warning));
+    return tyre;
+  }],
   ['PATCH', /^\/vehicles\/([^/]+)\/tyres\/(dd|di|td|ti)\/sidewall$/, (inspection, { confirmed }, code) => {
     const tyre = inspection.tyres.find((item) => item.code === code);
     tyre.sidewall_review = confirmed ? 'confirmed' : 'dismissed';

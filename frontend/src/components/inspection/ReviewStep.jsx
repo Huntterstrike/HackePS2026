@@ -22,10 +22,24 @@ export default function ReviewStep({ inspection, busy, update, back, retake }) {
   // Revisión de un vistazo: arriba cuántas cosas hay que mirar; las ruedas sin avisos van plegadas.
   const flaggedTyres = inspection.tyres.filter(tyreNeedsReview);
   const okTyres = inspection.tyres.filter((tyre) => !tyreNeedsReview(tyre));
-  const pending = flaggedTyres.length + mainDamages.filter((damage) => (damage.review_status || (damage.confirmed ? 'confirmed' : 'pending')) === 'pending').length;
+  const pendingDamages = mainDamages.filter((damage) => (damage.review_status || (damage.confirmed ? 'confirmed' : 'pending')) === 'pending');
+  const pending = flaggedTyres.length + pendingDamages.length;
+  const pendingText = [
+    flaggedTyres.length && t(flaggedTyres.length === 1 ? 'pending_tyre' : 'pending_tyres', { count: flaggedTyres.length }),
+    pendingDamages.length && t(pendingDamages.length === 1 ? 'pending_damage' : 'pending_damages', { count: pendingDamages.length }),
+  ].filter(Boolean).join(t('and'));
+  const firstPending = flaggedTyres.length ? 'review-' + flaggedTyres[0].code : pendingDamages.length ? 'damage-' + pendingDamages[0].id : null;
+  function confirm() {
+    // La IA propone y el mecánico decide: confirmar con cosas sin mirar pide un segundo sí.
+    if (pending && !window.confirm(t('confirm_with_pending', { what: pendingText }))) return;
+    navigator.vibrate?.(80);
+    setConfirming(true);
+    update('/confirm', 'POST', { send: false });
+  }
   const renderTyre = (tyre) => (
     <TyreReview key={tyre.code} tyre={tyre} busy={busy}
       save={(depth) => update('/tyres/' + tyre.code, 'PATCH', { depth })}
+      saveSpec={(spec) => update('/tyres/' + tyre.code + '/spec', 'PATCH', spec)}
       reviewSidewall={(confirmed) => update('/tyres/' + tyre.code + '/sidewall', 'PATCH', { confirmed })}
       retake={retake} />
   );
@@ -47,9 +61,12 @@ export default function ReviewStep({ inspection, busy, update, back, retake }) {
         </div>
       </div>
       {ready && (
-        <p className={'review-verdict ' + (pending ? 'pending' : 'ok')} role="status">
-          {pending ? t('review_pending', { count: pending }) : t('review_all_ok')}
-        </p>
+        pending ? (
+          <button type="button" className="review-verdict pending" role="status"
+            onClick={() => document.getElementById(firstPending)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
+            {t('review_pending', { what: pendingText })} <span aria-hidden="true">↓</span>
+          </button>
+        ) : <p className="review-verdict ok" role="status">{t('review_all_ok')}</p>
       )}
       {flaggedTyres.length > 0 && <div className="wheel-grid">{flaggedTyres.map(renderTyre)}</div>}
       {okTyres.length > 0 && (
@@ -74,7 +91,7 @@ export default function ReviewStep({ inspection, busy, update, back, retake }) {
       )}
       <BottomBar>
         <button type="button" className="secondary" onClick={back}>{t('back')}</button>
-        <button disabled={busy || !ready} onClick={() => { navigator.vibrate?.(80); setConfirming(true); update('/confirm', 'POST', { send: false }); }}>{t('confirm')}</button>
+        <button disabled={busy || !ready} onClick={confirm}>{t('confirm')}</button>
       </BottomBar>
     </section>
     </>

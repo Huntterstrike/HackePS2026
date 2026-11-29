@@ -21,7 +21,7 @@ export default function DamageReview({ damage, busy, save }) {
   const displayTime = (view) => view.timestamp_s == null ? null : seconds.format(view.timestamp_s) + ' s';
 
   return (
-    <article className="damage-review">
+    <article className="damage-review" id={'damage-' + damage.id}>
       <div className="damage-review-head">
         <strong>{partName(part, t)}</strong>
         <span>{t('damage_status_' + status)}</span>

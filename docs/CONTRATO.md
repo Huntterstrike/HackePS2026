@@ -30,6 +30,7 @@ Las ruedas se identifican por código: `dd` (delantera derecha), `di` (delantera
 | `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/caliper` | multipart `file` (audio `audio/webm` o `audio/mp4`, el dictado del pie de rey) | `200 {inner_mm, center_mm, outer_mm, transcript}`; **síncrono** (unos segundos). Una zona que no se entienda va a `null`. `422 dictation_not_understood` si no saca nada |
 | `POST /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/evidence` | multipart `file` (JPEG/PNG/WebP) + `zone` (`inner`, `center` o `outer`) | `202 {photo_id}`; repetir una zona la sustituye |
 | `PATCH /api/v1/vehicles/{plate}/damages/{damage_id}` | `{confirmed: boolean}` | `200 Damage` |
+| `PATCH /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/spec` | `{size?: string, dot?: "WWYY"}` | `200 Tyre` con `spec.raw_text`/`spec.dot` escritos a mano (`spec.source: "manual"`) y sin los avisos `size_not_read`, `dot_not_found` ni `dot_from_ai`: para lo que la IA no lee ni repitiendo la foto. `422 invalid_dot` si la semana no es 01-53 o el año es futuro |
 | `PATCH /api/v1/vehicles/{plate}/tyres/{dd\|di\|td\|ti}/sidewall` | `{confirmed: boolean}` | `200 Tyre` con `sidewall_review` = `confirmed` o `dismissed`: el mecánico confirma o descarta lo que la IA vio en el flanco |
 | `POST /api/v1/vehicles/{plate}/confirm` | `{send: boolean}` | `200 {public_url, pdf_url, delivery}`; idempotente. Con `send: true` envía el informe por n8n |
 | `POST /api/v1/vehicles/{plate}/send` | — | `202 {public_url, pdf_url, delivery}`: reenvía el informe por n8n |
