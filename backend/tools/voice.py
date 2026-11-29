@@ -8,6 +8,8 @@ leen juntando trocitos («cinco» + «coma» + «cinco»). Necesita ELEVENLABS_A
 """
 
 import json
+import shutil
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -23,6 +25,9 @@ NUMBERS_ES = ["cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", 
 # Las claves las usa frontend/src/voice.js. Ruedas en el orden de la inspección: di, dd, ti, td.
 PHRASES = {
     "es": {
+        "guide_on": "Guía por voz activada. Empieza por la foto del flanco.",
+        "photo_sidewall": "Foto del flanco.",
+        "photo_tread": "Ahora la banda.",
         "speak_now": "Habla ahora.",
         "saved": "Guardado.",
         "next_dd": "Pasa a la delantera derecha.",
@@ -50,6 +55,18 @@ def speak(text: str, lang: str, key: str, voice: str) -> bytes:
         return response.read()
 
 
+# Silencio que deja ElevenLabs al principio y al final: al encadenar trocitos («cinco» + «coma» + «cinco») se acumula.
+TRIM = ("silenceremove=start_periods=1:start_threshold=-45dB,areverse,"
+        "silenceremove=start_periods=1:start_threshold=-45dB,areverse,apad=pad_dur=0.06")
+
+
+def trim(path: Path):
+    """Quita el silencio de los extremos (idempotente: un audio ya recortado no cambia)."""
+    temp = path.with_suffix(".tmp.mp3")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(path), "-af", TRIM, "-b:a", "64k", str(temp)], check=True)
+    temp.replace(path)
+
+
 def main(force: bool = False):
     env = dotenv_values(Path(__file__).resolve().parents[2] / ".env")
     key, voice = env.get("ELEVENLABS_API_KEY"), env.get("ELEVENLABS_VOICE_ID")
@@ -68,6 +85,11 @@ def main(force: bool = False):
                 sys.exit(f"{lang}/{name}: ElevenLabs respondió {error.code}: {error.read()[:200].decode(errors='replace')}")
             made += 1
             print(f"{lang}/{name}.mp3")
+    if shutil.which("ffmpeg"):
+        for path in sorted(OUT.glob("*/*.mp3")):
+            trim(path)
+    else:
+        print("Sin ffmpeg: los audios quedan sin recortar (la lectura de medidas irá más lenta).")
     print(f"{made} audios nuevos en {OUT}")
 
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
-import { depthKeys, say, setVoiceMuted, voiceMuted } from '../../voice';
+import { depthKeys, guideMode, say, setGuideMode } from '../../voice';
 import BottomBar from '../common/BottomBar';
 import Capture from './Capture';
 import CarMap from './CarMap';
@@ -37,8 +37,12 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
   // siguiente rueda a los 3 s, salvo que se toque «Corregir» o se edite una medida.
   const [listen, setListen] = useState(false);
   const [countdown, setCountdown] = useState(null);
-  const [muted, setMuted] = useState(voiceMuted);
+  const [guide, setGuide] = useState(guideMode); // 'voice' (manos libres) | 'manual'
+  const [reading, setReading] = useState(false); // Daniel lee las medidas; la cuenta atrás empieza al terminar
   const tries = useRef(0);
+  const autoNext = useRef(false); // sigue en pie pasar sola a la siguiente (lo cancela «Corregir» o editar)
+  const stopAuto = () => { autoNext.current = false; setReading(false); setCountdown(null); };
+  const hands = !auto && guide === 'voice';
 
   const taken = (key) => ['uploading', 'done'].includes(slots[key]?.state);
   const photo = (wheel, view) => 'tyre-' + wheel + '-' + view;
@@ -61,8 +65,16 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
   const fill = (heard) => setValues(Object.fromEntries(zones.map((key) => [key, heard[key] == null ? '' : mm.format(heard[key])])));
 
   useEffect(() => {
-    if (!auto && photosTaken && empty && !dictation && tries.current < MAX_TRIES) setListen(true);
-  }, [auto, photosTaken, empty, dictation]);
+    if (hands && photosTaken && empty && !dictation && tries.current < MAX_TRIES) setListen(true);
+  }, [hands, photosTaken, empty, dictation]);
+
+  // La voz dice qué toca: foto del flanco, luego la banda (y «Habla ahora» lo dice el dictado).
+  const sidewallTaken = taken(photo(code, 'sidewall'));
+  useEffect(() => {
+    if (!hands || photosTaken) return;
+    if (!sidewallTaken) say(code === CODES[0] ? ['guide_on'] : ['photo_sidewall'], lang);
+    else say(['photo_tread'], lang);
+  }, [hands, code, sidewallTaken, photosTaken]);
 
   useEffect(() => {
     if (countdown === null) return;
@@ -92,7 +104,12 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
       if (zones.some((key) => depth[key] === null)) { tries.current -= 1; retry('incomplete'); return; }
       navigator.vibrate?.([30, 60, 30]);
       if (zones.some((key) => depth[key] < threshold)) { say(['saved', ...depthKeys(depth), 'low'], lang); return; }
-      say(['saved', ...depthKeys(depth), nextKey], lang);
+      if (!hands) return; // manual: se revisa y se toca «Siguiente»
+      autoNext.current = true;
+      setReading(true);
+      await say(['saved', ...depthKeys(depth), nextKey], lang);
+      if (!autoNext.current) return; // se tocó «Corregir» mientras leía
+      setReading(false);
       setCountdown(AUTO_NEXT_SECONDS);
     } catch {
       setDictation('error');
@@ -148,9 +165,10 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
             ? source === 'video_auto' && estimate && <span className="estimate-badge">{t('estimated_video')}</span>
             : (
               <span className="dictate-tools">
-                <button type="button" className="voice-toggle" aria-pressed={!muted}
-                  aria-label={t(muted ? 'voice_unmute' : 'voice_mute')} title={t(muted ? 'voice_unmute' : 'voice_mute')}
-                  onClick={() => { setVoiceMuted(!muted); setMuted(!muted); if (!muted) say([]); }}>{muted ? '🔇' : '🔊'}</button>
+                <button type="button" className="voice-toggle" aria-pressed={guide === 'voice'}
+                  aria-label={t(guide === 'voice' ? 'guide_to_manual' : 'guide_to_voice')} title={t(guide === 'voice' ? 'guide_to_manual' : 'guide_to_voice')}
+                  onClick={() => { const next = guide === 'voice' ? 'manual' : 'voice'; setGuideMode(next); setGuide(next); setListen(false);
+                    stopAuto(); say([]); }}>{guide === 'voice' ? '🔊' : '🔇'}</button>
                 <DictateButton busy={dictation === 'sending'} onAudio={onAudio} autoStart={listen}
                   onError={(reason) => (reason === 'silence' ? retry('silence') : setDictation(reason))} />
               </span>
@@ -163,7 +181,7 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
               <input name={key} inputMode="decimal" autoComplete="off" value={values[key]} disabled={measuring}
                 aria-invalid={values[key] !== '' && numbers[key] === null}
                 className={below.includes(key) ? 'below' : undefined}
-                onChange={(event) => { setValues({ ...values, [key]: event.target.value }); setSource('manual'); setCountdown(null); }} />
+                onChange={(event) => { setValues({ ...values, [key]: event.target.value }); setSource('manual'); stopAuto(); }} />
             </label>
           ))}
         </div>
@@ -186,10 +204,10 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
           <p className="hint error-text" role="alert">
             {t('below_threshold_video', { zones: below.map((key) => t(key)).join(', '), mm: mm.format(threshold) })}
           </p>
-        ) : countdown !== null ? (
+        ) : countdown !== null || reading ? (
           <p className="auto-next" role="status">
-            <span>{t('auto_next', { n: countdown })}</span>
-            <button type="button" className="secondary" onClick={() => { setCountdown(null); say([]); }}>{t('correct')}</button>
+            <span>{reading ? t('reading_back') : t('auto_next', { n: countdown })}</span>
+            <button type="button" className="secondary" onClick={() => { stopAuto(); say([]); }}>{t('correct')}</button>
           </p>
         ) : (
           <p className={'hint' + (['error', 'silence', 'incomplete'].includes(dictation) || twi ? ' error-text' : '')} role="status">
@@ -199,7 +217,7 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
       </div>
       <BottomBar>
         <button type="button" className="secondary" onClick={back}>{t('back')}</button>
-        <button disabled={!ready || busy} onClick={() => { setCountdown(null); save(numbers, source); }}>{t('next')}</button>
+        <button disabled={!ready || busy} onClick={() => { stopAuto(); save(numbers, source); }}>{t('next')}</button>
       </BottomBar>
     </section>
   );

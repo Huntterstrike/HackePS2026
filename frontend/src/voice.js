@@ -1,13 +1,14 @@
 // Guía por voz del mecánico: audios pregenerados con ElevenLabs (backend/tools/voice.py) en public/voz/<idioma>/.
-// La app solo los reproduce: sin red ni créditos. Se puede silenciar (se recuerda en el móvil).
+// La app solo los reproduce: sin red ni créditos. Guía 'voice' (manos libres, con voz) o 'manual' (se elige al
+// empezar la inspección y se recuerda en el móvil).
 const LANGS = ['es']; // idiomas con audios generados; en el resto, la guía va sin voz
-const KEY = 'voice-muted';
+const KEY = 'guide';
 
-export function voiceMuted() {
-  try { return localStorage.getItem(KEY) === '1'; } catch { return false; }
+export function guideMode() {
+  try { return localStorage.getItem(KEY) === 'manual' ? 'manual' : 'voice'; } catch { return 'voice'; }
 }
-export function setVoiceMuted(muted) {
-  try { localStorage.setItem(KEY, muted ? '1' : '0'); } catch {}
+export function setGuideMode(mode) {
+  try { localStorage.setItem(KEY, mode); } catch {}
 }
 
 // 5.5 → ['n5', 'comma', 'n5']; 4 → ['n4']; se lee con una cifra decimal, como se dicta con el pie de rey.
@@ -17,10 +18,10 @@ export function numberKeys(value) {
   return tenths % 10 ? ['n' + whole, 'comma', 'n' + (tenths % 10)] : ['n' + whole];
 }
 
-// «Interior, cinco coma cinco. Centro, …» a partir de {inner_mm, center_mm, outer_mm}.
+// «Cinco coma cinco, cuatro coma ocho, cuatro coma siete» (interior, centro, exterior): solo los números, que es lo
+// que el mecánico acaba de dictar; con los nombres de las zonas la lectura se hacía larga.
 export function depthKeys(depth) {
-  return [['inner', depth.inner_mm], ['center', depth.center_mm], ['outer', depth.outer_mm]]
-    .flatMap(([zone, value]) => [zone, ...numberKeys(value)]);
+  return [depth.inner_mm, depth.center_mm, depth.outer_mm].flatMap(numberKeys);
 }
 
 let current = null; // lo que suena ahora: una frase nueva corta la anterior
@@ -28,7 +29,7 @@ let current = null; // lo que suena ahora: una frase nueva corta la anterior
 // Reproduce las claves en orden; resuelve al terminar (o enseguida si está en silencio o sin audios del idioma).
 export function say(keys, lang = 'es') {
   current?.stop();
-  if (voiceMuted() || !LANGS.includes(lang) || typeof Audio === 'undefined') return Promise.resolve();
+  if (guideMode() === 'manual' || !LANGS.includes(lang) || typeof Audio === 'undefined') return Promise.resolve();
   let stopped = false;
   let audio = null;
   const done = (async () => {

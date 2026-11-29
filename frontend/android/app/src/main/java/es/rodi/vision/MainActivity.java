@@ -8,5 +8,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NfcReaderPlugin.class);
         super.onCreate(savedInstanceState);
+        // Guía por voz: los audios suenan solos (tras subir una foto o al acabar el dictado), no tras un toque.
+        getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
     }
 }

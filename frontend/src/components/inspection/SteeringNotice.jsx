@@ -1,10 +1,15 @@
 import { useT } from '../../i18n';
 import BottomBar from '../common/BottomBar';
 import CarMap from './CarMap';
+import { guideMode, setGuideMode } from '../../voice';
 
 // Aviso antes de las fotos: con el volante girado se ve la banda de rodadura de las ruedas delanteras.
-export default function SteeringNotice({ onContinue }) {
+// chooseGuide (revisión semi-manual): se empieza con guía por voz (manos libres) o manual; la última va primero.
+export default function SteeringNotice({ onContinue, chooseGuide = false }) {
   const { t } = useT();
+  const last = guideMode();
+  const start = (mode) => { setGuideMode(mode); onContinue(); };
+  const buttons = ['voice', 'manual'].sort((a) => (a === last ? -1 : 1));
   return (
     <section className="panel notice" role="alertdialog" aria-labelledby="steering-title" aria-describedby="steering-text">
       <div className="steering-art" aria-hidden="true">
@@ -20,7 +25,14 @@ export default function SteeringNotice({ onContinue }) {
       </div>
       <h2 id="steering-title">{t('steering_title')}</h2>
       <p id="steering-text">{t('steering_text')}</p>
-      <BottomBar><button onClick={onContinue} autoFocus>{t('steering_ok')}</button></BottomBar>
+      {chooseGuide && <p className="hint">{t('guide_choice_hint')}</p>}
+      <BottomBar>
+        {chooseGuide ? buttons.map((mode, index) => (
+          <button key={mode} className={index ? 'secondary' : undefined} autoFocus={!index} onClick={() => start(mode)}>
+            {t('guide_start_' + mode)}
+          </button>
+        )) : <button onClick={onContinue} autoFocus>{t('steering_ok')}</button>}
+      </BottomBar>
     </section>
   );
 }
