@@ -1050,13 +1050,16 @@ def send_report_email(inspection_id: UUID, request: Request, background_tasks: B
 
 @router.get("/reports/{token}")
 def get_report(token: str):
-    row = first(db().table("inspections").select("id,report").eq("report_token", token).limit(1).execute().data)
+    row = first(db().table("inspections").select("id,report,plate,country").eq("report_token", token).limit(1)
+                .execute().data)
     if not row:
         fail(404, "report_not_found", "Informe no encontrado.")
     # Sin la ruta interna del PDF (bucket privado). Con el id, el técnico puede enviarlo por correo desde el
     # informe (POST /inspections/{id}/email, que exige sesión de técnico).
     report = {key: value for key, value in row["report"].items() if key not in ("pdf_path", "pdf_base_url")}
     report["inspection_id"] = row["id"]
+    # La matrícula, para que el cliente vea de un vistazo que es su coche (también en informes ya confirmados).
+    report["plate"], report["country"] = row["plate"], row.get("country") or "ES"
     # Las capturas de los daños están en un bucket privado: se firman al abrir el informe (caducan).
     paths = sorted({d["evidence"]["storage_path"] for d in report.get("damages", []) if d.get("evidence")})
     urls = {}
