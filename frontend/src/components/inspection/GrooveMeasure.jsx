@@ -125,8 +125,9 @@ export default function GrooveMeasure({ reading, label, priorMm = null }) {
         {wall == null ? t('groove_formula_hint')
           : t('groove_formula', { twi: mm.format(TWI_MM), wall: mm.format(wall), total: mm.format(total) })}
         {' '}
-        {reading.sigma_mm != null && t('groove_confidence', {
-          confidence: t('confidence_' + (reading.confidence ?? 'low')), sigma: mm.format(reading.sigma_mm) })}
+        {/* La «confianza» de la foto solo mide el error de situar cada borde, no si se ha elegido el borde
+            bueno: con el mismo testigo da «alta» de 2 a 8 mm. Solo se avisa cuando una línea no se ha visto. */}
+        {reading.confidence === 'low' && t('groove_check_lines')}
         {priorMm != null && ' ' + t('groove_prior_note', { mm: mm.format(priorMm) })}
       </p>
     </figure>

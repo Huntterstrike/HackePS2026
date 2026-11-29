@@ -176,7 +176,9 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
 
   let hint;
   if (automatic) {
-    hint = measuring ? t('groove_measuring') : source === 'photo_auto' && grooveDone ? t('groove_done') : t('groove_hint');
+    // Los mm de la foto son una estimación (ai/tyres/README.md): se pide confirmarlos con el pie de rey.
+    hint = measuring ? t('groove_measuring')
+      : source === 'photo_auto' && grooveDone ? t('groove_done') + ' ' + t('photo_estimate_note') : t('groove_hint');
   } else {
     hint = dictation === 'sending' ? t('transcribing') : dictation ? t('dictate_' + dictation)
       : listen ? t('dictate_listening') : t('dictate_hint');
