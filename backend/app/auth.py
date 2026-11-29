@@ -31,6 +31,10 @@ class Register(BaseModel):
     nfc_uid: str | None = Field(default=None, max_length=64)
 
 
+class NewPin(BaseModel):
+    pin: str = Field(pattern="^[0-9]{4,8}$")
+
+
 class LinkCard(BaseModel):
     nfc_uid: str = Field(min_length=1, max_length=64)
 
@@ -136,3 +140,17 @@ def link_card(technician_id: str, payload: LinkCard, request: Request, x_technic
         fail(409, "card_taken", "Esa tarjeta ya está vinculada a otro técnico.")
     db().table("technicians").update({"nfc_uid": uid}).eq("id", technician_id).execute()
     return {"id": technician_id, "name": target["name"], "role": target["role"], "has_card": True}
+
+
+@technicians_router.put("/technicians/{technician_id}/pin")
+def reset_pin(technician_id: str, payload: NewPin, request: Request, x_technician_id: str | None = Header(default=None)):
+    """Recepción pone un PIN nuevo (generado en la app) a alguien de su centro que ha olvidado el suyo."""
+    workshop = reception_workshop(request, x_technician_id)
+    target = technician_by_id(technician_id)
+    if not target or target["workshop_id"] != workshop["id"]:
+        fail(404, "technician_not_found", "Ese técnico no es de este centro.")
+    owner = first(db().table("technicians").select("id").eq("pin", payload.pin).limit(1).execute().data)
+    if owner and owner["id"] != technician_id:
+        fail(409, "pin_taken", "Ese PIN ya lo usa otro técnico. Elige otro.")
+    db().table("technicians").update({"pin": payload.pin}).eq("id", technician_id).execute()
+    return {"id": technician_id, "name": target["name"]}

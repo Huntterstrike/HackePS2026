@@ -5,14 +5,16 @@ import { localizedError } from '../../localizedCopy';
 import Avatar from '../common/Avatar';
 import NfcTap from '../login/NfcTap';
 import RegisterForm from '../login/RegisterForm';
+import { randomPin } from '../../pin';
 
-// Equipo del centro (solo recepción): alta de técnicos y sus tarjetas NFC. Va debajo de las entradas de hoy,
+// Equipo del centro (solo recepción): alta de técnicos, sus tarjetas NFC y un PIN nuevo si lo olvidan. Va debajo de las entradas de hoy,
 // que es lo que recepción mira todo el día.
 export default function StaffCards() {
   const { t } = useT();
   const [staff, setStaff] = useState(null);
   const [registering, setRegistering] = useState(false);
-  const [linking, setLinking] = useState(null); // id de quien está pasando la tarjeta
+  const [open, setOpen] = useState(null); // {id, kind: 'card' | 'pin'}: acción abierta en una fila
+  const [issued, setIssued] = useState(null); // {id, pin}: PIN nuevo, se enseña una sola vez
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [done, setDone] = useState('');
@@ -26,7 +28,7 @@ export default function StaffCards() {
     setError(null);
     try {
       setDone(await action());
-      setLinking(null);
+      setOpen(null);
       setRegistering(false);
       await load();
     } catch (failure) {
@@ -43,14 +45,22 @@ export default function StaffCards() {
     await request('/technicians/' + encodeURIComponent(person.id) + '/card', { method: 'PUT', body: { nfc_uid: uid } });
     return t('card_linked', { name: person.name });
   });
-  const reset = () => { setDone(''); setError(null); };
+  const newPin = (person) => act(async () => {
+    const pin = randomPin();
+    await request('/technicians/' + encodeURIComponent(person.id) + '/pin', { method: 'PUT', body: { pin } });
+    setIssued({ id: person.id, pin });
+    return '';
+  });
+  const reset = () => { setDone(''); setError(null); setIssued(null); };
+  const show = (person, kind) => { reset(); setRegistering(false); setOpen({ id: person.id, kind }); };
+  const isOpen = (person, kind) => open?.id === person.id && open.kind === kind;
 
   return (
     <section className="panel team">
       <div className="team-head">
         <h2>{t('team')}{staff && <span className="count"> · {staff.length}</span>}</h2>
         {!registering && (
-          <button type="button" className="secondary team-add" onClick={() => { reset(); setLinking(null); setRegistering(true); }}>
+          <button type="button" className="secondary team-add" onClick={() => { reset(); setOpen(null); setRegistering(true); }}>
             + {t('team_add')}
           </button>
         )}
@@ -71,18 +81,39 @@ export default function StaffCards() {
                       {t(person.has_card ? 'has_card' : 'no_card')}</span>
                   </small>
                 </span>
-                {linking !== person.id && (
-                  <button type="button" className={'card-button' + (person.has_card ? '' : ' missing')} disabled={busy}
-                    onClick={() => { reset(); setRegistering(false); setLinking(person.id); }}>
-                    {t(person.has_card ? 'change_card' : 'link_card')}
-                  </button>
+                {open?.id !== person.id && (
+                  <span className="staff-actions">
+                    <button type="button" className={'card-button' + (person.has_card ? '' : ' missing')} disabled={busy}
+                      aria-label={t(person.has_card ? 'change_card' : 'link_card') + ' · ' + person.name} onClick={() => show(person, 'card')}>
+                      {t('card_short')}
+                    </button>
+                    <button type="button" className="card-button" disabled={busy}
+                      aria-label={t('pin_new') + ' · ' + person.name} onClick={() => show(person, 'pin')}>
+                      {t('pin_short')}
+                    </button>
+                  </span>
                 )}
               </div>
-              {linking === person.id && (
+              {isOpen(person, 'card') && (
                 <div className="staff-link">
                   <p className="hint">{t('card_tap_for', { name: person.name })}{person.has_card && ' ' + t('card_replaces')}</p>
                   <NfcTap busy={busy} onUid={(uid) => link(person, uid)} unsupported="nfc_unsupported_link" />
-                  <button type="button" className="link" onClick={() => setLinking(null)}>{t('register_cancel')}</button>
+                  <button type="button" className="link" onClick={() => setOpen(null)}>{t('register_cancel')}</button>
+                </div>
+              )}
+              {isOpen(person, 'pin') && (
+                <div className="staff-link">
+                  <p className="hint">{t('pin_reset_hint', { name: person.name })}</p>
+                  <button type="button" disabled={busy} onClick={() => newPin(person)}>{t('pin_new')}</button>
+                  <button type="button" className="link" onClick={() => setOpen(null)}>{t('register_cancel')}</button>
+                </div>
+              )}
+              {issued?.id === person.id && (
+                <div className="pin-issued" role="status">
+                  <span>{t('pin_new_for', { name: person.name })}</span>
+                  <strong>{issued.pin}</strong>
+                  <small>{t('pin_generated')}</small>
+                  <button type="button" className="secondary" onClick={() => setIssued(null)}>{t('pin_done')}</button>
                 </div>
               )}
             </li>

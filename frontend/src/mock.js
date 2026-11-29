@@ -317,6 +317,16 @@ export async function mockRequest(path, { method = 'GET', body, technician: curr
     return technicians.filter((item) => (item.workshop_id ?? 'lleida') === workshop.id)
       .map(({ id, name, role, nfc_uid }) => ({ id, name, role, has_card: !!nfc_uid }));
   }
+  const pinReset = method === 'PUT' && path.match(/^\/technicians\/([^/]+)\/pin$/);
+  if (pinReset) {
+    receptionOnly();
+    const target = technicians.find((item) => item.id === pinReset[1] && (item.workshop_id ?? 'lleida') === workshop.id)
+      ?? fail('Ese técnico no es de este centro.', 404, 'technician_not_found');
+    if (!/^[0-9]{4,8}$/.test(body.pin ?? '')) fail('PIN de 4 a 8 cifras.');
+    if (technicians.some((item) => item.pin === body.pin && item.id !== target.id)) fail('Ese PIN ya lo usa otro técnico. Elige otro.', 409, 'pin_taken');
+    target.pin = body.pin; // shortcut: en memoria, como las tarjetas
+    return { id: target.id, name: target.name };
+  }
   const card = method === 'PUT' && path.match(/^\/technicians\/([^/]+)\/card$/);
   if (card) {
     receptionOnly();
