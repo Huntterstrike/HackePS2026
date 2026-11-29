@@ -57,8 +57,10 @@ LOCATION_TEXT = {
     "unknown": "",
 }
 REASONS = ("damage", "standard_part", "reflection", "dirt", "panel_gap", "background", "unclear")
-# What is plainly not damage can be discarded from a single view.
-PLAIN_REASONS = {"standard_part", "background"}
+# Discards that stand with a single view. A standard part or the background is plainly not
+# damage. A reflection is right nine times out of ten: taking it keeps the main list readable,
+# and the mark stays in the secondary list in case it was real.
+SINGLE_VIEW_REASONS = {"standard_part", "background", "reflection"}
 PROMPT = (
     "Avalua exclusivament la marca sospitosa de la zona central de cada grup de retalls, "
     "dins del requadre groc quan n'hi hagi. "
@@ -132,7 +134,7 @@ def validate_reply(reply, candidates):
         if reason not in REASONS:
             raise ValueError("Gemini ha retornat un motiu incorrecte.")
         seen.add(candidate_id)
-        doubtful = decision == "discarded" and len(view_ids) < 2 and reason not in PLAIN_REASONS
+        doubtful = decision == "discarded" and len(view_ids) < 2 and reason not in SINGLE_VIEW_REASONS
         final_decision = "uncertain" if doubtful else decision
         counts[final_decision] += 1
         review = {
