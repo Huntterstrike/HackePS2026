@@ -13,7 +13,7 @@ from copy import deepcopy
 from datetime import date, datetime, timezone
 from pathlib import PurePosixPath
 from secrets import token_urlsafe
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, Header, Request, Response, UploadFile
@@ -109,8 +109,12 @@ class GrooveReading(BaseModel):
     """Una ranura medida con la foto de su testigo (POST …/groove-photo), con las líneas que ha dejado el técnico."""
     groove: int = Field(ge=1, le=3)                 # 1 = interior, 2 = centro, 3 = exterior
     depth_mm: float = Field(ge=0, le=30)
-    lines: dict[str, float] | None = None           # {surface, twi, floor} en fracción de la altura de la foto
-    adjusted: bool = False                          # el técnico ha movido alguna línea
+    # {axis: "x", surface, twi, floor (fracción del ancho de la foto), slope, y_measure, twi_y, y: [y0, y1]}
+    lines: dict[str, Any] | None = None  # posiciones, tramo, curvas (listas de [x, y]) del detector
+    adjusted: bool = False                          # (ya no se usa: las líneas no se mueven)
+    raw_depth_mm: float | None = Field(default=None, ge=0, le=30)  # lo de la foto, antes del prior de la rueda
+    sigma_mm: float | None = Field(default=None, ge=0, le=10)      # incertidumbre de la foto
+    confidence: Literal["low", "medium", "high"] | None = None
     frame_path: str = Field(max_length=300)
 
 
@@ -775,7 +779,8 @@ def revise_tyre(plate: str, code: TyreCode, payload: ReviseTyre):
             fail(422, "invalid_grooves", "Faltan las fotos de las ranuras de esta rueda.")
         entry["estimate"] = {
             "method": "twi_photo",
-            "confidence_label": "high" if not any(g.adjusted for g in grooves) else "medium",
+            # La de la ranura menos segura (la rueda vale lo que su peor medida).
+            "confidence_label": min((g.confidence or "medium" for g in grooves), key=["low", "medium", "high"].index),
             "grooves": [g.model_dump() for g in grooves],
         }
         # Evidencia de cada zona: la foto de su ranura (interior = la primera, exterior = la última).
@@ -823,7 +828,8 @@ def measure_groove_photo(plate: str, code: TyreCode, file: UploadFile = File(), 
         frame_url = sign(config.TYRE_BUCKET, frame_path, config.SIGNED_URL_TTL)
     except Exception:  # noqa: BLE001 — sin URL el técnico no puede mover las líneas, pero los mm valen
         frame_url = None
-    return {"groove": groove, "depth_mm": result["depth_mm"], "lines": result["lines"], "band": result["groove"],
+    return {"groove": groove, "depth_mm": result["depth_mm"], "sigma_mm": result["sigma_mm"],
+            "lines": result["lines"], "band": result["groove"],
             "scale": result["scale"],  # k de la calibración: el front recalcula los mm al mover las líneas
             "confidence": result["confidence"], "warnings": result["warnings"], "frame_path": frame_path,
             "frame_url": frame_url}
@@ -1044,13 +1050,16 @@ def send_report_email(inspection_id: UUID, request: Request, background_tasks: B
 
 @router.get("/reports/{token}")
 def get_report(token: str):
-    row = first(db().table("inspections").select("id,report").eq("report_token", token).limit(1).execute().data)
+    row = first(db().table("inspections").select("id,report,plate,country").eq("report_token", token).limit(1)
+                .execute().data)
     if not row:
         fail(404, "report_not_found", "Informe no encontrado.")
     # Sin la ruta interna del PDF (bucket privado). Con el id, el técnico puede enviarlo por correo desde el
     # informe (POST /inspections/{id}/email, que exige sesión de técnico).
     report = {key: value for key, value in row["report"].items() if key not in ("pdf_path", "pdf_base_url")}
     report["inspection_id"] = row["id"]
+    # La matrícula, para que el cliente vea de un vistazo que es su coche (también en informes ya confirmados).
+    report["plate"], report["country"] = row["plate"], row.get("country") or "ES"
     # Las capturas de los daños están en un bucket privado: se firman al abrir el informe (caducan).
     paths = sorted({d["evidence"]["storage_path"] for d in report.get("damages", []) if d.get("evidence")})
     urls = {}

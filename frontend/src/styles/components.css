@@ -255,22 +255,18 @@ button.capture.error { border-color: var(--bad); }
 .captures.grooves { grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); margin-top: .5rem; }
 .captures.grooves .capture { min-height: 6.5rem; }
 
-/* Revisión automática: foto del testigo de cada ranura con las tres líneas que se pueden arrastrar. */
+/* Revisión automática: foto original de la ranura con las tres líneas (rojo, azul, verde) que se arrastran. */
 .groove-measure { margin: .75rem 0 0; }
 .groove-measure figcaption { display: flex; justify-content: space-between; gap: .5rem; margin-bottom: .35rem; font-size: .9rem; }
-.groove-frame { position: relative; overflow: hidden; border-radius: var(--radius); background: #1b1c1e; touch-action: none; user-select: none; }
-.groove-frame img { display: block; width: 100%; max-height: 22rem; object-fit: contain; pointer-events: none; }
-.groove-line { position: absolute; left: 0; right: 0; height: 1.6rem; transform: translateY(-50%); cursor: ns-resize; }
-.groove-line::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 3px solid var(--line-colour); }
-.groove-line span {
-  position: absolute; right: .35rem; top: -.1rem; padding: 0 .35rem; border-radius: .3rem;
-  background: var(--line-colour); color: #000; font-size: .72rem; font-weight: 700;
-}
-.groove-line.surface { --line-colour: #3ccf7a; }
-.groove-line.twi { --line-colour: #f6d000; }
-.groove-line.floor { --line-colour: #ff6b5e; }
-.groove-line.active::before, .groove-line:focus-visible::before { border-top-width: 5px; }
-.groove-line:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+svg.groove-frame { display: block; width: 100%; height: min(22rem, 60dvh); border-radius: var(--radius); background: #1b1c1e;
+  touch-action: none; user-select: none; }
+.groove-line { cursor: ew-resize; outline: none; }
+.groove-line.active line:last-child, .groove-line:focus-visible line:last-child { stroke-width: 1.6%; filter: drop-shadow(0 0 3px #fff); }
+.groove-measure-row { stroke: #ffffffb3; stroke-dasharray: 8 6; }
+.groove-legend { display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin: .4rem 0 0; padding: 0; list-style: none; font-size: .8rem; }
+.groove-legend li { display: flex; align-items: center; gap: .35rem; }
+.groove-legend span { width: 1.1rem; height: .3rem; border-radius: 1rem; }
+.groove-formula { margin-top: .25rem; }
 
 /* Aviso del volante antes de las fotos. */
 .notice { display: grid; justify-items: center; gap: .75rem; text-align: center; padding-block: 1.5rem; }
@@ -471,6 +467,59 @@ a.inspection-row:hover .row-main strong { text-decoration: underline; }
 .report-summary { padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
 .report-summary .headline { margin: .2rem 0 .75rem; font-size: 1.35rem; font-weight: 800; line-height: 1.2; }
 .report-summary .headline.illegal { color: var(--bad); }
+
+/* Informe del cliente: cabecera con la matrícula y los datos de la visita (fecha, km, orden, centro). */
+.report-vehicle { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-top: .6rem; }
+.intro .report-vehicle p { margin: 0; color: #fff; font-weight: 650; }
+.report-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .5rem 1rem; margin: .9rem 0 .2rem; }
+.report-meta div { min-width: 0; }
+.report-meta dt { font-size: .75rem; color: #ffffff99; }
+.report-meta dd { margin: 0; color: #fff; font-weight: 650; overflow-wrap: anywhere; }
+
+/* Veredicto con el color del semáforo y qué hacer, como en el correo del informe. */
+.report-verdict { padding: 1rem 1.1rem; border-radius: var(--radius); border-left: 5px solid var(--line); background: var(--bg); }
+.report-verdict .intro-kicker { color: var(--muted) !important; }
+.report-verdict .headline { margin: .2rem 0 .35rem; font-size: 1.35rem; font-weight: 800; line-height: 1.2; text-wrap: balance; }
+.report-verdict.ok { border-left-color: var(--ok); background: var(--ok-bg); }
+.report-verdict.plan { border-left-color: var(--plan); background: var(--plan-bg); }
+.report-verdict.replace { border-left-color: var(--replace); background: var(--replace-bg); }
+.report-verdict.illegal { border-left-color: var(--bad); background: var(--bad-bg); }
+.report-verdict.ok .headline { color: var(--ok); }
+.report-verdict.plan .headline { color: var(--plan); }
+.report-verdict.replace .headline { color: var(--replace); }
+.report-verdict.illegal .headline { color: var(--bad); }
+.report-next { margin: 0; color: var(--ink); }
+.report-notice { margin: .7rem 0 0; padding: .55rem .75rem; border-left: 4px solid var(--accent); border-radius: var(--radius); background: var(--paper); color: var(--ink); }
+
+/* Las cuatro ruedas de un vistazo, colocadas alrededor del coche; cada una lleva a su detalle. */
+.wheel-overview { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); grid-template-areas: "di car dd" "ti car td";
+  gap: .6rem .75rem; align-items: center; margin: 1.25rem 0; }
+.wheel-overview .wheel-overview-car { grid-area: car; flex: none; width: 4.75rem; height: 8.5rem; }
+.wheel-chip { display: grid; gap: .1rem; min-width: 0; padding: .55rem .7rem; border: 1px solid var(--line); border-top: 4px solid var(--line);
+  border-radius: var(--radius); background: var(--paper); color: var(--ink); text-decoration: none; }
+.wheel-chip:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.wheel-chip-name { font-size: .78rem; line-height: 1.2; color: var(--muted); }
+.wheel-chip-mm { font-size: 1.55rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.wheel-chip-mm small { font-size: .85rem; font-weight: 600; }
+.wheel-chip-status { font-size: .78rem; font-weight: 700; color: var(--muted); }
+.wheel-chip.ok { border-top-color: var(--ok); }
+.wheel-chip.plan { border-top-color: var(--plan); }
+.wheel-chip.replace { border-top-color: var(--replace); }
+.wheel-chip.illegal { border-top-color: var(--bad); }
+.wheel-chip.ok .wheel-chip-status { color: var(--ok); }
+.wheel-chip.plan .wheel-chip-status { color: var(--plan); }
+.wheel-chip.replace .wheel-chip-status { color: var(--replace); }
+.wheel-chip.illegal .wheel-chip-status { color: var(--bad); }
+.tile[id] { scroll-margin-top: 5rem; } /* al saltar desde el resumen, que no quede bajo la barra de arriba */
+
+/* Notas de una rueda en el informe: neumático viejo o daño del flanco confirmado por el mecánico. */
+.tyre-note { margin: .6rem 0; padding: .5rem .75rem; border-left: 4px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.tyre-note.plan { border-left-color: var(--plan); background: var(--plan-bg); }
+.tyre-note.bad { border-left-color: var(--bad); background: var(--bad-bg); }
+
+/* Final del informe: el PDF y a quién preguntar. */
+.report-actions { display: grid; gap: .6rem; justify-items: start; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.report-actions .hint { margin: 0; }
 
 /* Medidor de profundidad: 0–8 mm, marcas en 1,6 (legal) y 3 mm. */
 .depth-meter { position: relative; height: .6rem; margin: .7rem 0 1.4rem; border-radius: 999px; background: var(--line); }

@@ -47,8 +47,8 @@ def test_foto_de_la_ranura_da_mm_y_lineas(api):
     response = send(client, groove_image(50, 60))
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["depth_mm"] is not None and body["confidence"] in ("low", "medium", "high")
-    assert set(body["lines"]) == {"surface", "twi", "floor"}
+    assert body["depth_mm"] is not None and body["confidence"] in ("low", "medium", "high") and body["sigma_mm"] > 0
+    assert {"surface", "twi", "floor"} <= set(body["lines"]) and body["lines"]["axis"] == "x"
     assert body["lines"]["surface"] < body["lines"]["twi"] < body["lines"]["floor"]
     assert body["frame_path"].startswith("1234ABC/insp/di/groove-1-")
     assert body["frame_url"] == "https://firmada/" + body["frame_path"]
@@ -70,14 +70,15 @@ def test_guardar_la_rueda_con_las_ranuras(api):
     for groove in (1, 2, 3):
         body = send(client, groove_image(50, 60), groove=groove).json()
         readings.append({"groove": groove, "depth_mm": body["depth_mm"], "lines": body["lines"],
-                         "adjusted": groove == 3, "frame_path": body["frame_path"]})
+                         "sigma_mm": body["sigma_mm"], "confidence": "medium" if groove == 3 else "high",
+                         "frame_path": body["frame_path"]})
     depth = {"inner_mm": 1.2, "center_mm": 3.0, "outer_mm": 3.2}
     response = client.patch("/api/v1/vehicles/1234ABC/tyres/di",
                             json={"depth": depth, "source": "photo_auto", "grooves": readings})
     assert response.status_code == 200, response.text
     saved = state["row"]["depth_manual"]["di"]
     assert saved["source"] == "photo_auto" and saved["estimate"]["method"] == "twi_photo"
-    assert saved["estimate"]["confidence_label"] == "medium"  # el técnico movió una línea
+    assert saved["estimate"]["confidence_label"] == "medium"  # la de la ranura menos segura
     assert [g["groove"] for g in saved["estimate"]["grooves"]] == [1, 2, 3]
     # Interior por debajo de 1,6 mm: la foto de la primera ranura queda como evidencia.
     evidence = state["row"]["tyre_evidence"]["di"]
