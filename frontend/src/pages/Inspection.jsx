@@ -129,7 +129,7 @@ export default function Inspection({ reception = false, onAssigned }) {
   useEffect(() => {
     const status = inspection?.status;
     if (lastStatus.current === 'draft' && status === 'ready_for_review' && !reception
-        && inspection.review_mode !== 'automatic' && guideMode() === 'voice') say(['review'], lang);
+        && guideMode() === 'voice') say(['review'], lang);
     lastStatus.current = status ?? null;
   }, [inspection?.status]);
 
@@ -268,7 +268,7 @@ export default function Inspection({ reception = false, onAssigned }) {
   } else if (inspection.status === 'confirmed') {
     content = <ConfirmedStep inspectionId={inspection.id} reportUrl={inspection.report.public_url} initialDelivery={inspection.delivery} />;
   } else if (!briefed) {
-    content = <SteeringNotice chooseGuide={inspection.review_mode !== 'automatic'}
+    content = <SteeringNotice chooseGuide
       onContinue={() => { setStep(Math.max(step, 1)); setBriefed(true); }} />;
   } else if (step < VIDEO_STEP) {
     const code = codes[step - 1];

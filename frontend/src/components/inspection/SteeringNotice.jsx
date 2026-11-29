@@ -4,7 +4,7 @@ import CarMap from './CarMap';
 import { guideMode, setGuideMode } from '../../voice';
 
 // Aviso antes de las fotos: con el volante girado se ve la banda de rodadura de las ruedas delanteras.
-// chooseGuide (revisión semi-manual): se empieza con guía por voz (manos libres) o manual; la última va primero.
+// chooseGuide: se empieza con guía por voz o manual (vale para los dos modos de medida); la última va primero.
 export default function SteeringNotice({ onContinue, chooseGuide = false }) {
   const { t } = useT();
   const last = guideMode();
