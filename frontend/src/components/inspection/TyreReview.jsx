@@ -7,9 +7,23 @@ const FINDINGS = ['crack', 'cut', 'bulge', 'puncture', 'abrasion', 'other'];
 
 // Tarjeta de una rueda en la revisión: el mecánico corrige las tres profundidades y, si la IA ha marcado
 // algo en el flanco, lo confirma o lo descarta (solo lo confirmado llega al informe del cliente).
-export default function TyreReview({ tyre, busy, save, reviewSidewall }) {
+// Avisos del worker (docs/CONTRATO.md): cada uno con qué hacer; si es la foto, `retake` vuelve a esa rueda.
+export default function TyreReview({ tyre, busy, save, reviewSidewall, retake }) {
   const { t } = useT();
   const { depth, code } = tyre;
+  const warnings = tyre.warnings ?? [];
+  const has = (name) => warnings.includes(name);
+  const photoProblem = has('invalid_image') || has('low_quality_image');
+  // La medida sin el DOT (el DOT va en su propia línea, legible).
+  const size = (tyre.spec?.raw_text ?? '').replace(/\s*DOT\s*\d{3,4}\s*$/i, '');
+  const dot = tyre.spec?.dot;
+  const notices = [
+    tyre.simulated && ['bad', 'warning_simulated', true],
+    photoProblem && ['bad', 'warning_photo', true],
+    !photoProblem && has('size_not_read') && ['plan', 'warning_size_not_read', true],
+    has('twi_at_surface') && ['bad', 'warning_twi', false],
+    has('dot_not_found') && ['info', 'warning_dot_not_found', false],
+  ].filter(Boolean);
   const sidewall = tyre.sidewall_condition;
   const flagged = ['warning', 'damaged'].includes(sidewall?.status);
   const findings = [...new Set((sidewall?.findings ?? []).map((item) => (FINDINGS.includes(item.type) ? item.type : 'other')))]
@@ -18,7 +32,25 @@ export default function TyreReview({ tyre, busy, save, reviewSidewall }) {
   return (
     <article className="tile">
       <h3><span className="wheel-code">{code}</span> {t(code)}</h3>
-      <p className="hint">{tyre.spec?.raw_text}</p>
+      {size && <p className="hint">{size}</p>}
+      {dot?.week && dot?.year && (
+        <p className="hint">
+          {t('dot_date', { week: dot.week, year: dot.year, age: Math.floor(dot.age_years ?? 0) })}
+          {has('dot_from_ai') && <> <span className="estimate-badge dot-badge">{t('dot_from_ai')}</span></>}
+        </p>
+      )}
+      {notices.length > 0 && (
+        <ul className="tyre-warnings">
+          {notices.map(([level, key, photo]) => (
+            <li key={key} className={level}>
+              {t(key)}
+              {photo && retake && (
+                <button type="button" className="secondary" disabled={busy} onClick={() => retake(code)}>{t('retake_photos')}</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {depth?.source === 'video_auto' && (
         <p className="hint"><span className="estimate-badge">{t('estimated_video')}</span>{' '}
           {depth.estimate?.confidence_label && t('confidence_of', { confidence: t('confidence_' + depth.estimate.confidence_label) })}</p>

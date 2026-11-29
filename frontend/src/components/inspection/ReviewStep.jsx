@@ -7,7 +7,8 @@ import TyreReview from './TyreReview';
 import DamageReview from './DamageReview';
 
 // Revisión final: corregir profundidades, elegir daños y confirmar.
-export default function ReviewStep({ inspection, busy, update, back }) {
+// retake(code): vuelve al paso de esa rueda para repetir sus fotos (aviso de foto no válida o medida sin leer).
+export default function ReviewStep({ inspection, busy, update, back, retake }) {
   const { t } = useT();
   const [confirming, setConfirming] = useState(false);
   const ready = inspection.status === 'ready_for_review';
@@ -39,7 +40,8 @@ export default function ReviewStep({ inspection, busy, update, back }) {
         {inspection.tyres.map((tyre) => (
           <TyreReview key={tyre.code} tyre={tyre} busy={busy}
             save={(depth) => update('/tyres/' + tyre.code, 'PATCH', { depth })}
-            reviewSidewall={(confirmed) => update('/tyres/' + tyre.code + '/sidewall', 'PATCH', { confirmed })} />
+            reviewSidewall={(confirmed) => update('/tyres/' + tyre.code + '/sidewall', 'PATCH', { confirmed })}
+            retake={retake} />
         ))}
       </div>
       <h3>{t('damages')}</h3>

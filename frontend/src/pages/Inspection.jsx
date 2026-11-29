@@ -264,7 +264,8 @@ export default function Inspection({ reception = false, onAssigned }) {
       ready={inspection.status === 'ready_for_review'}
       upload={upload} back={back} next={next} />;
   } else {
-    content = <ReviewStep inspection={inspection} busy={busy} update={update} back={back} />;
+    content = <ReviewStep inspection={inspection} busy={busy} update={update} back={back}
+      retake={(code) => { setDirection('back'); setStep(codes.indexOf(code) + 1); }} />;
   }
 
   return (
