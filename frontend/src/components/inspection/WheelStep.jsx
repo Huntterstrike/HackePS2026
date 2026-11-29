@@ -259,7 +259,7 @@ export default function WheelStep({ code, depth, threshold, slots, upload, dicta
           <p className="hint">{t('groove_center_hint')}</p>
           <div className="captures grooves">
             {Array.from({ length: count }, (_, i) => i + 1).map((n) => (
-              <Capture key={n} label={t('groove_photo', { n, zone: t(grooveZone(n, count)) })} type="image" guide="tread"
+              <Capture key={n} label={t('groove_photo', { n, zone: t(grooveZone(n, count)) })} type="image" guide={null}
                 slot={slots[grooveSlot(n)]} onFile={(file) => onGroovePhoto(n, file)} />
             ))}
           </div>
