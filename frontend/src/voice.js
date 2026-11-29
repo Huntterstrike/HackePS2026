@@ -1,7 +1,7 @@
 // Guía por voz del mecánico: audios pregenerados con ElevenLabs (backend/tools/voice.py) en public/voz/<idioma>/.
 // La app solo los reproduce: sin red ni créditos. Guía 'voice' (manos libres, con voz) o 'manual' (se elige al
 // empezar la inspección y se recuerda en el móvil).
-const LANGS = ['es']; // idiomas con audios generados; en el resto, la guía va sin voz
+const LANGS = ['es', 'en']; // idiomas con audios generados; en catalán la guía va sin voz
 const KEY = 'guide';
 
 export function guideMode() {

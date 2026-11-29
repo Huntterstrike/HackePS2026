@@ -22,7 +22,11 @@ NUMBERS_ES = ["cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", 
               "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve", "veinte", "veintiuno",
               "veintidós", "veintitrés", "veinticuatro", "veinticinco", "veintiséis", "veintisiete", "veintiocho",
               "veintinueve", "treinta"]
-# Las claves las usa frontend/src/voice.js. Ruedas en el orden de la inspección: di, dd, ti, td.
+NUMBERS_EN = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+              "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "twenty-one",
+              "twenty-two", "twenty-three", "twenty-four", "twenty-five", "twenty-six", "twenty-seven", "twenty-eight",
+              "twenty-nine", "thirty"]
+# Las claves las usa frontend/src/voice.js (catalán, sin voz: las voces gratuitas lo pronuncian mal). Ruedas en el orden de la inspección: di, dd, ti, td.
 PHRASES = {
     "es": {
         "guide_on": "Guía por voz activada. Empieza por la foto del flanco.",
@@ -43,6 +47,26 @@ PHRASES = {
         "outer": "Exterior.",
         "comma": "coma",
         **{f"n{i}": word for i, word in enumerate(NUMBERS_ES)},
+    },
+    "en": {
+        "guide_on": "Voice guidance on. Start with the sidewall photo.",
+        "photo_sidewall": "Sidewall photo.",
+        "photo_tread": "Now the tread.",
+        "speak_now": "Speak now.",
+        "saved": "Saved.",
+        "next_dd": "Move to the front right tyre.",
+        "next_ti": "Move to the rear left tyre.",
+        "next_td": "Move to the rear right tyre.",
+        "to_video": "Tyres done. Now the walkaround: start at the front of the car and go round it by its left side.",
+        "repeat": "I didn't catch that. Please repeat the three depths.",
+        "low": "Below the limit:",
+        "low_photo": "Take a photo of the caliper in that groove.",
+        "review": "All done. Review and confirm.",
+        "inner": "Inner.",
+        "center": "Centre.",
+        "outer": "Outer.",
+        "comma": "point",
+        **{f"n{i}": word for i, word in enumerate(NUMBERS_EN)},
     },
 }
 
