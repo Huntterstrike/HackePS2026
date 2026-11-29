@@ -1,0 +1,6 @@
+# Imatge del worker al núvol (etapa worker del Dockerfile). ONNX Runtime amb CUDA 13 i cuDNN
+# instal·lats per pip; sense GPU fa servir la CPU igual que requirements.txt.
+numpy==2.5.5
+onnx==1.23.2
+onnxruntime-gpu[cuda,cudnn]==1.32.0
+opencv-python-headless==5.1.0.95

@@ -33,6 +33,34 @@ def test_orientacion_de_interior_a_exterior():
     assert right[0][0] == 0.1 and right[0][-1] == 0.9 and how == "image_right_is_inner"
 
 
+def test_el_lado_que_dice_la_foto_manda_sobre_la_posicion():
+    # Trasera derecha fotografiada desde detrás: la llanta queda a la derecha, el interior a la izquierda.
+    grid, how = orient(LEFT_WORN, "rear_right", "left")
+    assert grid[0][0] == 0.9 and how == "image_left_is_inner"
+    grid, how = orient(LEFT_WORN, "front_left", "right")
+    assert grid[0][0] == 0.1 and how == "image_right_is_inner"
+    # La foto no lo sabe: regla por posición; sin posición tampoco, lado desconocido.
+    assert orient(LEFT_WORN, "front_left", "unknown")[1] == "image_left_is_inner"
+    assert orient(LEFT_WORN, None, None)[1] == "unknown_side"
+
+
+def test_el_mapa_dice_de_donde_sale_el_lado():
+    photo, warnings = wear_map_from_reply(reply(LEFT_WORN, inner_side="right"), "front_left", "t")
+    assert photo["inner_side"] == "right" and photo["inner_side_source"] == "photo"
+    assert photo["values"][0][0] == 0.1 and "tread_side_unknown" not in warnings
+    assert photo["photo_wear_pattern"] == "outer_edge"  # lo gastado (izquierda de la foto) es el exterior
+    by_rule, _ = wear_map_from_reply(reply(LEFT_WORN, inner_side="unknown"), "front_right", "t")
+    assert by_rule["inner_side"] == "right" and by_rule["inner_side_source"] == "position"
+    # Sin posición pero con el lado en la foto: hay patrón; sin ninguno de los dos, no.
+    only_photo, warnings = wear_map_from_reply(reply(LEFT_WORN, inner_side="left"), None, "t")
+    assert only_photo["photo_wear_pattern"] == "inner_edge" and warnings == []
+    unknown, warnings = wear_map_from_reply(reply(LEFT_WORN), None, "t")
+    assert unknown["inner_side"] is None and unknown["inner_side_source"] is None
+    assert unknown["photo_wear_pattern"] is None and warnings == ["tread_side_unknown"]
+    # El mapa final con los mm conserva el lado para pintarlo sobre la foto.
+    assert anchor_wear_map(photo, 2.0, 3.0, 2.0)["inner_side"] == "right"
+
+
 def test_patron_desde_la_foto():
     assert pattern_from_grid(EDGES, "front_left") == "both_edges"
     assert pattern_from_grid(orient(LEFT_WORN, "front_left")[0], "front_left") == "inner_edge"

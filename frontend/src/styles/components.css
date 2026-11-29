@@ -234,6 +234,9 @@ button.capture.error { border-color: var(--bad); }
 /* Guía de la banda: la banda de rodadura vista de frente es una franja vertical. */
 .camera-guide.tread { width: min(46vw, 30dvh); aspect-ratio: 1 / 2; border-radius: 2.5rem; }
 .camera-guide.tread::after { inset: 5% 32%; border-radius: 1rem; }
+/* Vídeo de la banda (revisión automática): la banda entera con algo de flanco a los lados. */
+.camera-guide.tread-video { width: min(80vw, 45dvh); aspect-ratio: 2 / 3; border-radius: 1.5rem; }
+.camera-guide.tread-video::after { inset: 4% 10%; border-radius: 1rem; }
 
 /* Aviso del volante antes de las fotos. */
 .notice { display: grid; justify-items: center; gap: .75rem; text-align: center; padding-block: 1.5rem; }
@@ -461,6 +464,8 @@ a.inspection-row:hover .row-main strong { text-decoration: underline; }
 /* Profundidad con el pie de rey: a mano o dictada. */
 .depth-entry { margin-top: .9rem; }
 .depth-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: .92rem; }
+/* Revisión automática: los mm salen del vídeo de la banda. */
+.estimate-badge { padding: .15rem .6rem; border-radius: 1rem; background: var(--accent); color: var(--on-accent); font-size: .8rem; font-weight: 700; }
 .depth-entry .zone-fields { margin: .4rem 0 .35rem; }
 .depth-entry label { display: grid; gap: .2rem; font-size: .85rem; font-weight: 600; }
 .depth-entry input { min-height: 2.75rem; font-size: 1.15rem; font-weight: 700; text-align: center; }
@@ -505,15 +510,62 @@ button.inspection-row:hover .row-main strong { text-decoration: underline; }
 
 .damage-secondary { margin: 1rem 0; }
 .damage-secondary summary { cursor: pointer; padding: .65rem 0; font-weight: 700; }
-/* Alta de matrícula nueva: color y año en la misma fila. */
+/* Ficha del cliente: dos campos por fila (nombre y teléfono, marca y modelo, color y año). */
 .vehicle-pair { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.vehicle-pair > .field { min-width: 0; }
 .vehicle-extra { display: block; color: var(--muted); font-size: .85rem; }
 
+/* Revisión: lo que la IA ha visto en el flanco, pendiente de que el mecánico lo confirme o lo descarte. */
+.sidewall-check { display: grid; gap: .4rem; margin: .6rem 0; padding: .6rem .75rem; border-radius: var(--radius);
+  border-left: 4px solid var(--plan); background: var(--plan-bg); }
+.sidewall-check p { margin: 0; }
+.sidewall-check.confirmed { border-left-color: var(--bad); background: var(--bad-bg); }
+.sidewall-check.dismissed { border-left-color: var(--line); background: var(--bg); }
+.sidewall-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+/* Revisión: avisos del análisis de la rueda (foto no válida, medida sin leer, testigo a ras, DOT…). */
+/* DOT leído por la IA: la etiqueta pasa entera a la línea siguiente en vez de partirse. */
+.estimate-badge.dot-badge { display: inline-block; white-space: nowrap; }
+.tyre-warnings { display: grid; gap: .4rem; margin: .6rem 0; padding: 0; list-style: none; }
+.tyre-warnings li { display: grid; gap: .4rem; justify-items: start; padding: .5rem .75rem; border-radius: var(--radius);
+  border-left: 4px solid var(--line); background: var(--bg); }
+.tyre-warnings li.plan { border-left-color: var(--plan); background: var(--plan-bg); }
+.tyre-warnings li.bad { border-left-color: var(--bad); background: var(--bad-bg); }
+
 /* Informe: coche 3D con los daños. */
-.car3d { display: block; width: 100%; height: 20rem; margin-top: .5rem; border-radius: var(--radius);
-  background: radial-gradient(ellipse at 50% 70%, var(--bg), transparent 70%); touch-action: none; }
-.car3d canvas { display: block; }
+.car3d {
+  display: block;
+  width: 100%;
+  height: clamp(16rem, 58vw, 26rem);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 91%, #495766 0%, transparent 64%),
+    linear-gradient(155deg, #283340, #131b24 72%);
+  touch-action: none;
+}
+.car3d[hidden] { display: none; }
+.car3d canvas { display: block; cursor: grab; }
+.car3d canvas:active { cursor: grabbing; }
+.car3d-loading { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #e3e8ef; pointer-events: none; }
+.car3d-credit { display: block; margin-top: .35rem; color: var(--muted); text-align: center; font-size: .75rem; }
+.car3d-views { display: flex; justify-content: center; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }
+.car3d-views button {
+  min-height: 2.75rem;
+  padding: .4rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: .85rem;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.car3d-views button:not(:disabled):hover { background: var(--bg); color: var(--ink); }
+.car3d-views button[aria-pressed="true"],
+.car3d-views button[aria-pressed="true"]:not(:disabled):hover { border-color: var(--accent); background: var(--accent); color: #111; }
 .car3d-hint { margin-top: .25rem; font-size: .85rem; text-align: center; }
+.car3d-wrap:has(.car3d[hidden]) + .car3d-hint { display: none; }
 .damage-legend { display: flex; justify-content: center; gap: 1rem; margin: .35rem 0 .75rem; padding: 0; list-style: none; font-size: .8rem; color: var(--muted); }
 .damage-legend li { display: flex; align-items: center; gap: .3rem; }
 .level-dot { flex: 0 0 auto; display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; background: #f6d000; }
@@ -540,6 +592,8 @@ button.inspection-row:hover .row-main strong { text-decoration: underline; }
   animation: comic-pop .28s cubic-bezier(.3, 1.6, .5, 1);
 }
 .comic-bubble.below { transform: translate(-50%, 22px); }
+.comic-bubble.car3d-static-bubble { position: relative; inset: auto; margin: 1.5rem auto .75rem; transform: none; }
+.car3d-static-bubble::before, .car3d-static-bubble::after { display: none; }
 /* Cola: triángulo negro y, encima, uno blanco más pequeño. */
 .comic-bubble::before, .comic-bubble::after { content: ''; position: absolute; left: var(--tail); border-style: solid; transform: translateX(-50%); }
 .comic-bubble::before { top: 100%; border-width: 20px 12px 0; border-color: #111 transparent transparent; }
@@ -643,11 +697,3 @@ fieldset.assign-field { margin: .5rem 0 0; border: 0; padding: 0; }
   background: var(--paper); color: var(--ink); font: inherit; font-weight: 700; }
 /* Recepción: dar de alta un técnico. */
 button.add-technician { margin: -.25rem 0 1rem; }
-/* Revisión: DOT, avisos de la IA y flanco orientativo. */
-.tyre-dot { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin: .2rem 0 0; font-size: .88rem; font-weight: 650; }
-.ai-chip { padding: .05rem .45rem; border-radius: 999px; background: var(--plan-bg); color: var(--plan); font-size: .72rem; font-weight: 800; }
-.tyre-note { margin: .45rem 0 0; padding: .4rem .55rem; border-radius: var(--radius); background: var(--plan-bg); color: var(--plan); font-size: .84rem; font-weight: 600; }
-.tyre-note.danger { background: var(--bad-bg); color: var(--bad); }
-.sidewall-note { margin-top: .45rem; padding: .45rem .6rem; border-left: 4px solid #e8892b; border-radius: var(--radius); background: var(--replace-bg); color: var(--replace); }
-.sidewall-note p { margin: 0; font-weight: 700; font-size: .88rem; }
-.sidewall-note small { display: block; margin-top: .15rem; font-size: .75rem; }

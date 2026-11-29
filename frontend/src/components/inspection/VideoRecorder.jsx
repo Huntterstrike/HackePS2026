@@ -8,24 +8,33 @@ const TYPES = ['video/mp4', 'video/webm;codecs=vp8', 'video/webm'];
 
 // Graba la vuelta 360° dentro de la app (getUserMedia + MediaRecorder). Abrir la cámara del sistema
 // hace que Chrome en Android descarte la página y se pierda la inspección; aquí la página sigue viva.
-export default function VideoRecorder({ label, onVideo, onClose, onFallback }) {
+// Vídeo de la banda (revisión automática): `torch` enciende la linterna (Chrome en Android), más resolución,
+// la guía de la banda y como mucho `maxSeconds`.
+export default function VideoRecorder({ label, onVideo, onClose, onFallback, maxSeconds = MAX_SECONDS, torch = false,
+  guide = null, hint, fileName = 'vuelta360' }) {
   const { t } = useT();
   const video = useRef(null);
   const recorder = useRef(null);
   const [ready, setReady] = useState(false);
   const [seconds, setSeconds] = useState(null); // null = sin grabar
+  const [light, setLight] = useState(null); // linterna: null = no se ha pedido, true encendida, false no disponible
   const [error, setError] = useState(!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder);
 
   useEffect(() => {
     if (error) return;
     let stream;
     let closed = false;
+    const size = torch ? { width: { ideal: 1920 }, height: { ideal: 1080 } } : { width: { ideal: 1280 }, height: { ideal: 720 } };
     navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+      .getUserMedia({ video: { facingMode: 'environment', ...size }, audio: false })
       .then((value) => {
         stream = value;
-        if (closed) stream.getTracks().forEach((track) => track.stop());
-        else video.current.srcObject = stream;
+        if (closed) { stream.getTracks().forEach((track) => track.stop()); return; }
+        video.current.srcObject = stream;
+        if (!torch) return;
+        const [track] = stream.getVideoTracks();
+        if (!track?.getCapabilities?.().torch) { setLight(false); return; }
+        track.applyConstraints({ advanced: [{ torch: true }] }).then(() => setLight(true), () => setLight(false));
       })
       .catch(() => setError(true));
     const onKey = (event) => event.key === 'Escape' && onClose();
@@ -41,7 +50,7 @@ export default function VideoRecorder({ label, onVideo, onClose, onFallback }) {
   // Contador; al llegar al máximo se para solo.
   useEffect(() => {
     if (seconds === null) return;
-    if (seconds >= MAX_SECONDS) { recorder.current.stop(); return; }
+    if (seconds >= maxSeconds) { recorder.current.stop(); return; }
     const timer = setTimeout(() => setSeconds(seconds + 1), 1000);
     return () => clearTimeout(timer);
   }, [seconds]);
@@ -56,7 +65,7 @@ export default function VideoRecorder({ label, onVideo, onClose, onFallback }) {
     rec.ondataavailable = (event) => event.data.size && chunks.push(event.data);
     rec.onstop = () => {
       const mime = rec.mimeType.split(';')[0] || 'video/webm';
-      onVideo(new File(chunks, 'vuelta360.' + (mime === 'video/mp4' ? 'mp4' : 'webm'), { type: mime }));
+      onVideo(new File(chunks, fileName + '.' + (mime === 'video/mp4' ? 'mp4' : 'webm'), { type: mime }));
     };
     rec.start(1000);
     recorder.current = rec;
@@ -80,10 +89,12 @@ export default function VideoRecorder({ label, onVideo, onClose, onFallback }) {
           {!ready && <div className="camera-loading"><TyreLoader label={t('camera_opening')} /></div>}
           <video ref={video} autoPlay muted playsInline poster={NO_POSTER} className={ready ? '' : 'hidden'}
             onPlaying={() => setReady(true)} />
+          {/* Vídeo de la banda: la banda entera, de borde a borde (de su ancho sale la escala en mm). */}
+          {ready && guide && <div className={'camera-guide ' + (guide === 'tread' ? 'tread-video' : guide)} aria-hidden="true" />}
           <div className="record-hint">
             {recording
               ? <span className="rec" role="timer"><span className="rec-dot" aria-hidden="true" />{clock}</span>
-              : <span>{t('record_hint')}</span>}
+              : <span>{light === false ? t('torch_unavailable') : hint ?? t('record_hint')}</span>}
           </div>
         </>
       )}

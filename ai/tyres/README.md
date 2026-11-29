@@ -132,8 +132,43 @@ mapa = anchor_wear_map(result["wear_map"], inner_mm, center_mm, outer_mm)
 # warnings ["photo_caliper_mismatch"] si la foto y lo dictado difieren 2 mm o más
 ```
 
-Orientación: se supone la foto de banda hecha desde delante de la rueda (izquierdas: el
-interior queda a la izquierda de la foto; derechas, a la derecha).
+Orientación: Gemini dice en qué lado de la foto queda el interior (`inner_side`): el flanco y la
+llanta que se ven son siempre los de fuera, y el interior da a los bajos y al paso de rueda. Si no lo
+deja claro (primer plano solo de banda, banda en horizontal), se usa la regla del protocolo, foto
+desde delante de la rueda: izquierdas con el interior a la izquierda de la foto y derechas a la
+derecha. Esa regla falla si la foto se hace desde el otro lado, por ejemplo una trasera desde detrás
+del coche. El mapa lleva `inner_side` e `inner_side_source` (`photo` o `position`).
+
+### Profundidad con el vídeo de la banda (`tread_video.py`, revisión automática)
+
+Solo OpenCV, sin IA. El operario graba la banda entera a un palmo con la linterna encendida y **desliza** el
+móvil 5–10 cm a lo largo de la banda, sin girarlo. Al desplazarse la cámara, el fondo de una ranura (más
+lejos) se mueve en la imagen un poco menos que los tacos de al lado (paralaje):
+
+    tacos: D_s = f·B / Z      fondo: D_b = f·B / (Z + d)      →      d = Z · (D_s − D_b) / D_b
+
+1. Fotogramas en gris a 960 px; fuera los movidos; correlación de fase para emparejar fotogramas que se
+   han movido 18–90 px.
+2. Ranuras: se quita la caída de luz de la linterna, se buscan el giro que deja las ranuras en vertical,
+   los bordes de la banda y las ranuras (valles del perfil transversal).
+3. Por ranura y tira de 64 filas: desplazamiento del centro de la ranura y de los tacos de los dos lados
+   (correlación local + ECC subpíxel). Mediana por zona (tercio de la banda) y entre pares.
+4. Escala: Z = focal × ancho real de la banda (78 % de la medida del neumático) / ancho en píxeles.
+
+Con la banda 3D sintética de los tests (ranuras de 3,0 / 5,5 / 7,0 mm) sale ±0,6 mm deslizando a lo largo
+o a lo ancho, 1,4 / 2,1 / 2,4 en una gastada de 1,2 / 2,0 / 2,5, y si el móvil solo gira lo detecta
+(`no_parallax`). Con vídeos reales falta calibrar la focal del móvil:
+
+```powershell
+.venv\Scripts\python.exe -m ai.tyres.tread_video measure banda.mp4 --position di --width-mm 205 --debug out\
+.venv\Scripts\python.exe -m ai.tyres.tread_video calibrate --input data\raw\tyres\videos --truth data\raw\tyres\videos\medidas.csv --write
+```
+
+Dataset para calibrar (`data/raw/`, no se sube): vídeos `R1_di.mp4` (id + rueda, la rueda dice qué lado es
+el interior) y `medidas.csv` con `id,width_mm,inner_mm,center_mm,outer_mm` medidos con profundímetro en la
+parte de la banda que sale en el vídeo. `calibrate` guarda la recta en `data/tread_video_calibration.json`.
+De los repos públicos revisados solo `Ishan-Bhargava/nsd_tbr_depth` saca mm de un vídeo (camión, red
+neuronal con pesos privados); de ahí la idea de descartar los fotogramas movidos.
 
 Patrón de desgaste y presión: sale de los tres mm del pie de rey (`wear_pattern`). Probado el 28/11
 con 4 modelos, ninguno distingue desde la foto 1 mm de diferencia entre zonas (la rueda R1, 2|3|2 mm,

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useT } from '../../i18n';
 import { wearMap, wearPattern } from '../../wear';
 
-// En la foto de banda de las ruedas derechas el interior queda a la derecha (ai/tyres/README.md).
+// Lado de la foto con el interior: lo dice el worker (`wear_map.inner_side`, mirando dónde se ven el flanco y
+// la llanta, que son los de fuera). Si no lo sabe, la regla del protocolo: en las ruedas derechas, a la derecha.
 const RIGHT = ['dd', 'td'];
 const NEW_MM = 8;
 const LEGAL_MM = 1.6;
@@ -96,7 +97,7 @@ export default function TreadHeatmap({ code, depth, photoUrl }) {
   const columns = map.values[0].map((_, col) => map.values.reduce((sum, row) => sum + row[col], 0) / map.values.length);
   const minimum = Math.min(depth.inner_mm, depth.center_mm, depth.outer_mm);
   const life = Math.round(Math.min(Math.max((minimum - LEGAL_MM) / (NEW_MM - LEGAL_MM), 0), 1) * 100);
-  const flip = RIGHT.includes(code);
+  const flip = map.inner_side ? map.inner_side === 'right' : RIGHT.includes(code);
   const [x, y, w, h] = map.tyre_bbox ?? [0, 0, 1, 1];
 
   return (
