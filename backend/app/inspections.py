@@ -953,7 +953,7 @@ def get_report(token: str):
         fail(404, "report_not_found", "Informe no encontrado.")
     # Sin la ruta interna del PDF (bucket privado). Con el id, el técnico puede enviarlo por correo desde el
     # informe (POST /inspections/{id}/email, que exige sesión de técnico).
-    report = {key: value for key, value in row["report"].items() if key != "pdf_path"}
+    report = {key: value for key, value in row["report"].items() if key not in ("pdf_path", "pdf_base_url")}
     report["inspection_id"] = row["id"]
     # Las capturas de los daños están en un bucket privado: se firman al abrir el informe (caducan).
     paths = sorted({d["evidence"]["storage_path"] for d in report.get("damages", []) if d.get("evidence")})
