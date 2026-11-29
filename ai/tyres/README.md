@@ -56,18 +56,14 @@ medidas**. Para cambiarlo: `GEMINI_TYRE_MODEL` en el entorno.
 
 ## Nivel 3: profundidad
 
-`measure_tread` devuelve `TreadDepth` (contrato): mm por zona, `min_mm`, semáforo de RODI
-(`illegal` < 1,6 · `replace` < 3 · `plan` < 4 · `ok`), `wear_pattern` (`center` = presión alta,
-`both_edges` = presión baja, `inner_edge`/`outer_edge` = alineación, `uniform`) y `wear_map`
-(4×6, columnas de interior a exterior, 0 = nuevo, 1 = en el mínimo legal).
+En la app, el operario mide cada rueda con el profundímetro (interior, centro y exterior), dictado
+o escrito. Con esos mm salen el semáforo de RODI (`illegal` < 1,6 · `replace` < 3 · `plan` < 4 ·
+`ok`), el `wear_pattern` (`center` = presión alta, `both_edges` = presión baja,
+`inner_edge`/`outer_edge` = alineación, `uniform`) y el `wear_map` (4 × 6, columnas de interior a
+exterior, 0 = nuevo, 1 = en el mínimo legal): `tread.build_depth` y `tread_ai.anchor_wear_map`.
 
-- **Con moneda** (`coin.py`): moneda de 1 € de canto en la ranura, foto de cara y a la altura de
-  la banda. Detecta la moneda por sus dos círculos concéntricos, ajusta una elipse al borde
-  exterior (23,25 mm) y mide cuánto queda oculto bajo la goma. Una foto por zona, en orden
-  exterior → centro → interior. `python -m ai.tyres.coin foto.jpg --debug carpeta/` guarda la
-  imagen anotada. IMG_1208: 3,3 mm.
-- **Sin moneda**: pendiente de calibrar con medidas reales; devuelve `null` + warning, nunca un
-  número inventado.
+Desde fotos todavía no hay método: `measure_tread`, el del script de corrección, devuelve los mm a
+`null` con el aviso `depth_from_photo_not_available`, nunca un número inventado.
 
 Evaluación (error medio por zona, lo que decide el desempate):
 

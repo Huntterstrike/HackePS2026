@@ -1,11 +1,8 @@
-"""Nivel 3: 1–3 fotos de la banda a profundidad (mm) en zona interior, centro y exterior.
+"""Nivel 3: profundidad del dibujo (mm) en zona interior, centro y exterior.
 
-Métodos, por orden:
-1. `coin_1eur`: si hay una moneda de 1 € de cara metida en la ranura (coin.py). Protocolo:
-   una foto por zona, en orden exterior → centro → interior. Con 1 foto, la misma medida
-   para las tres zonas; con 2, exterior e interior y el centro como media.
-2. Sin moneda: pendiente de calibrar con medidas reales. Devuelve null + warning, nunca un
-   número inventado (el mecánico lo introduce a mano en la revisión).
+En la app la mide el operario con el profundímetro (dictada o escrita). Desde fotos todavía no hay
+método: `measure_tread` (el script de corrección) devuelve los mm a null con un aviso, nunca un número
+inventado.
 
 Además calcula el semáforo de RODI, el patrón de desgaste y el `wear_map` del contrato.
 """
@@ -92,17 +89,6 @@ def wear_map(inner: float, center: float, outer: float, photo_id: str | None = N
     }
 
 
-def zones_from_measures(values: list[float]) -> tuple[float, float, float, list[str]]:
-    """Medidas en orden de foto (exterior → centro → interior) a (inner, center, outer)."""
-    if len(values) == 1:
-        return values[0], values[0], values[0], ["single_measure_all_zones"]
-    if len(values) == 2:
-        outer, inner = values
-        return inner, round((inner + outer) / 2, 2), outer, ["center_interpolated"]
-    outer, center, inner = values[:3]
-    return inner, center, outer, []
-
-
 def build_depth(inner: float, center: float, outer: float, *, confidence: float, method: str,
                 photo_id: str | None = None, warnings: list[str] | None = None) -> TreadDepth:
     minimum = min(inner, center, outer)
@@ -115,24 +101,8 @@ def build_depth(inner: float, center: float, outer: float, *, confidence: float,
 
 
 def measure_tread(image_paths: list[str | Path]) -> TreadDepth:
-    from .coin import measure_coin
-    from .images import load_image
-
-    paths = [Path(p) for p in image_paths][:3]
-    if not paths:
+    """Script de corrección del nivel 3 (1–3 fotos por rueda). Sin método desde fotos: mm a null y el
+    aviso `depth_from_photo_not_available`, nunca un número inventado."""
+    if not [Path(p) for p in image_paths]:
         return TreadDepth(warnings=["no_images"])
-    measures, warnings = [], []
-    for path in paths:
-        result = measure_coin(load_image(path))
-        if result.depth_mm is not None:
-            measures.append((result.depth_mm, result.confidence))
-        elif result.warning not in (None, "coin_not_found", "coin_low_confidence"):
-            warnings.append(f"{path.name}: {result.warning}")
-    if measures:
-        inner, center, outer, zone_warnings = zones_from_measures([m for m, _ in measures])
-        confidence = round(sum(c for _, c in measures) / len(measures), 2)
-        if len(measures) < len(paths):
-            warnings.append("some_photos_without_coin")
-        return build_depth(inner, center, outer, confidence=confidence, method="coin_1eur",
-                           photo_id=paths[0].stem, warnings=zone_warnings + warnings)
-    return TreadDepth(warnings=["no_coin_found", "no_coin_method_not_calibrated", *warnings])
+    return TreadDepth(warnings=["depth_from_photo_not_available"])
